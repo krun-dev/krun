@@ -199,6 +199,10 @@ workers:
   # 生产多租户建议配置 gVisor/Kata 等 RuntimeClass；留空使用集群默认运行时。
   builder_runtime_class: ""
   builder_timeout_seconds: 600
+  # 可选：Worker streaming tail 写入内部接收器；Secret 的 ingest-token 键由集群维护。
+  # worker_log_receiver:
+  #   address: krun-log-receiver.example.svc:8080
+  #   secret_name: krun-log-receiver-auth
   # Kubernetes Builder 主动推送日志。接收器与控制面共用一个至少 32 字节的签名密钥。
   # builder_logs:
   #   ingest_url: http://krun-log-receiver:8080/build-events

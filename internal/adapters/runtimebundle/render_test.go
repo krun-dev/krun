@@ -69,6 +69,7 @@ func TestRenderedServingAndValidatorStartInRealWorkerd(t *testing.T) {
 			if validator {
 				cfg.RuntimeAPIURL = "https://runtime.example.test"
 			}
+			cfg.WorkerLogReceiver = &config.WorkerLogReceiverConfig{Address: "logs.example.test:8080", SecretName: "test-log-auth"}
 			cfg.ProtectedEgressCIDRs = []string{"192.0.2.0/24", "192.0.0.0/8"}
 			pool := config.WorkerRuntimePool{ID: "internal-a", Access: []string{"private"}, PublicEgress: "direct", PrivateEgress: "direct"}
 			text, err := Render(cfg, pool, strings.TrimPrefix(backend.URL, "http://"), []string{
@@ -95,6 +96,7 @@ func TestRenderedServingAndValidatorStartInRealWorkerd(t *testing.T) {
 				"pod/uid",
 				"secrets/KRUN_RUNTIME_TOKEN",
 				"secrets/KRUN_MANAGEMENT_TOKEN",
+				"worker-log/token",
 				"storage/access",
 				"storage/secret",
 			} {

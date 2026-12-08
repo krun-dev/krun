@@ -122,7 +122,16 @@ func Render(workers *config.WorkersConfig, pool config.WorkerRuntimePool, contro
       )
     ),`, strings.Join(allow, ","), strings.Join(denied, ","), tlsOptions)
 	}
+	logBindings := ""
+	logService := ""
+	if !validator && workers.WorkerLogReceiver != nil {
+		logBindings = `          (name = "LOG_RECEIVER", service = "worker-log-receiver"),
+          (name = "LOG_INGEST_TOKEN", text = embed "/worker-log/token"),`
+		logService = fmt.Sprintf(`    (name = "worker-log-receiver", external = (address = %s, http = ())),`, quote(workers.WorkerLogReceiver.Address))
+	}
 	replacer := strings.NewReplacer(
+		"__WORKER_LOG_BINDINGS__", logBindings,
+		"__WORKER_LOG_SERVICE__", logService,
 		"__PUBLIC_EGRESS_BINDING__", egressBinding,
 		"__PUBLIC_EGRESS_SERVICE__", egressService,
 		"__CONTROL_EXTERNAL__", controlExternal,
