@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/krun-dev/krun/internal/adapters/buildlog"
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	domain "github.com/krun-dev/krun/internal/domain"
@@ -215,6 +217,20 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 			map[string]any{"name": "direct-input", "secret": secretVolume("input.json")},
 			map[string]any{"name": "work", "emptyDir": map[string]any{"sizeLimit": WorkerBuilderWorkSize}},
 			map[string]any{"name": "build-tmp", "emptyDir": map[string]any{"sizeLimit": WorkerBuilderTmpSize}},
+		}
+	}
+	if buildlog.Pushed(b.Job) && k.builderLogs != nil {
+		expires := time.Now().Add(time.Duration(timeout+60) * time.Second)
+		configure := func(container map[string]any, phase string) {
+			container["command"] = []string{"node", "/app/build-with-logs.mjs"}
+			container["env"] = append(container["env"].([]map[string]string),
+				map[string]string{"name": "KRUN_BUILD_LOG_URL", "value": k.builderLogs.IngestURL},
+				map[string]string{"name": "KRUN_BUILD_LOG_TOKEN", "value": buildlog.Token(k.builderLogs.SigningKey, b, phase, expires)},
+			)
+		}
+		configure(buildContainer, "0")
+		if buildMode == "wrangler" {
+			configure(packContainer, "1")
 		}
 	}
 	if envInput {

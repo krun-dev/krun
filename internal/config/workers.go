@@ -26,6 +26,7 @@ type WorkersConfig struct {
 	BuilderNodeSelector          map[string]string          `json:"builder_node_selector,omitempty"`
 	BuilderTolerations           []BuilderToleration        `json:"builder_tolerations,omitempty"`
 	BuilderInputMode             string                     `json:"builder_input_mode,omitempty"`
+	BuilderLogs                  *BuilderLogsConfig         `json:"builder_logs,omitempty"`
 	// BuilderRuntimeClass selects an optional Kubernetes RuntimeClass for
 	// untrusted project builds (for example gVisor or Kata Containers).
 	BuilderRuntimeClass string `json:"builder_runtime_class"`

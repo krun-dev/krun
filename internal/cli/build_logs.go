@@ -24,13 +24,13 @@ func (c *Client) buildLogs(ctx context.Context, args []string) error {
 	if err := requireID(*build, "build"); err != nil {
 		return err
 	}
-	path := base + "/builds/" + url.PathEscape(*build) + "/logs"
+	path := base + "/builds/" + url.PathEscape(*build) + "/logs?inline=true"
 	previous := ""
 	for {
 		pollSeconds := 0
 		var result struct {
-			State string `json:"state"`
-			URL   string `json:"download_url"`
+			Log *string `json:"log"`
+			URL string  `json:"download_url"`
 		}
 		if err := c.request(ctx, "GET", path, nil, &result, false, func(headers http.Header) {
 			pollSeconds, _ = strconv.Atoi(headers.Get("X-Log-Poll-Interval"))
@@ -38,7 +38,9 @@ func (c *Client) buildLogs(ctx context.Context, args []string) error {
 			return err
 		}
 		log := ""
-		if result.URL != "" {
+		if result.Log != nil {
+			log = *result.Log
+		} else if result.URL != "" {
 			var err error
 			log, err = c.readBuildLogObject(ctx, result.URL)
 			if err != nil {

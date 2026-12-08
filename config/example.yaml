@@ -199,6 +199,11 @@ workers:
   # 生产多租户建议配置 gVisor/Kata 等 RuntimeClass；留空使用集群默认运行时。
   builder_runtime_class: ""
   builder_timeout_seconds: 600
+  # Kubernetes Builder 主动推送日志。接收器与控制面共用一个至少 32 字节的签名密钥。
+  # builder_logs:
+  #   ingest_url: http://krun-log-receiver:8080/build-events
+  #   query_url: http://victoria-logs:9428
+  #   signing_key: ${KRUN_BUILDER_LOG_SIGNING_KEY}
   # 构建容器资源；缺省字段沿用下列默认值。直接上传构建使用 build 配置。
   builder_build_resources:
     requests: {cpu: "100m", memory: "256Mi", ephemeral-storage: "512Mi"}

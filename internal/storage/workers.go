@@ -553,6 +553,25 @@ func sameBuildPrivate(a, b domain.WorkerBuildPrivate) bool {
 	return a.Actor == b.Actor && a.SourceKey == b.SourceKey && a.ConfigPath == b.ConfigPath && reflect.DeepEqual(a.Files, b.Files) && a.LogKey == b.LogKey
 }
 
+// WorkerBuildOwner resolves a build to its Worker within the requested account.
+func (s *Store) WorkerBuildOwner(ctx context.Context, org, build string) (string, error) {
+	var worker string
+	err := s.pool.QueryRow(ctx, `SELECT worker_id FROM krun_worker_builds WHERE build_id=$1 AND org_id=$2`, build, org).Scan(&worker)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.NotFound()
+	}
+	return worker, err
+}
+
+func (s *Store) WorkerBuildLogKey(ctx context.Context, build string) (string, error) {
+	var key string
+	err := s.pool.QueryRow(ctx, `SELECT log_key FROM krun_worker_build_private WHERE build_id=$1`, build).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return key, err
+}
+
 // workerBuildPrivate fetches one potentially large source row and its log object key. List and
 // metadata endpoints deliberately never materialize this table.
 func (s *Store) WorkerBuildPrivate(ctx context.Context, id string) (domain.WorkerBuildPrivate, bool, error) {

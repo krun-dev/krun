@@ -59,5 +59,6 @@ func newKubeconfigClient(config *appconfig.WorkersConfig) (*Client, error) {
 		builderNodeSelector:   config.BuilderNodeSelector,
 		builderTolerations:    config.BuilderTolerations,
 		builderInputMode:      config.BuilderInputMode,
+		builderLogs:           config.BuilderLogs,
 	}, nil
 }

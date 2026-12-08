@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/krun-dev/krun/internal/adapters/buildlog"
 	"github.com/krun-dev/krun/internal/adapters/objectstore"
 	"github.com/krun-dev/krun/internal/artifact"
 	"github.com/krun-dev/krun/internal/domain"
@@ -23,7 +27,7 @@ func (w *Controller) SaveBuildLog(ctx context.Context, id, owner, text string) (
 	return key, err
 }
 
-func (w *Controller) PublishBuildLog(ctx context.Context, b domain.WorkerBuild, text string) error {
+func (w *Controller) publishBuildLog(ctx context.Context, b domain.WorkerBuild, readOutput func() string) error {
 	w.localMu.Lock()
 	if w.logPublished == nil {
 		w.logPublished = map[string]time.Time{}
@@ -40,7 +44,7 @@ func (w *Controller) PublishBuildLog(ctx context.Context, b domain.WorkerBuild, 
 	}
 	w.logPublished[b.ID] = at
 	w.localMu.Unlock()
-	key, err := w.SaveBuildLog(ctx, b.ID, w.Replica, text)
+	key, err := w.SaveBuildLog(ctx, b.ID, w.Replica, repositoryBuildLog(b)+readOutput())
 	if err != nil {
 		return err
 	}
@@ -91,4 +95,127 @@ func (w *Controller) ReadBuildLog(ctx context.Context, key string) (string, erro
 		return "", errors.New("build log exceeds size limit")
 	}
 	return string(raw), nil
+}
+
+func splitBuildLog(text string, at time.Time) []buildlog.Line {
+	if text == "" {
+		return nil
+	}
+	messages := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	lines := make([]buildlog.Line, 0, len(messages))
+	for _, message := range messages {
+		lines = append(lines, buildlog.Line{Message: message, Timestamp: at})
+	}
+	return lines
+}
+
+func formatBuildLog(lines []buildlog.Line) string {
+	var text strings.Builder
+	for _, line := range lines {
+		text.WriteString(line.Message)
+		text.WriteByte('\n')
+	}
+	result := text.String()
+	const maxBytes = 32768
+	if len(result) > maxBytes {
+		result = result[len(result)-maxBytes:]
+		for len(result) > 0 && !utf8.RuneStart(result[0]) {
+			result = result[1:]
+		}
+	}
+	return artifact.SafeWorkerLog(result)
+}
+
+func (w *Controller) buildOutput(ctx context.Context, b domain.WorkerBuild) string {
+	if !buildlog.Pushed(b.Job) {
+		return w.Kube.BuildLog(ctx, b.Job)
+	}
+	lines, _ := w.pushedBuildLog(ctx, b)
+	return formatBuildLog(lines)
+}
+
+func (w *Controller) pushedBuildLog(ctx context.Context, b domain.WorkerBuild) ([]buildlog.Line, error) {
+	if w.Config.BuilderLogs == nil {
+		return nil, errors.New("build log query is not configured")
+	}
+	return buildlog.Read(ctx, w.Config.BuilderLogs.QueryURL, b)
+}
+
+func (s *Service) readWorkerBuildLogLines(ctx context.Context, in WorkerBuildLogRead) ([]buildlog.Line, error) {
+	if in.Expired {
+		return nil, nil
+	}
+	var queryErr error
+	if buildlog.Pushed(in.Build.Job) {
+		lines, err := s.Controller.pushedBuildLog(ctx, in.Build)
+		queryErr = err
+		if len(lines) > 0 || err == nil && in.Key == "" {
+			return append(splitBuildLog(repositoryBuildLog(in.Build), in.Build.Created), lines...), nil
+		}
+	}
+	if queryErr != nil && in.Key == "" {
+		return nil, domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
+	}
+	text, err := s.Controller.ReadBuildLog(ctx, in.Key)
+	if err != nil {
+		return nil, domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
+	}
+	return splitBuildLog(text, in.Build.Created), nil
+}
+
+// ReadWorkerBuildLogPage paginates the Builder's original output outside the state transaction.
+func (s *Service) ReadWorkerBuildLogPage(ctx context.Context, in WorkerBuildLogRead, cursor string, limit int) ([]buildlog.Line, string, error) {
+	if in.Expired {
+		return nil, "", nil
+	}
+	active := in.Build.State != "succeeded" && in.Build.State != "failed"
+	if !buildlog.Pushed(in.Build.Job) {
+		offset := 0
+		if cursor != "" {
+			var err error
+			offset, err = strconv.Atoi(cursor)
+			if err != nil || offset < 0 {
+				return nil, "", domain.Invalid("CURSOR_INVALID", "Invalid build log cursor")
+			}
+		}
+		lines, err := s.readWorkerBuildLogLines(ctx, in)
+		if err != nil {
+			return nil, "", err
+		}
+		start := min(offset, len(lines))
+		end := min(start+limit, len(lines))
+		next := ""
+		if end < len(lines) || active {
+			next = strconv.Itoa(end)
+		}
+		return lines[start:end], next, nil
+	}
+
+	var after *buildlog.Position
+	if cursor != "" {
+		position, err := buildlog.ParsePosition(cursor)
+		if err != nil {
+			return nil, "", domain.Invalid("CURSOR_INVALID", "Invalid build log cursor")
+		}
+		after = &position
+	}
+	if s.Controller.Config.BuilderLogs == nil {
+		return nil, "", domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
+	}
+	lines, err := buildlog.ReadPage(ctx, s.Controller.Config.BuilderLogs.QueryURL, in.Build, after, limit+1)
+	if err != nil {
+		return nil, "", domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
+	}
+	next := ""
+	if len(lines) > limit || active {
+		lines = lines[:min(len(lines), limit)]
+		next = cursor
+		if len(lines) > 0 {
+			next = lines[len(lines)-1].Cursor()
+		}
+	}
+	if len(lines) == 0 && after == nil && in.Build.Error != "" {
+		lines = splitBuildLog(artifact.SafeWorkerLog(in.Build.Error), in.Build.Created)
+	}
+	return lines, next, nil
 }

@@ -57,7 +57,7 @@ func (w *Controller) ProcessBuild(ctx context.Context, b domain.WorkerBuild, pri
 	if time.Now().UTC().Sub(started) > time.Duration(timeout)*time.Second {
 		log := ""
 		if w.Config.BuilderMode != "local" {
-			log = w.Kube.BuildLog(ctx, b.Job)
+			log = w.buildOutput(ctx, b)
 		}
 		return w.FailBuild(ctx, b.ID, "Build deadline exceeded", log)
 	}
@@ -116,19 +116,19 @@ func (w *Controller) ProcessBuild(ctx context.Context, b domain.WorkerBuild, pri
 		return e
 	}
 	if job.Status.Failed > 0 {
-		return w.FailBuild(ctx, b.ID, "Builder failed", repositoryBuildLog(b)+w.Kube.BuildLog(ctx, b.Job))
+		return w.FailBuild(ctx, b.ID, "Builder failed", repositoryBuildLog(b)+w.buildOutput(ctx, b))
 	}
 	if job.Status.Succeeded == 0 {
-		return w.PublishBuildLog(ctx, b, repositoryBuildLog(b)+w.Kube.BuildLog(ctx, b.Job))
+		return w.publishBuildLog(ctx, b, func() string { return w.buildOutput(ctx, b) })
 	}
 	artifact, e := w.FinalizeBuild(ctx, b)
 	if e != nil {
 		if errors.Is(e, storage.ErrArtifactBeingCollected) {
 			return nil
 		}
-		return w.FailBuild(ctx, b.ID, "Artifact validation failed: "+e.Error(), repositoryBuildLog(b)+w.Kube.BuildLog(ctx, b.Job))
+		return w.FailBuild(ctx, b.ID, "Artifact validation failed: "+e.Error(), repositoryBuildLog(b)+w.buildOutput(ctx, b))
 	}
-	log := workerartifact.SafeWorkerLog(repositoryBuildLog(b) + w.Kube.BuildLog(ctx, b.Job))
+	log := workerartifact.SafeWorkerLog(repositoryBuildLog(b) + w.buildOutput(ctx, b))
 
 	denied, e = w.AuthorizeActor(ctx, private.Actor, b.Worker, b.Environment, "build.start")
 	if e != nil {
@@ -233,7 +233,7 @@ func (w *Controller) ExecuteLocalBuilder(ctx context.Context, b domain.WorkerBui
 		return "", e
 	}
 	return localbuilder.Execute(ctx, w.Config, b, private, source, upload, func(text string) {
-		_ = w.PublishBuildLog(ctx, b, repositoryBuildLog(b)+text)
+		_ = w.publishBuildLog(ctx, b, func() string { return text })
 	})
 }
 

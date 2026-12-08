@@ -56,6 +56,9 @@ func (r BuilderResources) WithDefaults(d BuilderResources) BuilderResources {
 }
 
 func (c *WorkersConfig) validateBuilderJob() error {
+	if err := c.BuilderLogs.validate(); err != nil {
+		return err
+	}
 	if c.BuilderInputMode != "" && c.BuilderInputMode != "secret" && c.BuilderInputMode != "env" {
 		return fmt.Errorf("workers.builder_input_mode must be secret or env")
 	}

@@ -31,6 +31,7 @@ type Client struct {
 	builderNodeSelector   map[string]string
 	builderTolerations    []appconfig.BuilderToleration
 	builderInputMode      string
+	builderLogs           *appconfig.BuilderLogsConfig
 }
 
 type WorkerKubeError struct {
@@ -74,6 +75,7 @@ func New(config *appconfig.WorkersConfig) (*Client, error) {
 		builderNodeSelector:   config.BuilderNodeSelector,
 		builderTolerations:    config.BuilderTolerations,
 		builderInputMode:      config.BuilderInputMode,
+		builderLogs:           config.BuilderLogs,
 		Client: &http.Client{
 			Timeout: 10 * time.Second,
 			Transport: &http.Transport{

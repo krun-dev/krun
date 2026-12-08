@@ -138,8 +138,8 @@ func (w *Controller) PrepareRepositoryBuild(ctx context.Context, build domain.Wo
 	return build, private, err
 }
 
-// Repository diagnostics are derived from durable build metadata; log bodies
-// live only in object storage, including after a controller lease takeover.
+// Repository diagnostics are derived from durable build metadata so they can
+// be shown while the Builder is starting and after a controller lease takeover.
 func repositoryBuildLog(build domain.WorkerBuild) string {
 	if build.Repository == nil {
 		return ""
