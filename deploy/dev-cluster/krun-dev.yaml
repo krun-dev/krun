@@ -5,6 +5,7 @@
 #   - 单节点 MinIO（挂载 PVC minio-data，提供 S3 兼容制品存储）
 #   - krun-control（控制面 + 控制台，NodePort 30090，内部 Runtime API 9001）
 #   - krun-runtime（Pingora Supervisor + 多 workerd 执行池，NodePort 30080）
+#   - krun-log-receiver、VictoriaLogs 和 Grafana（仅内网 Service）
 #
 # 使用方式：
 #   1. 按集群实际 StorageClass 和镜像地址调整下方标记了 # 可按环境覆盖 的字段
@@ -442,6 +443,7 @@ data:
             (name = "storage/binding.js", esModule = embed "/app/storage/binding.js"),
           ],
           compatibilityDate = "2026-09-28",
+          compatibilityFlags = ["experimental", "enable_request_signal", "request_signal_passthrough"],
           bindings = [
             (name = "CONFIG_PROTOCOL", text = "2"),
             (name = "RUNTIME_POOL", text = "default"),
@@ -451,10 +453,13 @@ data:
             (name = "PLATFORM", service = "control"),
             (name = "POOL_COORDINATOR", service = "coordinator"),
             (name = "LOADER", workerLoader = ()),
+            (name = "LOG_RECEIVER", service = "log-receiver"),
+            (name = "LOG_INGEST_TOKEN", fromEnvironment = "LOG_INGEST_TOKEN"),
           ],
         )),
         (name = "control", external = (address = "krun-control:9001", http = ())),
         (name = "coordinator", external = (address = "127.0.0.1:8085", http = ())),
+        (name = "log-receiver", external = (address = "krun-log-receiver:8080", http = ())),
       ],
       sockets = [
         (name = "private", address = "127.0.0.1:0", http = (), service = "entry"),
@@ -532,6 +537,11 @@ spec:
               value: "30000"
             - name: POOL_AUTO_COMPUTE_TTL_MS
               value: "300000"
+            - name: LOG_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: LOG_INGEST_TOKEN
             - name: POOL_MANAGEMENT_TOKEN_FILE
               value: /secrets/KRUN_MANAGEMENT_TOKEN
             - name: KRUN_RUNTIME_TOKEN
@@ -610,3 +620,398 @@ spec:
     - name: execution
       port: 8082
       targetPort: 8082
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: krun-dev-log-secrets
+  namespace: krun-dev
+type: Opaque
+stringData:
+  # 仅供该单集群开发栈，部署到共享集群时替换这些占位值。
+  LOG_INGEST_TOKEN: replace-me-dev-log-ingest
+  LOG_TAIL_TOKEN: replace-me-dev-log-tail
+  GRAFANA_ADMIN_PASSWORD: replace-me-dev-grafana
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: krun-dev-log-config
+  namespace: krun-dev
+data:
+  # 可按环境覆盖为现有 VictoriaLogs 的内网写入、查询地址。
+  VICTORIA_URL: http://victoria-logs:9428
+  KRUN_VICTORIALOGS_URL: http://victoria-logs:9428
+  # 必须和本机 port-forward 地址一致。
+  LOG_TAIL_PUBLIC_URL: ws://127.0.0.1:9080
+  victorialogs.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: KRUN Worker Logs
+        uid: krun-worker-logs
+        type: victoriametrics-logs-datasource
+        access: proxy
+        url: $KRUN_VICTORIALOGS_URL
+        editable: false
+        jsonData:
+          maxLines: "200"
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: KRUN Worker Logs
+        folder: KRUN
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        options:
+          path: /etc/grafana/dashboards
+  worker-logs.json: |
+    {
+      "uid": "krun-worker-logs",
+      "title": "KRUN Worker Logs",
+      "description": "按 Worker、日志级别和时间查看 workerd 业务日志及异常。",
+      "schemaVersion": 41,
+      "tags": [
+        "krun",
+        "workerd"
+      ],
+      "timezone": "browser",
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "templating": {
+        "list": [
+          {
+            "name": "worker",
+            "label": "Worker",
+            "type": "query",
+            "datasource": {
+              "type": "victoriametrics-logs-datasource",
+              "uid": "krun-worker-logs"
+            },
+            "query": {
+              "type": "fieldValue",
+              "field": "worker",
+              "query": "component:=\"worker-business\"",
+              "limit": 100
+            },
+            "refresh": 2,
+            "includeAll": true,
+            "allValue": ".*",
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            }
+          },
+          {
+            "name": "level",
+            "label": "日志级别",
+            "type": "custom",
+            "query": "debug,log,info,warn,error",
+            "includeAll": true,
+            "allValue": ".*",
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            }
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "logs",
+          "title": "业务异常",
+          "description": "展开一行可查看异常类型、堆栈和 Worker 版本。",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 24,
+            "h": 8
+          },
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "krun-worker-logs"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "editorMode": "code",
+              "queryType": "instant",
+              "expr": "component:=\"worker-business\" AND worker:~\"^(${worker:regex})$\" AND kind:=\"exception\"",
+              "maxLines": 100
+            }
+          ],
+          "options": {
+            "showTime": true,
+            "showLabels": false,
+            "wrapLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending"
+          }
+        },
+        {
+          "id": 2,
+          "type": "logs",
+          "title": "业务日志",
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 24,
+            "h": 14
+          },
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "krun-worker-logs"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "editorMode": "code",
+              "queryType": "instant",
+              "expr": "component:=\"worker-business\" AND worker:~\"^(${worker:regex})$\" AND kind:=\"console\" AND level:~\"^(${level:regex})$\"",
+              "maxLines": 200
+            }
+          ],
+          "options": {
+            "showTime": true,
+            "showLabels": false,
+            "wrapLogMessage": true,
+            "enableLogDetails": true,
+            "sortOrder": "Descending"
+          }
+        }
+      ]
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: victoria-logs-data
+  namespace: krun-dev
+spec:
+  accessModes: [ReadWriteOnce]
+  # 可按环境覆盖：留空使用默认 StorageClass。
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoria-logs
+  namespace: krun-dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: victoria-logs
+  template:
+    metadata:
+      labels:
+        app: victoria-logs
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: victoria-logs
+          image: victoriametrics/victoria-logs:v1.55.0
+          args:
+            - -httpListenAddr=:9428
+            - -storageDataPath=/storage
+            - -retentionPeriod=3d
+            - -retention.maxDiskUsagePercent=85
+          ports:
+            - name: http
+              containerPort: 9428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /storage
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: victoria-logs-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs
+  namespace: krun-dev
+spec:
+  selector:
+    app: victoria-logs
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: krun-log-receiver
+  namespace: krun-dev
+spec:
+  # 本地 Tail 会话只保存在本进程内。
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: krun-log-receiver
+  template:
+    metadata:
+      labels:
+        app: krun-log-receiver
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: receiver
+          # 与该清单中的 krun-runtime 使用同一运行时镜像构建。
+          image: krun-runtime:dev
+          command: [node, /app/dev-log-receiver.js]
+          env:
+            - name: RECEIVER_PORT
+              value: "8080"
+            - name: VICTORIA_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: krun-dev-log-config
+                  key: VICTORIA_URL
+            - name: LOG_TAIL_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: krun-dev-log-config
+                  key: LOG_TAIL_PUBLIC_URL
+            - name: LOG_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: LOG_INGEST_TOKEN
+            - name: LOG_TAIL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: LOG_TAIL_TOKEN
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: krun-log-receiver
+  namespace: krun-dev
+spec:
+  selector:
+    app: krun-log-receiver
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: krun-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.3.1
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: GRAFANA_ADMIN_PASSWORD
+            - name: KRUN_VICTORIALOGS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: krun-dev-log-config
+                  key: KRUN_VICTORIALOGS_URL
+            # 可按环境覆盖为签名插件的内网镜像地址。
+            - name: GF_PLUGINS_PREINSTALL_SYNC
+              value: victoriametrics-logs-datasource@0.35.0@https://github.com/VictoriaMetrics/victorialogs-datasource/releases/download/v0.35.0/victoriametrics-logs-datasource-v0.35.0.zip
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning
+              readOnly: true
+            - name: dashboard
+              mountPath: /etc/grafana/dashboards
+              readOnly: true
+      volumes:
+        - name: provisioning
+          configMap:
+            name: krun-dev-log-config
+            items:
+              - key: victorialogs.yaml
+                path: datasources/victorialogs.yaml
+              - key: dashboards.yaml
+                path: dashboards/worker-logs.yaml
+        - name: dashboard
+          configMap:
+            name: krun-dev-log-config
+            items:
+              - key: worker-logs.json
+                path: worker-logs.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: krun-dev
+spec:
+  selector:
+    app: grafana
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http

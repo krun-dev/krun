@@ -106,6 +106,7 @@ Service Worker 格式仍超出兼容范围。资产路由支持 `run_worker_firs
 合并和删除响应头；`_redirects` 支持 301/302/303/307/308 和站内 200 重写，
 不代理外部站点。规则仅作用于静态响应，随资产版本冻结。部署说明使用 `annotations["workers/message"]`，版本标签和说明随版本保存。
 缺失接口和不支持的绑定会返回错误。静态资产也可以继续走 krun 原有构建入口。
+单集群开发环境可通过[独立日志入口](../deploy/dev-cluster/README.md#worker-业务日志)使用 `wrangler tail`。
 
 ## 域名与路由
 
