@@ -188,6 +188,32 @@ Rust 在转发前为新流占用额度，结束或断开时释放。进程 CPU �
 `workerd_slot` 和 `execution_group` 区分，可在 [Runtime 大盘](../deploy/observability/README.md) 查看。
 合成负载复现命令和历史基线见 [执行池压测](../tests/runtime-load/README.md)。
 
+### Supervisor 隔离、自愈与扩展配置
+
+`krun-runtime-supervisor` 的以下环境变量均内置默认值，不显式配置即可直接启用，按需在 Runtime Deployment 的 `env` 中覆盖：
+
+| 环境变量 | 默认值 | 允许范围 | 作用与调优建议 |
+| --- | --- | --- | --- |
+| `POOL_ORDINARY` | `2` | `1–16` | 普通组常驻 `workerd` 槽位数；8C16G 等大 Pod 建议设为 `6` 左右 |
+| `POOL_COMPUTE` | `2` | `0–16` | 计算组常驻 `workerd` 槽位数；设为 `0` 时全部流量进入普通组 |
+| `POOL_WATCHDOG_INTERVAL_MS` | `1000` | `0–60000` | 槽位存活探活间隔（ms）；设为 `0` 关闭 Watchdog |
+| `POOL_WATCHDOG_FAILURES` | `3` | `1–60` | 连续探活失败次数阈值；达到后立刻摘流、强杀重启该 `workerd`，并将当时在途 Host 记入自动降级表 |
+| `POOL_SHORT_READ_TIMEOUT_MS` | `30000` | `0–600000` | serving 模式下短请求上游读超时（ms）；`0` 表示不限制，SSE/WebSocket 长流不受此参数影响 |
+| `POOL_SHORT_WRITE_TIMEOUT_MS` | `30000` | `0–600000` | serving 模式下短请求上游写超时（ms）；`0` 表示不限制 |
+| `POOL_AUTO_COMPUTE_CPU_MS` | `50` | `0–60000` | 单次 Worker 调用触发高 CPU 上报的阈值（ms）；`0` 表示关闭动态自动降级，普通快请求低于阈值时零额外回调 |
+| `POOL_AUTO_COMPUTE_HITS` | `3` | `1–100` | 滑动窗口内累计命中高 CPU 多少次后自动降级到计算组 |
+| `POOL_AUTO_COMPUTE_WINDOW_MS` | `30000` | `1000–600000` | 统计高 CPU 命中次数的滑动窗口（ms） |
+| `POOL_AUTO_COMPUTE_TTL_MS` | `300000` | `1000–3600000` | 自动降级到计算组的基础时长（ms）；宽限期（`2×TTL`）内再犯按 `1x / 2x / 4x` 指数退避 |
+| `POOL_AUTO_COMPUTE_MAX_HOSTS` | `4096` | `64–100000` | 自动降级跟踪表的 LRU 容量上限 |
+| `POOL_MAX_ROUTED_KEYS` | `4096` | `1–100000` | 跨 Pod 路由热亲和表（`Router.hosts`）的 LRU 容量上限 |
+| `POOL_PEER_SUBSET` | `16` | `0–64` | 每个 Pod 探活和单跳转发的同池邻居子集上限；`0` 表示全量，大池建议保持 `8–16` 避免 $O(N^2)$ 探活 |
+
+对应 Prometheus 观测指标（`8084/metrics`）：
+
+- `krun_execution_slot_watchdog_restarts_total{workerd_slot,execution_group}`：Watchdog 主动重启卡死 `workerd` 槽位的累计次数。
+- `krun_execution_auto_demoted_hosts`：当前处于自动降级状态（路由至计算组）的 Host 数量。
+- `krun_execution_auto_demotions_total`：累计触发自动降级（含高 CPU 归因与 Watchdog 归因）的总次数。
+
 ## 配置分发与权限
 
 默认 v2 按 host/path 绑定、发布目标与不可变 Version 分资源订阅。每个 Pod 一条 Protobuf WebSocket，

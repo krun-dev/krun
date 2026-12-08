@@ -350,6 +350,32 @@ pub async fn cold_load(session: &mut Session, pool: &Pool) -> Result<()> {
     crate::respond(session, status, body, false).await
 }
 
+pub async fn report_cpu(session: &mut Session, pool: &Pool) -> Result<()> {
+    let settings = pool.serving.as_ref().expect("serving coordinator");
+    if !authorized(session, settings) {
+        return crate::respond(session, 403, String::new(), false).await;
+    }
+    let headers = &session.req_header().headers;
+    let host = headers
+        .get("x-krun-host")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.len() <= 255);
+    let cpu_ms = headers
+        .get("x-krun-cpu-ms")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0);
+    let status = match (host, cpu_ms) {
+        (Some(host), Some(cpu_ms)) => {
+            pool.demotion.record_cpu(host, cpu_ms, Instant::now());
+            204
+        }
+        _ => 400,
+    };
+    crate::respond(session, status, String::new(), false).await
+}
+
 pub async fn grant_ack(session: &mut Session, pool: &Pool) -> Result<()> {
     let settings = pool.serving.as_ref().expect("serving coordinator");
     if !authorized(session, settings) {

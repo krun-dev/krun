@@ -1,0 +1,612 @@
+# krun 单集群一键开发环境（无 LoadBalancer、无 Gateway CRD 依赖）
+#
+# 组件：
+#   - 单节点 PostgreSQL（挂载 PVC postgres-data）
+#   - 单节点 MinIO（挂载 PVC minio-data，提供 S3 兼容制品存储）
+#   - krun-control（控制面 + 控制台，NodePort 30090，内部 Runtime API 9001）
+#   - krun-runtime（Pingora Supervisor + 多 workerd 执行池，NodePort 30080）
+#
+# 使用方式：
+#   1. 按集群实际 StorageClass 和镜像地址调整下方标记了 # 可按环境覆盖 的字段
+#      （不要把真实生产凭据或 kubeconfig 写入本文件）
+#   2. kubectl apply -f deploy/dev-cluster/krun-dev.yaml
+#   3. 本机 /etc/hosts 添加：
+#        <任意节点IP>  console.krun.local hello.krun.local
+#   4. 浏览器访问控制台：http://console.krun.local:30090
+#      请求 Worker HTTP：curl -H "Host: hello.krun.local" http://<任意节点IP>:30080/
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krun-dev
+---
+# 仅限本地/开发集群使用的占位凭据；生产环境请通过外部 Secret 管理注入
+apiVersion: v1
+kind: Secret
+metadata:
+  name: krun-dev-secrets
+  namespace: krun-dev
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "krun-dev-pg-password"
+  KRUN_DATABASE_URL: "postgres://postgres:krun-dev-pg-password@postgres:5432/krun_dev?sslmode=disable"
+  MINIO_ROOT_USER: "krun-dev-s3"
+  MINIO_ROOT_PASSWORD: "krun-dev-s3-password"
+  KRUN_S3_ACCESS: "krun-dev-s3"
+  KRUN_S3_SECRET: "krun-dev-s3-password"
+  KRUN_RUNTIME_TOKEN: "krun-dev-runtime-token-0123456789abcdef"
+  KRUN_MANAGEMENT_TOKEN: "krun-dev-mgmt-token-0123456789abcdef"
+  # 32 字节 Base64 密钥（仅用于开发环境加密 Worker Secret）
+  KRUN_WORKERS_SECRETS_KEY: "a3J1bi1kZXYtd29ya2Vycy1zZWNyZXRzLWtleS0wMDA="
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: krun-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # 可按环境覆盖：留空使用默认 StorageClass，或指定如 ebs-ssd / standard
+  # storageClassName: ebs-ssd
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data
+  namespace: krun-dev
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # 可按环境覆盖
+  # storageClassName: ebs-ssd
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: krun-dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          # 可按环境覆盖为内网镜像源
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+              name: pg
+          env:
+            - name: POSTGRES_DB
+              value: krun_dev
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "krun_dev"]
+            initialDelaySeconds: 5
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: krun-dev
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: krun-dev
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: minio
+  template:
+    metadata:
+      labels:
+        app: minio
+    spec:
+      containers:
+        - name: minio
+          # 可按环境覆盖为内网镜像源
+          image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+          args: ["server", "/data", "--console-address", ":9001"]
+          ports:
+            - containerPort: 9000
+              name: s3
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: MINIO_ROOT_USER
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: MINIO_ROOT_PASSWORD
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: 9000
+            initialDelaySeconds: 3
+            periodSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: minio-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: krun-dev
+spec:
+  selector:
+    app: minio
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: 9000
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: krun-control-config
+  namespace: krun-dev
+data:
+  control.yaml: |
+    listen: 0.0.0.0:9000
+    internal_listen: 0.0.0.0:9001
+    public_url: http://console.krun.local:30090
+    development: true
+    db: ${KRUN_DATABASE_URL}
+    providers:
+      - id: local
+        source_id: krun-dev-local
+        type: dev
+        name: 开发环境免密登录
+    workers:
+      reconcile_concurrency: 4
+      namespace: krun-dev
+      builder_image: krun-worker-builder:dev
+      clone_directory: /workdir
+      runtime_pools:
+        - id: default
+          access: [public, private]
+          private_egress: direct
+          public_egress: direct
+          runtime_service: krun-runtime
+          execution:
+            streams:
+              sse_paths: [/sse]
+          runtime_token: ${KRUN_RUNTIME_TOKEN}
+          management_token: ${KRUN_MANAGEMENT_TOKEN}
+          labels:
+            placement: default
+          default: true
+      domains:
+        - id: dev
+          types: [worker_default]
+          domain: krun.local
+          label: 开发域
+          access: private
+          labels:
+            exposure: internal
+          default: true
+      network_profiles:
+        - id: dev-default
+          name: 开发默认网络
+          description: 单集群开发环境，通过 NodePort + Host 直接访问 HTTP Worker。
+          pool_selector:
+            placement: default
+          domain_selector:
+            exposure: internal
+          requirements:
+            ingress: [private]
+            private_egress: direct
+            public_egress: direct
+          approval: none
+          visibility: public
+          default: true
+      secrets_active_key: v1
+      secrets_keys:
+        v1: ${KRUN_WORKERS_SECRETS_KEY}
+      artifact_storage:
+        endpoint: http://minio:9000
+        bucket: krun-dev-artifacts
+        location_id: primary
+        credentials:
+          mode: ak_sk
+          access_key_id: ${KRUN_S3_ACCESS}
+          secret_access_key: ${KRUN_S3_SECRET}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krun-control
+  namespace: krun-dev
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krun-control
+  namespace: krun-dev
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "secrets"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krun-control
+  namespace: krun-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krun-control
+subjects:
+  - kind: ServiceAccount
+    name: krun-control
+    namespace: krun-dev
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: krun-control
+  namespace: krun-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: krun-control
+  template:
+    metadata:
+      labels:
+        app: krun-control
+    spec:
+      serviceAccountName: krun-control
+      containers:
+        - name: control
+          # 可按环境覆盖为实际构建的控制面镜像
+          image: krun-control:dev
+          ports:
+            - containerPort: 9000
+              name: http
+            - containerPort: 9001
+              name: internal
+          env:
+            - name: KRUN_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_DATABASE_URL
+            - name: KRUN_S3_ACCESS
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_S3_ACCESS
+            - name: KRUN_S3_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_S3_SECRET
+            - name: KRUN_RUNTIME_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_RUNTIME_TOKEN
+            - name: KRUN_MANAGEMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_MANAGEMENT_TOKEN
+            - name: KRUN_WORKERS_SECRETS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_WORKERS_SECRETS_KEY
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: workdir
+              mountPath: /workdir
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: 9000
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: config
+          configMap:
+            name: krun-control-config
+        - name: workdir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: krun-control
+  namespace: krun-dev
+spec:
+  type: NodePort
+  selector:
+    app: krun-control
+  ports:
+    - name: http
+      port: 9000
+      targetPort: 9000
+      nodePort: 30090
+    - name: internal
+      port: 9001
+      targetPort: 9001
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: krun-runtime-config
+  namespace: krun-dev
+data:
+  runtime.capnp: |
+    using Workerd = import "/workerd/workerd.capnp";
+
+    const config :Workerd.Config = (
+      services = [
+        (name = "entry", worker = (
+          modules = [
+            (name = "entry.js", esModule = embed "/app/entry.js"),
+            (name = "assets.js", esModule = embed "/app/assets.js"),
+            (name = "service.js", esModule = embed "/app/service.js"),
+            (name = "cache.js", esModule = embed "/app/cache.js"),
+            (name = "storage.js", esModule = embed "/app/storage.js"),
+            (name = "storage/signature.js", esModule = embed "/app/storage/signature.js"),
+            (name = "storage/signer.js", esModule = embed "/app/storage/signer.js"),
+            (name = "storage/metadata.js", esModule = embed "/app/storage/metadata.js"),
+            (name = "storage/xml.js", esModule = embed "/app/storage/xml.js"),
+            (name = "storage/binding.js", esModule = embed "/app/storage/binding.js"),
+          ],
+          compatibilityDate = "2026-09-28",
+          bindings = [
+            (name = "CONFIG_PROTOCOL", text = "2"),
+            (name = "RUNTIME_POOL", text = "default"),
+            (name = "POOL_SLOT", text = "krun-unassigned-slot"),
+            (name = "RUNTIME_TOKEN", fromEnvironment = "KRUN_RUNTIME_TOKEN"),
+            (name = "MANAGEMENT_TOKEN", fromEnvironment = "KRUN_MANAGEMENT_TOKEN"),
+            (name = "PLATFORM", service = "control"),
+            (name = "POOL_COORDINATOR", service = "coordinator"),
+            (name = "LOADER", workerLoader = ()),
+          ],
+        )),
+        (name = "control", external = (address = "krun-control:9001", http = ())),
+        (name = "coordinator", external = (address = "127.0.0.1:8085", http = ())),
+      ],
+      sockets = [
+        (name = "private", address = "127.0.0.1:0", http = (), service = "entry"),
+        (name = "management", address = "127.0.0.1:0", http = (), service = (name = "entry", entrypoint = "Management")),
+        (name = "metrics", address = "127.0.0.1:0", http = (), service = (name = "entry", entrypoint = "Metrics")),
+      ],
+    );
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: krun-runtime
+  namespace: krun-dev
+spec:
+  # 开发/kind 环境默认 1 副本，需验证跨 Pod 溢出时改为 2+
+  replicas: 1
+  selector:
+    matchLabels:
+      app: krun-runtime
+      pool: default
+  template:
+    metadata:
+      labels:
+        app: krun-runtime
+        pool: default
+    spec:
+      containers:
+        - name: runtime
+          # 可按环境覆盖为实际构建的运行时镜像
+          image: krun-runtime:dev
+          command:
+            - /usr/local/bin/krun-runtime-supervisor
+            - --serving
+            - /app/node_modules/workerd/bin/workerd
+            - /config/runtime.capnp
+          ports:
+            - containerPort: 8081
+              name: http
+            - containerPort: 8082
+              name: execution
+            - containerPort: 8083
+              name: management
+            - containerPort: 8084
+              name: metrics
+          env:
+            - name: POOL_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: POOL_PEER_DNS
+              value: krun-runtime-peers.krun-dev.svc.cluster.local
+            - name: POOL_PEER_SUBSET
+              value: "16"
+            - name: POOL_ORDINARY
+              value: "2"
+            - name: POOL_COMPUTE
+              value: "2"
+            - name: POOL_STREAMS_ENABLED
+              value: "1"
+            # Watchdog 与短请求超时兜底
+            - name: POOL_WATCHDOG_INTERVAL_MS
+              value: "1000"
+            - name: POOL_WATCHDOG_FAILURES
+              value: "3"
+            - name: POOL_SHORT_READ_TIMEOUT_MS
+              value: "30000"
+            - name: POOL_SHORT_WRITE_TIMEOUT_MS
+              value: "30000"
+            # 动态 CPU 自动降级到 Compute 组
+            - name: POOL_AUTO_COMPUTE_CPU_MS
+              value: "50"
+            - name: POOL_AUTO_COMPUTE_HITS
+              value: "3"
+            - name: POOL_AUTO_COMPUTE_WINDOW_MS
+              value: "30000"
+            - name: POOL_AUTO_COMPUTE_TTL_MS
+              value: "300000"
+            - name: POOL_MANAGEMENT_TOKEN_FILE
+              value: /secrets/KRUN_MANAGEMENT_TOKEN
+            - name: KRUN_RUNTIME_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_RUNTIME_TOKEN
+            - name: KRUN_MANAGEMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-secrets
+                  key: KRUN_MANAGEMENT_TOKEN
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8083
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: config
+          configMap:
+            name: krun-runtime-config
+        - name: secrets
+          secret:
+            secretName: krun-dev-secrets
+---
+# 无 LB：直接通过 NodePort 30080 承接所有 *.krun.local HTTP Worker 流量
+apiVersion: v1
+kind: Service
+metadata:
+  name: krun-runtime
+  namespace: krun-dev
+spec:
+  type: NodePort
+  selector:
+    app: krun-runtime
+    pool: default
+  ports:
+    - name: http
+      port: 8081
+      targetPort: 8081
+      nodePort: 30080
+    - name: management
+      port: 8083
+      targetPort: 8083
+    - name: metrics
+      port: 8084
+      targetPort: 8084
+---
+# 同池 Peer 发现用 Headless Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: krun-runtime-peers
+  namespace: krun-dev
+spec:
+  clusterIP: None
+  selector:
+    app: krun-runtime
+    pool: default
+  ports:
+    - name: execution
+      port: 8082
+      targetPort: 8082

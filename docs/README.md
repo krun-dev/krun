@@ -41,7 +41,7 @@ KRUN_INTERNAL_DOCS_DIR=../docs-internal npm run docs:dev
 | 内容 | 入口 |
 | --- | --- |
 | 代码分层与模块边界 | [架构](architecture.md) |
-| 开发拓扑与启动 | [local-first](local-dev.md) |
+| 开发拓扑与启动 | [local-first](local-dev.md) · [单集群一键开发（支持 kind）](../deploy/dev-cluster/README.md) |
 | 静态控制台、同源 API 与部署 | [部署](deployment.md) |
 | 公司 Kubernetes / kgateway 部署包 | [公司内网部署](../deploy/production/README.md) |
 | Workers 指标查询、Grafana 嵌入与采集验证 | [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md) · [运行指标部署](../deploy/observability/README.md) |

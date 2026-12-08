@@ -1886,6 +1886,38 @@ function recordWorkerRequest(version, ctx, manifest) {
   return entry;
 }
 
+function extractTailHost(onset) {
+  const rawUrl = onset?.event?.info?.request?.url ?? onset?.event?.request?.url;
+  if (typeof rawUrl !== "string" || !rawUrl) return "";
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function reportHeavyCpu(env, ctx, host, cpuTime) {
+  if (!host || !Number.isFinite(cpuTime) || !env?.POOL_COORDINATOR || !env?.MANAGEMENT_TOKEN) {
+    return;
+  }
+  const threshold = Number(env.POOL_AUTO_COMPUTE_CPU_MS ?? 50);
+  if (!Number.isFinite(threshold) || threshold <= 0 || cpuTime < threshold) {
+    return;
+  }
+  const send = env.POOL_COORDINATOR.fetch("http://pool-coordinator/cpu-report", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.MANAGEMENT_TOKEN}`,
+      "x-krun-host": host,
+      "x-krun-cpu-ms": String(cpuTime),
+    },
+    signal: AbortSignal.timeout(500),
+  }).catch(() => {});
+  if (typeof ctx?.waitUntil === "function") {
+    ctx.waitUntil(send);
+  }
+}
+
 // Track workerd invocations, including loopback entrypoints that can
 // continue in waitUntil after their calling invocation has completed.
 export class IsolateActivity extends WorkerEntrypoint {
@@ -1915,6 +1947,7 @@ export class IsolateActivity extends WorkerEntrypoint {
       };
     }
 
+    const host = extractTailHost(onset);
     entry.inFlight++;
     let completed = false;
     return ({ event }) => {
@@ -1922,6 +1955,7 @@ export class IsolateActivity extends WorkerEntrypoint {
         completed = true;
         entry.inFlight--;
         recordWorkerCpu(entry.metricVersion, event.cpuTime);
+        reportHeavyCpu(this.env, this.ctx, host, event.cpuTime);
       }
     };
   }

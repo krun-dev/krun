@@ -1,10 +1,11 @@
 mod admission;
 mod config_agent;
+mod demotion;
 mod rejection;
 mod routing;
 mod serving;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::io;
 use std::net::{SocketAddr, TcpListener};
@@ -13,7 +14,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -152,6 +153,42 @@ fn group_limits(shared: &str, ordinary: &str, compute: &str, fallback: usize) ->
     ]
 }
 
+#[derive(Clone, Copy)]
+struct ShortTimeouts {
+    read: Option<Duration>,
+    write: Option<Duration>,
+}
+
+impl ShortTimeouts {
+    fn from_env() -> Self {
+        let parse = |name: &str, default: usize| {
+            let ms = count(name, default, 0, 600_000) as u64;
+            (ms > 0).then(|| Duration::from_millis(ms))
+        };
+        Self {
+            read: parse("POOL_SHORT_READ_TIMEOUT_MS", 30_000),
+            write: parse("POOL_SHORT_WRITE_TIMEOUT_MS", 30_000),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WatchdogConfig {
+    interval: Duration,
+    failures: usize,
+}
+
+impl WatchdogConfig {
+    fn from_env() -> Self {
+        Self {
+            interval: Duration::from_millis(
+                count("POOL_WATCHDOG_INTERVAL_MS", 1_000, 0, 60_000) as u64,
+            ),
+            failures: count("POOL_WATCHDOG_FAILURES", 3, 1, 60),
+        }
+    }
+}
+
 struct Endpoint {
     address: SocketAddr,
     pid: Option<u32>,
@@ -159,6 +196,7 @@ struct Endpoint {
     in_flight: [AtomicUsize; 2],
     cpu: RwLock<SlotCpu>,
     ledger: Arc<LoadLedger>,
+    active_hosts: Mutex<HashMap<String, usize>>,
 }
 
 impl Endpoint {
@@ -170,13 +208,40 @@ impl Endpoint {
             in_flight: Default::default(),
             cpu: RwLock::default(),
             ledger: Arc::default(),
+            active_hosts: Mutex::default(),
         }
+    }
+
+    fn track_host(&self, host: &str) {
+        if host.is_empty() {
+            return;
+        }
+        let mut active = self.active_hosts.lock().unwrap();
+        *active.entry(host.to_owned()).or_insert(0) += 1;
+    }
+
+    fn untrack_host(&self, host: &str) {
+        if host.is_empty() {
+            return;
+        }
+        let mut active = self.active_hosts.lock().unwrap();
+        if let Some(count) = active.get_mut(host) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(host);
+            }
+        }
+    }
+
+    fn snapshot_active_hosts(&self) -> Vec<String> {
+        self.active_hosts.lock().unwrap().keys().cloned().collect()
     }
 }
 
 struct Lease {
     endpoint: Arc<Endpoint>,
     slot: Arc<Slot>,
+    host: String,
     load: Option<LoadPermit>,
     traffic: Traffic,
     _stream: Option<StreamPermit>,
@@ -185,6 +250,7 @@ struct Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         self.endpoint.in_flight[self.traffic.index()].fetch_sub(1, Ordering::Relaxed);
+        self.endpoint.untrack_host(&self.host);
     }
 }
 
@@ -195,6 +261,7 @@ struct Slot {
     requests: AtomicUsize,
     cold: AtomicUsize,
     busy: AtomicUsize,
+    watchdog_restarts: AtomicUsize,
     rejected_by_reason: RejectionCounts,
 }
 
@@ -213,6 +280,7 @@ struct Pool {
     in_flight_limits: [usize; 2],
     streams: Option<Streams>,
     policy: Option<Arc<Policy>>,
+    demotion: Arc<demotion::DemotionTracker>,
     local: [AtomicUsize; 4],
     forwarded: [AtomicUsize; 4],
     refused: [AtomicUsize; 4],
@@ -286,9 +354,11 @@ impl Pool {
                 slot.reject(Rejection::WorkerdInFlight, &mut reasons);
                 continue;
             }
+            endpoint.track_host(host);
             let mut lease = Lease {
                 endpoint,
                 slot: slot.clone(),
+                host: host.to_owned(),
                 load: None,
                 traffic,
                 _stream: stream.take(),
@@ -478,6 +548,12 @@ impl Pool {
                 slot.busy.load(Ordering::Relaxed)
             )
             .unwrap();
+            writeln!(
+                out,
+                "krun_execution_slot_watchdog_restarts_total{labels} {}",
+                slot.watchdog_restarts.load(Ordering::Relaxed)
+            )
+            .unwrap();
             slot.rejected_by_reason.metrics(
                 &mut out,
                 "krun_execution_slot_admission_rejections_total",
@@ -547,6 +623,7 @@ impl Pool {
         if let Some(policy) = &self.policy {
             policy.metrics(&mut out);
         }
+        self.demotion.metrics(&mut out);
         out
     }
 }
@@ -568,6 +645,7 @@ struct Proxy {
     bench_pod_name: Option<String>,
     bench_delay_file: Option<PathBuf>,
     retry_budget: Duration,
+    short_timeouts: ShortTimeouts,
     config_agent: Option<Arc<config_agent::Agent>>,
 }
 
@@ -657,6 +735,7 @@ impl ProxyHttp for Proxy {
             }
             match session.req_header().uri.path() {
                 "/ack" => serving::grant_ack(session, &self.pool).await?,
+                "/cpu-report" => serving::report_cpu(session, &self.pool).await?,
                 "/cold/reserve" | "/cold/release" => {
                     serving::cold_load(session, &self.pool).await?
                 }
@@ -1004,12 +1083,23 @@ impl ProxyHttp for Proxy {
                 Error::explain(ErrorType::HTTPStatus(503), "no ready management endpoint")
             })?;
             ctx.target = Some(Target::Management);
-            return Ok(execution_peer(target, self.pool.serving.is_some()));
+            return Ok(execution_peer(
+                target,
+                self.pool.serving.is_some(),
+                Traffic::Short,
+                self.short_timeouts,
+            ));
         }
+        let has_compute = self.pool.slots.len() > self.pool.ordinary;
         let compute = self.pool.serving.as_ref().map_or_else(
-            || matches!(host.as_str(), "cpu-a.test" | "cpu-b.test"),
+            || {
+                matches!(host.as_str(), "cpu-a.test" | "cpu-b.test")
+                    || (has_compute && self.pool.demotion.is_demoted(&host))
+            },
             |settings| {
-                self.pool.slots.len() > self.pool.ordinary && settings.compute_hosts.contains(&host)
+                has_compute
+                    && (settings.compute_hosts.contains(&host)
+                        || self.pool.demotion.is_demoted(&host))
             },
         );
         let group = if compute {
@@ -1084,7 +1174,12 @@ impl ProxyHttp for Proxy {
                             let address = lease.address();
                             self.pool.forwarded[i].fetch_add(1, Ordering::Relaxed);
                             ctx.target = Some(Target::Remote(lease));
-                            return Ok(execution_peer(address, self.pool.serving.is_some()));
+                            return Ok(execution_peer(
+                                address,
+                                self.pool.serving.is_some(),
+                                traffic,
+                                self.short_timeouts,
+                            ));
                         }
                         Err(remote_reasons) => reasons.extend(remote_reasons),
                     }
@@ -1102,16 +1197,29 @@ impl ProxyHttp for Proxy {
             }
         };
         ctx.target = Some(target);
-        Ok(execution_peer(address, self.pool.serving.is_some()))
+        Ok(execution_peer(
+            address,
+            self.pool.serving.is_some(),
+            traffic,
+            self.short_timeouts,
+        ))
     }
 }
 
-fn execution_peer(address: SocketAddr, serving: bool) -> Box<HttpPeer> {
+fn execution_peer(
+    address: SocketAddr,
+    serving: bool,
+    traffic: Traffic,
+    short_timeouts: ShortTimeouts,
+) -> Box<HttpPeer> {
     let mut peer = HttpPeer::new(address, false, String::new());
     peer.options.connection_timeout = Some(Duration::from_millis(250));
     if !serving {
         peer.options.read_timeout = Some(Duration::from_secs(10));
         peer.options.write_timeout = Some(Duration::from_secs(10));
+    } else if traffic == Traffic::Short {
+        peer.options.read_timeout = short_timeouts.read;
+        peer.options.write_timeout = short_timeouts.write;
     }
     Box::new(peer)
 }
@@ -1120,6 +1228,7 @@ struct Supervisor {
     pool: Arc<Pool>,
     workerd: PathBuf,
     config: PathBuf,
+    watchdog: WatchdogConfig,
 }
 
 #[async_trait]
@@ -1132,6 +1241,7 @@ impl BackgroundService for Supervisor {
                 self.workerd.clone(),
                 self.config.clone(),
                 Arc::clone(&self.pool),
+                self.watchdog,
                 shutdown.clone(),
             ));
         }
@@ -1211,11 +1321,38 @@ async fn stop(child: &mut tokio::process::Child) {
     }
 }
 
+async fn watch_slot_liveness(
+    address: SocketAddr,
+    sockets: Option<serving::ChildSockets>,
+    watchdog: WatchdogConfig,
+) {
+    if watchdog.interval.is_zero() {
+        std::future::pending::<()>().await;
+    }
+    let mut consecutive_failures = 0usize;
+    loop {
+        sleep(watchdog.interval).await;
+        let ok = match sockets {
+            Some(ref sockets) => serving::probe_ready(sockets.management).await,
+            None => probe(address).await,
+        };
+        if ok {
+            consecutive_failures = 0;
+        } else {
+            consecutive_failures += 1;
+            if consecutive_failures >= watchdog.failures {
+                return;
+            }
+        }
+    }
+}
+
 async fn supervise(
     slot: Arc<Slot>,
     workerd: PathBuf,
     config: PathBuf,
     pool: Arc<Pool>,
+    watchdog: WatchdogConfig,
     mut shutdown: ShutdownWatch,
 ) {
     let serving = pool.serving.is_some();
@@ -1260,6 +1397,17 @@ async fn supervise(
                     tokio::select! {
                         _ = shutdown.changed() => {}
                         status = child.wait() => eprintln!("{} exited: {status:?}", slot.name),
+                        _ = watch_slot_liveness(address, sockets, watchdog) => {
+                            slot.watchdog_restarts.fetch_add(1, Ordering::Relaxed);
+                            let blamed = endpoint.snapshot_active_hosts();
+                            pool.demotion.record_watchdog_blame(&blamed, Instant::now());
+                            eprintln!(
+                                "watchdog restarting wedged {} after {} failed probes (blamed_hosts={})",
+                                slot.name,
+                                watchdog.failures,
+                                blamed.len()
+                            );
+                        }
                     }
                     *slot.endpoint.write().unwrap() = None;
                     if *shutdown.borrow() {
@@ -1316,6 +1464,40 @@ fn configuration_agent_tls_has_a_crypto_provider() {
     let _ = rustls::ClientConfig::builder();
 }
 
+#[test]
+fn serving_timeouts_apply_only_to_short_traffic() {
+    let addr: SocketAddr = "127.0.0.1:8081".parse().unwrap();
+    let timeouts = ShortTimeouts {
+        read: Some(Duration::from_secs(15)),
+        write: Some(Duration::from_secs(20)),
+    };
+    let short_peer = execution_peer(addr, true, Traffic::Short, timeouts);
+    assert_eq!(short_peer.options.read_timeout, Some(Duration::from_secs(15)));
+    assert_eq!(short_peer.options.write_timeout, Some(Duration::from_secs(20)));
+
+    let stream_peer = execution_peer(addr, true, Traffic::Stream, timeouts);
+    assert_eq!(stream_peer.options.read_timeout, None);
+    assert_eq!(stream_peer.options.write_timeout, None);
+}
+
+#[test]
+fn endpoint_tracks_and_clears_active_hosts() {
+    let endpoint = Endpoint::new("127.0.0.1:8081".parse().unwrap(), Some(1234));
+    endpoint.track_host("a.example.com");
+    endpoint.track_host("a.example.com");
+    endpoint.track_host("b.example.com");
+    let mut hosts = endpoint.snapshot_active_hosts();
+    hosts.sort();
+    assert_eq!(hosts, vec!["a.example.com", "b.example.com"]);
+
+    endpoint.untrack_host("a.example.com");
+    assert_eq!(endpoint.snapshot_active_hosts().len(), 2);
+    endpoint.untrack_host("a.example.com");
+    assert_eq!(endpoint.snapshot_active_hosts(), vec!["b.example.com"]);
+    endpoint.untrack_host("b.example.com");
+    assert!(endpoint.snapshot_active_hosts().is_empty());
+}
+
 fn main() {
     configure_tls();
     let supervised = env::args_os().nth(1).is_some_and(|arg| arg == "--serving");
@@ -1333,8 +1515,8 @@ fn main() {
         1,
         65_535,
     );
-    let ordinary = count("POOL_ORDINARY", 2, 1, 2);
-    let compute = count("POOL_COMPUTE", 2, 0, 3);
+    let ordinary = count("POOL_ORDINARY", 2, 1, 16);
+    let compute = count("POOL_COMPUTE", 2, 0, 16);
     let mut slots = Vec::new();
     for (group, count) in [(Group::Ordinary, ordinary), (Group::Compute, compute)] {
         for i in 0..count {
@@ -1347,6 +1529,7 @@ fn main() {
                 requests: AtomicUsize::new(0),
                 cold: AtomicUsize::new(0),
                 busy: AtomicUsize::new(0),
+                watchdog_restarts: AtomicUsize::new(0),
                 rejected_by_reason: Default::default(),
             }));
         }
@@ -1386,6 +1569,7 @@ fn main() {
         streams: (supervised && env::var("POOL_STREAMS_ENABLED").as_deref() == Ok("1"))
             .then(Streams::from_env),
         policy: policy.clone(),
+        demotion: Arc::new(demotion::DemotionTracker::from_env()),
         local: Default::default(),
         forwarded: Default::default(),
         refused: Default::default(),
@@ -1420,6 +1604,7 @@ fn main() {
                 pool: Arc::clone(&pool),
                 workerd,
                 config,
+                watchdog: WatchdogConfig::from_env(),
             },
         ));
     }
@@ -1492,6 +1677,7 @@ fn main() {
         bench_pod_name: pod_name,
         bench_delay_file: env::var_os("POOL_BENCH_DELAY_FILE").map(PathBuf::from),
         retry_budget,
+        short_timeouts: ShortTimeouts::from_env(),
         config_agent: if supervised {
             let path = PathBuf::from(env::args_os().nth(3).expect("workerd config"));
             config_agent::Agent::from_config(&path).expect("configuration agent settings")
