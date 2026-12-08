@@ -17,6 +17,11 @@
 # worker_metrics:
 #   grafana_url: https://grafana.example.com
 #   dashboard_uid: krun-worker-metrics
+# 可选。先为 Grafana 用户限制对应的 VictoriaLogs 数据源访问范围。
+# Worker 与环境变量用于筛选，不授予日志读取权限。
+# worker_logs:
+#   grafana_url: https://grafana.example.com
+#   dashboard_uid: krun-worker-logs
 # 若不用 Vite、直接访问 Go 提供的静态前端，本地 public_url 改为 http://127.0.0.1:8080。
 listen: 0.0.0.0:8080
 # Workers runtime 的配置流、制品下载与 ACK 只监听此端口。启用下方 workers:

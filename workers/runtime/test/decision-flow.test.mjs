@@ -539,6 +539,81 @@ await check(
   },
 );
 
+await check(
+  "development Tail sends Worker logs and exceptions without interrupting activity tracking",
+  async () => {
+    const mod = await freshEntry();
+    const local = makeEnv(null, [], version.id);
+    local.LOG_INGEST_TOKEN = "test-log-ingest";
+    const sends = [];
+    local.LOG_RECEIVER = {
+      async fetch(_url, options) {
+        sends.push({
+          authorization: options.headers.authorization,
+          batch: JSON.parse(options.body),
+        });
+        if (sends.length === 2) throw new Error("receiver unavailable");
+        return new Response(null, { status: 202 });
+      },
+    };
+    const serving = new mod.Private(local, { exports: { IsolateActivity: () => ({}) } });
+    assert.equal((await call(serving, "/api/logs")).status, 200);
+    const background = [];
+    const tail = new mod.IsolateActivity(local, {
+      props: { key: local.__loaderKey },
+      waitUntil(promise) {
+        background.push(promise);
+      },
+    });
+    const timestamp = new Date();
+    const onset = {
+      timestamp,
+      event: {
+        entrypoint: "default",
+        info: {
+          type: "fetch",
+          method: "GET",
+          url: "https://worker.example.test/api/logs?token=omit-me",
+        },
+      },
+    };
+    const levels = ["debug", "log", "info", "warn", "error"];
+    const capture = tail.tailStream(onset);
+    for (const level of levels) {
+      capture({ timestamp, event: { type: "log", level, message: [`probe-${level}`] } });
+    }
+    capture({
+      timestamp,
+      event: { type: "exception", name: "Error", message: "background", stack: "worker.js:8" },
+    });
+    capture({ timestamp, event: { type: "outcome", cpuTime: 1, outcome: "ok" } });
+    await Promise.all(background);
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].authorization, "Bearer test-log-ingest");
+    const [trace] = sends[0].batch;
+    assert.equal(trace.organizationId, version.organization_id);
+    assert.equal(trace.scriptName, version.worker_id);
+    assert.equal(trace.scriptVersion.id, version.id);
+    assert.equal(trace.event.request.url, "https://worker.example.test/api/logs");
+    assert.deepEqual(
+      trace.logs.map((log) => log.level),
+      levels,
+    );
+    assert.equal(trace.outcome, "ok");
+    assert.equal(trace.exceptions[0].stack, "worker.js:8");
+
+    const next = tail.tailStream(onset);
+    next({ timestamp, event: { type: "log", level: "info", message: ["during outage"] } });
+    next({ timestamp, event: { type: "outcome", cpuTime: 2, outcome: "ok" } });
+    await Promise.all(background);
+    assert.equal(sends.length, 2);
+    assert.equal((await call(serving, "/api/logs")).status, 200);
+    const metrics = await (await call(new mod.Metrics(local, {}), "/metrics")).text();
+    assert.match(metrics, /^krun_worker_log_records_dropped_total 1$/m);
+    assert.match(metrics, /krun_worker_version_cpu_seconds_total\{.*\} 0\.003/);
+  },
+);
+
 await check("CPU metrics remain separate across rollout versions", async () => {
   const mod = await freshEntry();
   const cpuCandidate = { ...version, id: "rel_cpu_candidate" };

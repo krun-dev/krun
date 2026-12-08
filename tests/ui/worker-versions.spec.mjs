@@ -169,6 +169,11 @@ async function fixture(page) {
         operations: state.operations,
         domains_revision: 1,
       };
+    } else if (path === workerBase + "/metrics" || path === workerBase + "/logs") {
+      const dashboard = path.endsWith("/metrics") ? "metrics" : "logs";
+      data = {
+        dashboard_url: `https://grafana.example.test/d/${dashboard}?var-organization=org-versions&var-worker=worker-versions`,
+      };
     } else if (path === workerBase + "/repository") {
       data = { source: state.repository, revision: 1 };
     } else if (path.endsWith("/workers/repository-providers")) {
@@ -818,4 +823,42 @@ test("delete confirmation remains usable in a short dark mobile viewport", async
   const box = await dialog.boundingBox();
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(480);
+});
+
+test("Worker observability retains environment and absolute time range across dashboards", async ({ page }) => {
+  await fixture(page);
+  await page.route("https://grafana.example.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<html><body>Grafana dashboard</body></html>" }),
+  );
+  await page.goto(origin + location + "&worker_tab=metrics&environment=preview");
+  await expect(page.getByRole("tab", { name: "可观测" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "指标" })).toHaveAttribute("aria-selected", "true");
+  const metrics = page.locator('iframe[title="Worker 指标"]');
+  await expect(metrics).toHaveAttribute("src", /var-environment=preview/);
+  await page.getByLabel("时间范围").selectOption("15");
+  await expect.poll(async () => {
+    const url = new URL(await metrics.getAttribute("src"));
+    return Number(url.searchParams.get("to")) - Number(url.searchParams.get("from"));
+  }).toBe(900_000);
+  const before = new URL(await metrics.getAttribute("src"));
+  await page.getByRole("tab", { name: "日志", exact: true }).click();
+  const logs = page.locator('iframe[title="Worker 日志"]');
+  await expect(logs).toHaveAttribute("src", /\/d\/logs\?/);
+  const after = new URL(await logs.getAttribute("src"));
+  for (const key of ["var-worker", "var-organization", "var-environment", "from", "to"]) {
+    expect(after.searchParams.get(key)).toBe(before.searchParams.get(key));
+  }
+  await page.getByLabel("日志级别").selectOption("error");
+  await expect(logs).toHaveAttribute("src", /var-level=error/);
+  await page.getByRole("tab", { name: "指标", exact: true }).click();
+  await expect(metrics).toHaveAttribute("src", before.href);
+  await expect(page.getByRole("tab", { name: "链路追踪" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "切换深色主题" }).click();
+  await expect(metrics).toHaveAttribute("src", /theme=dark/);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.getByRole("tab", { name: "日志", exact: true }).click();
+  await expect(logs).toHaveAttribute("src", /theme=dark/);
+  const frameBounds = await logs.boundingBox();
+  expect(frameBounds.x + frameBounds.width).toBeLessThanOrEqual(391);
 });

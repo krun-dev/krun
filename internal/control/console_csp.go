@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"github.com/krun-dev/krun/internal/config"
 )
 
 func (s *Server) consoleContentSecurityPolicy() string {
@@ -30,10 +32,24 @@ func (s *Server) consoleContentSecurityPolicy() string {
 		}
 	}
 	frame := ""
-	if config := s.Config.WorkerMetrics; config != nil {
-		if u, err := url.Parse(config.GrafanaURL); err == nil && u.Host != "" {
-			frame = "frame-src 'self' " + u.Scheme + "://" + u.Host + "; "
+	frameSources := []string{"'self'"}
+	frameSeen := map[string]bool{}
+	for _, dashboard := range []*config.WorkerDashboardConfig{s.Config.WorkerMetrics, s.Config.WorkerLogs} {
+		if dashboard == nil {
+			continue
 		}
+		u, err := url.Parse(dashboard.GrafanaURL)
+		if err != nil || u.Host == "" {
+			continue
+		}
+		origin := u.Scheme + "://" + u.Host
+		if !frameSeen[origin] {
+			frameSources = append(frameSources, origin)
+			frameSeen[origin] = true
+		}
+	}
+	if len(frameSources) > 1 {
+		frame = "frame-src " + strings.Join(frameSources, " ") + "; "
 	}
 	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src " + strings.Join(sources, " ") + "; " + frame + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 }

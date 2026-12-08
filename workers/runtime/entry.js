@@ -137,6 +137,8 @@ export class Metrics extends WorkerEntrypoint {
 
     const samples = [
       ...configMetricSamples(this.env),
+      "# TYPE krun_worker_log_records_dropped_total counter",
+      `krun_worker_log_records_dropped_total ${droppedLogRecords}`,
       "# HELP krun_execution_slot_loaded Number of Loader entries tracked by the serving runtime.",
       "# TYPE krun_execution_slot_loaded gauge",
       `krun_execution_slot_loaded ${loadedWorkers.size}`,
@@ -1918,6 +1920,120 @@ function reportHeavyCpu(env, ctx, host, cpuTime) {
   }
 }
 
+// The queue holds plain data. Each drain uses the Tail invocation's own I/O context.
+const pendingWorkerLogs = [];
+let sendingWorkerLogs = false;
+let workerLogCooldownUntil = 0;
+let droppedLogRecords = 0;
+
+function logRecordCount(trace) {
+  return trace.logs.length + trace.exceptions.length;
+}
+
+function importantWorkerLogs(trace) {
+  return trace.exceptions.length > 0 || trace.logs.some((log) => log.level === "error");
+}
+
+function enqueueWorkerLogs(env, ctx, trace) {
+  if (Date.now() < workerLogCooldownUntil) {
+    droppedLogRecords += logRecordCount(trace);
+    return;
+  }
+  if (pendingWorkerLogs.length >= 32) {
+    const index = importantWorkerLogs(trace)
+      ? pendingWorkerLogs.findIndex((item) => !importantWorkerLogs(item))
+      : -1;
+    if (index === -1) {
+      droppedLogRecords += logRecordCount(trace);
+      return;
+    }
+    droppedLogRecords += logRecordCount(pendingWorkerLogs.splice(index, 1)[0]);
+  }
+  pendingWorkerLogs.push(trace);
+  if (!sendingWorkerLogs) ctx.waitUntil(sendWorkerLogs(env));
+}
+
+async function sendWorkerLogs(env) {
+  sendingWorkerLogs = true;
+  try {
+    while (pendingWorkerLogs.length) {
+      const batch = pendingWorkerLogs.splice(0, 8);
+      try {
+        const response = await env.LOG_RECEIVER.fetch("http://logs/events", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${env.LOG_INGEST_TOKEN}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(batch),
+          signal: AbortSignal.timeout(250),
+        });
+        await response.body?.cancel();
+        if (!response.ok) throw new Error("log receiver rejected batch");
+      } catch {
+        for (const trace of [...batch, ...pendingWorkerLogs]) {
+          droppedLogRecords += logRecordCount(trace);
+        }
+        pendingWorkerLogs.length = 0;
+        workerLogCooldownUntil = Date.now() + 200;
+        return;
+      }
+    }
+  } finally {
+    sendingWorkerLogs = false;
+  }
+}
+
+function workerLogTrace(env, onset, version) {
+  const info = onset.event.info;
+  if (!env.LOG_RECEIVER || !env.LOG_INGEST_TOKEN || info?.type !== "fetch") return null;
+  if (!URL.canParse(info.url)) return null;
+  // Keep request headers, credentials and query strings out of both log sinks.
+  const url = new URL(info.url);
+  return {
+    organizationId: version.organization_id,
+    environment: version.environment,
+    scriptName: version.worker_id,
+    scriptVersion: { id: version.id },
+    eventTimestamp: new Date(onset.timestamp).getTime(),
+    event: { request: { method: info.method, url: url.origin + url.pathname } },
+    logs: [],
+    exceptions: [],
+  };
+}
+
+function captureWorkerLog(trace, event, timestamp) {
+  if (event.type === "log") {
+    if (trace.logs.length === 16) {
+      const index =
+        event.level === "error" ? trace.logs.findIndex((log) => log.level !== "error") : -1;
+      droppedLogRecords++;
+      if (index === -1) return;
+      trace.logs.splice(index, 1);
+    }
+    const message = event.message.slice(0, 8).map((value) => {
+      try {
+        const text = typeof value === "string" ? value : JSON.stringify(value);
+        return text?.length > 512 ? text.slice(0, 512) : value;
+      } catch {
+        return "[unserializable console argument]";
+      }
+    });
+    trace.logs.push({ level: event.level, message, timestamp: new Date(timestamp).getTime() });
+  } else if (event.type === "exception") {
+    if (trace.exceptions.length === 4) {
+      droppedLogRecords++;
+      return;
+    }
+    trace.exceptions.push({
+      name: event.name.slice(0, 128),
+      message: event.message.slice(0, 1024),
+      stack: event.stack?.slice(0, 2048),
+      timestamp: new Date(timestamp).getTime(),
+    });
+  }
+}
+
 // Track workerd invocations, including loopback entrypoints that can
 // continue in waitUntil after their calling invocation has completed.
 export class IsolateActivity extends WorkerEntrypoint {
@@ -1948,14 +2064,22 @@ export class IsolateActivity extends WorkerEntrypoint {
     }
 
     const host = extractTailHost(onset);
+    const trace = workerLogTrace(this.env, onset, entry.metricVersion);
     entry.inFlight++;
     let completed = false;
-    return ({ event }) => {
-      if (event.type === "outcome" && !completed) {
+    return ({ event, timestamp }) => {
+      if (completed) return;
+      if (event.type === "outcome") {
         completed = true;
         entry.inFlight--;
         recordWorkerCpu(entry.metricVersion, event.cpuTime);
         reportHeavyCpu(this.env, this.ctx, host, event.cpuTime);
+        if (trace && logRecordCount(trace)) {
+          trace.outcome = event.outcome;
+          enqueueWorkerLogs(this.env, this.ctx, trace);
+        }
+      } else if (trace) {
+        captureWorkerLog(trace, event, timestamp);
       }
     };
   }

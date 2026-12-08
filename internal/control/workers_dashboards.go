@@ -3,9 +3,19 @@ package control
 import (
 	"net/http"
 	"net/url"
+
+	"github.com/krun-dev/krun/internal/config"
 )
 
 func (s *Server) workerMetrics(st *State, p Principal, r *http.Request) (any, int, error) {
+	return s.workerDashboard(st, p, r, s.Config.WorkerMetrics)
+}
+
+func (s *Server) workerLogs(st *State, p Principal, r *http.Request) (any, int, error) {
+	return s.workerDashboard(st, p, r, s.Config.WorkerLogs)
+}
+
+func (s *Server) workerDashboard(st *State, p Principal, r *http.Request, dashboardConfig *config.WorkerDashboardConfig) (any, int, error) {
 	target, err := s.workerApplication(r).WorkerCollectionTarget(st, workerRef(r), "worker.read", p)
 	if err != nil {
 		return nil, 0, err
@@ -13,12 +23,12 @@ func (s *Server) workerMetrics(st *State, p Principal, r *http.Request) (any, in
 	var out struct {
 		DashboardURL string `json:"dashboard_url,omitempty"`
 	}
-	if config := s.Config.WorkerMetrics; config != nil {
-		base, err := url.Parse(config.GrafanaURL)
+	if dashboardConfig != nil {
+		base, err := url.Parse(dashboardConfig.GrafanaURL)
 		if err != nil {
 			return nil, 0, err
 		}
-		dashboard := base.JoinPath("d", config.DashboardUID)
+		dashboard := base.JoinPath("d", dashboardConfig.DashboardUID)
 		dashboard.RawQuery = url.Values{
 			"var-organization": {target.Organization},
 			"var-worker":       {target.ID},

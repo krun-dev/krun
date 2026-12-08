@@ -19,6 +19,7 @@ const workersHelp = `Usage: krun workers COMMAND [--org ID]
   network                           List and select network profiles
   repository                        Manage Git repository access and bindings
   metrics                           Get the Worker metrics dashboard URL
+  logs                              Get the Worker logs dashboard URL
 `
 
 func (c *Client) workers(ctx context.Context, args []string) error {
@@ -42,14 +43,14 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 		return c.routing(ctx, action, rest)
 	case "repository":
 		return c.repository(ctx, rest)
-	case "metrics":
-		f := flags("workers metrics", c.Err)
+	case "metrics", "logs":
+		f := flags("workers "+action, c.Err)
 		target := c.workerFlags(f)
 		base, err := target.path(f, rest)
 		if err != nil {
 			return err
 		}
-		return c.call(ctx, "GET", base+"/metrics", nil)
+		return c.call(ctx, "GET", base+"/"+action, nil)
 	default:
 		return fmt.Errorf("unknown workers command %q; use krun workers --help", action)
 	}
