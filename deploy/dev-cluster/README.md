@@ -39,7 +39,7 @@ curl -s http://127.0.0.1:8084/metrics | grep -E 'krun_execution_(slot_watchdog|a
 
 ## Worker 业务日志
 
-开发集群清单同时启动一个日志入口、带 PVC 的 VictoriaLogs 和 Grafana。用 `docker build -t krun-runtime:dev workers/runtime` 重建镜像，再应用清单，运行池和日志入口使用同一个镜像。workerd 通过平台绑定发送五个 console 级别和请求、`waitUntil` 异常，业务 Worker 不需接 SDK。入口和 Grafana 都通过内网 Service 访问。修改 `krun-dev-log-config` 的 `VICTORIA_URL` 和 `KRUN_VICTORIALOGS_URL` 可以使用已有存储。Grafana 首次启动需要能下载 YAML 中配置的签名插件。
+开发集群清单同时启动一个日志入口、带 PVC 的 VictoriaLogs 和 Grafana。用 `docker build -t krun-runtime:dev workers/runtime` 重建镜像，再应用清单，运行池和日志入口使用同一个镜像。workerd 通过平台绑定发送五个 console 级别和请求、`waitUntil` 异常，业务 Worker 不需接 SDK。入口和 Grafana 都通过内网 Service 访问。修改 `krun-dev-log-config` 的 `KRUN_VICTORIALOGS_URL` 可以为日志入口、控制面和 Grafana 统一指定已有的 VictoriaLogs。Grafana 首次启动需要能下载 YAML 中配置的签名插件。
 
 在独享开发环境下把两个 Service 转发到本机：
 
@@ -68,4 +68,12 @@ unset CLOUDFLARE_API_BASE_URL CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 
 Tail 使用单副本的开发日志入口及独立开发 token。该 token 允许读取开发集群内任意组织的 Tail；替换清单中的开发占位凭据，保持这些 Service 不对公网开放。此入口支持原版 Wrangler 的基础订阅，暂不支持 Tail 过滤选项。应用配置后重启相应 Deployment 可使引用的环境变量生效。
 
-日志发送有 250 ms 超时和有界队列。故障期间仍处理业务请求，丢弃记录由 runtime 的 `krun_worker_log_records_dropped_total` 和日志入口 `/health` 的 `writeErrors` 记录。构建日志沿用已有的独立入口。
+日志发送有 250 ms 超时和有界队列。故障期间仍处理业务请求，丢弃记录由 runtime 的 `krun_worker_log_records_dropped_total` 和日志入口 `/health` 的 `writeErrors` 记录。
+
+## 构建日志
+
+新 Kubernetes Builder Job 将构建和打包阶段的 stdout、stderr 推送给同一个日志入口，由 VictoriaLogs 保存。控制面和日志入口使用 `krun-dev-log-secrets` 中的 `LOG_BUILD_SIGNING_KEY`。每个阶段使用短期凭据，日志身份由凭据决定。开发清单同时配好写入和查询地址，无需额外采集组件。
+
+在「构建详情」或 `krun build logs --follow` 查看输出，也可用具备对应环境 `log.read` 权限的 krun API Key 从控制面运行 [`cf builds logs get`](../../docs/cloudflare-api.md)。开发 VictoriaLogs 的日志保留期为三天。日志入口超时或队列溢出时可能丢行，Builder 保持原有退出码。
+
+升级时先更新控制面、日志入口和 Builder 镜像。开发清单会移除控制面读取 `pods/log` 的权限，应用前等旧构建任务结束。旧构建已保存的日志仍可按原保留期查询。

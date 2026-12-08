@@ -10,7 +10,14 @@ import ignore from 'ignore';
 import {parse as parseJSONC,printParseErrorCode} from 'jsonc-parser';
 import {parse as parseTOML} from 'smol-toml';
 
-const execute=promisify(execFile);
+const exec = promisify(execFile);
+
+function execute(file, args, options) {
+  const result = exec(file, args, options);
+  result.child.stdout.pipe(process.stdout, { end: false });
+  result.child.stderr.pipe(process.stderr, { end: false });
+  return result;
+}
 const WRANGLER_VERSION='4.155.0';
 const BUILDER_ROOT=path.dirname(fileURLToPath(import.meta.url));
 const WRANGLER_BIN=path.join(BUILDER_ROOT,'node_modules','.bin','wrangler');
@@ -222,7 +229,7 @@ async function installProject(projectRoot,workRoot,pkg){
  }
  const {home,cache,userConfig,globalConfig}=await prepareBuildEnvironment(workRoot),registry=registryURL(),env={...sanitizedBuildEnv(workRoot),HOME:home,npm_config_cache:cache};
  const invocation=managerInvocation(manager,'install');if(manager.name==='npm')invocation.args.push('--userconfig='+userConfig,'--globalconfig='+globalConfig,'--registry='+registry.href);if(manager.name==='yarn'&&manager.flavor==='classic')invocation.args.push('--registry',registry.href);if(manager.name==='bun')invocation.args.push('--registry',registry.href);
- const {stdout,stderr}=await execute(invocation.file,invocation.args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env});if(stdout.trim())console.log(stdout.trim());if(stderr.trim())console.warn(stderr.trim());
+ await execute(invocation.file,invocation.args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env});
  console.log('Package manager:',manager.name,manager.version);return manager;
 }
 
@@ -247,8 +254,7 @@ function rejectCloudflareDeploy(command,label){
 async function runPackageBuild(projectRoot,workRoot,pkg,config,manager){
  if(config.build&&typeof config.build.command==='string'&&config.build.command.trim()!=='')return;
  if(!pkg?.scripts||typeof pkg.scripts.build!=='string'||pkg.scripts.build.trim()==='')return;
- if(!manager)throw new Error('A package lockfile is required to run the project build script');const invocation=managerInvocation(manager,'build'),{stdout,stderr}=await execute(invocation.file,invocation.args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env:sanitizedBuildEnv(workRoot)});
- if(stdout.trim())console.log(stdout.trim());if(stderr.trim())console.warn(stderr.trim());
+ if(!manager)throw new Error('A package lockfile is required to run the project build script');const invocation=managerInvocation(manager,'build');await execute(invocation.file,invocation.args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env:sanitizedBuildEnv(workRoot)});
 }
 
 async function runWranglerCLI(projectRoot,workRoot,configPath,input){
@@ -256,8 +262,8 @@ async function runWranglerCLI(projectRoot,workRoot,configPath,input){
  await rm(output,{recursive:true,force:true});await rm(metafile,{force:true});await mkdir(output,{recursive:true});await mkdir(path.join(workRoot,'tmp'),{recursive:true});await mkdir(path.join(workRoot,'wrangler-home'),{recursive:true});
  const args=['deploy','--dry-run','--no-autoconfig','--containers-rollout=none','--outdir',output,'--metafile',metafile,'--config',configPath];
  if(input.compatibility_date)args.push('--compatibility-date',input.compatibility_date);for(const flag of input.compatibility_flags||[])args.push('--compatibility-flags',flag);
- const binary=process.env.KRUN_WRANGLER_BIN||WRANGLER_BIN,{stdout,stderr}=await execute(binary,args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env:sanitizedBuildEnv(workRoot)});
- if(stdout.trim())console.log(stdout.trim());if(stderr.trim())console.warn(stderr.trim());return {output,metafile};
+ const binary=process.env.KRUN_WRANGLER_BIN||WRANGLER_BIN;await execute(binary,args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env:sanitizedBuildEnv(workRoot)});
+ return {output,metafile};
 }
 
 function tarFile(name,bytes){

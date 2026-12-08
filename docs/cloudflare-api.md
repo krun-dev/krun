@@ -21,6 +21,16 @@ npx wrangler@4.155.0 versions upload
 npx wrangler@4.155.0 versions deploy VERSION_ID@100% --yes
 ```
 
+使用同一组环境变量和具备对应 Worker 环境 `log.read` 权限的 krun API Key，可直接查看构建详情中的 ID：
+
+```sh
+cf builds logs get "$BUILD_ID"
+# 有下一页时，将结果里的 cursor 传回 --cursor。
+cf builds logs get "$BUILD_ID" --cursor "$CURSOR"
+```
+
+`cf builds logs get` 按页读取构建输出。`wrangler tail` 订阅已部署 Worker 的运行日志，`krun build logs --follow` 持续读取构建输出。
+
 浏览器登录使用与 krun CLI 相同的 OAuth issuer。Wrangler 固定版本 4.155.0 配置：
 
 ```sh
@@ -51,6 +61,7 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | --- | --- |
 | `GET /accounts`、`GET /memberships`、`GET /user`、`GET /user/tokens/verify` | 可见组织、当前凭据状态 |
 | `GET/POST /accounts/{account}/hyperdrive/configs`、`GET/PATCH/DELETE .../configs/{id}` | PostgreSQL 托管配置管理 |
+| `GET /accounts/{account}/builds/builds/{build}/logs` | 使用 krun 构建 ID 和游标查询日志，按构建所属环境鉴权 |
 | `GET /accounts/{account}/workers/subdomain` | Wrangler 所需的账户子域元数据 |
 | `GET /accounts/{account}/workers/scripts` | 已登记且有权读取的 Script |
 | `PUT /accounts/{account}/workers/scripts/{script}` | 上传已打包 ES modules，创建 Version 并部署 |

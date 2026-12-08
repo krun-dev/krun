@@ -22,7 +22,7 @@ RUN node test/manager-smoke.mjs && rm test/manager-smoke.mjs && rmdir test
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
-COPY build-worker.mjs proxy.mjs ./
+COPY build-worker.mjs build-with-logs.mjs proxy.mjs ./
 COPY wrangler-project.mjs ./
 # The base image ships another global npm CLI with its own bundled dependency
 # tree. The builder always invokes the pinned /app CLI, so remove the duplicate

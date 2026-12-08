@@ -149,6 +149,13 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 		}
 		r.SetPathValue("resource", id)
 	}
+	if build := r.PathValue("build"); build != "" {
+		id, err := s.Store.WorkerBuildOwner(r.Context(), org, build)
+		if err != nil {
+			return r, err
+		}
+		r.SetPathValue("resource", id)
+	}
 	if name == "" && strings.HasSuffix(r.URL.Path, "/workers/scripts") {
 		scripts, err := s.Store.WorkerScripts(r.Context(), org)
 		if err != nil {
@@ -306,6 +313,7 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("GET "+Prefix+"/accounts", s.cfProtected(s.cfAccounts), true)
 	add("GET "+Prefix+"/user/tokens/verify", s.cfProtected(s.cfVerifyToken), true)
 	add("GET "+base+"/workers/subdomain", s.cfProtected(s.cfAccountSubdomain), false)
+	add("GET "+base+"/builds/builds/{build}/logs", s.cfProtected(s.cfBuildLogs), false)
 	scripts := base + "/workers/scripts"
 	for _, method := range []string{"GET", "PUT"} {
 		add(method+" "+scripts+"/{script}/routes", s.cfProtected(s.cfScriptWorkerRoutes), false)

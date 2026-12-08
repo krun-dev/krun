@@ -2,12 +2,14 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/krun-dev/krun/internal/adapters/buildlog"
 	"github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 )
@@ -98,7 +100,8 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 			}))
 			defer server.Close()
 			k := &Client{Base: server.URL, Namespace: "test", Client: server.Client(), builderInputMode: "env"}
-			b := domain.WorkerBuild{Job: "build", Worker: "worker-id", Organization: "org-id", Entrypoint: "index.js"}
+			k.builderLogs = &config.BuilderLogsConfig{IngestURL: "https://logs.test/build-events", SigningKey: strings.Repeat("test", 8)}
+			b := domain.WorkerBuild{ID: "bld-id", Job: buildlog.JobPrefix + "test", Worker: "worker-id", Organization: "org-id", Entrypoint: "index.js"}
 			if repository {
 				b.Repository = &domain.WorkerBuildRepository{ConfigPath: "wrangler.jsonc"}
 			}
@@ -126,17 +129,45 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 				t.Fatal("missing input")
 				return nil
 			}
-			pack := input(pod["containers"].([]any)[0].(map[string]any))
+			checkLogScope := func(container map[string]any, phase string) {
+				t.Helper()
+				command := container["command"].([]any)
+				if command[1] != "/app/build-with-logs.mjs" {
+					t.Fatalf("unexpected builder command: %v", command)
+				}
+				env := map[string]string{}
+				for _, value := range container["env"].([]any) {
+					entry := value.(map[string]any)
+					env[entry["name"].(string)] = entry["value"].(string)
+				}
+				body, _, _ := strings.Cut(env["KRUN_BUILD_LOG_TOKEN"], ".")
+				payload, err := base64.RawURLEncoding.DecodeString(body)
+				var scope map[string]any
+				if err != nil || json.Unmarshal(payload, &scope) != nil ||
+					scope["build"] != b.ID || scope["organization"] != b.Organization ||
+					scope["worker"] != b.Worker || scope["phase"] != phase ||
+					env["KRUN_BUILD_LOG_URL"] != k.builderLogs.IngestURL {
+					t.Fatalf("invalid Builder log scope for phase %s", phase)
+				}
+			}
+			container := pod["containers"].([]any)[0].(map[string]any)
+			pack := input(container)
 			if pack["upload_url"] != "https://upload" {
 				t.Fatal("missing upload URL")
 			}
 			if repository {
-				build := input(pod["initContainers"].([]any)[0].(map[string]any))
+				init := pod["initContainers"].([]any)[0].(map[string]any)
+				checkLogScope(init, "0")
+				checkLogScope(container, "1")
+				build := input(init)
 				if build["source_url"] != "https://source" || build["upload_url"] != nil || pack["source_url"] != nil {
 					t.Fatal("phase inputs are not separated")
 				}
-			} else if pack["source_url"] != "https://source" {
-				t.Fatal("direct input missing source")
+			} else {
+				checkLogScope(container, "0")
+				if pack["source_url"] != "https://source" {
+					t.Fatal("direct input missing source")
+				}
 			}
 		})
 	}

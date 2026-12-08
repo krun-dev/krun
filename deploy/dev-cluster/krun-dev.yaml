@@ -231,6 +231,10 @@ data:
       reconcile_concurrency: 4
       namespace: krun-dev
       builder_image: krun-worker-builder:dev
+      builder_logs:
+        ingest_url: http://krun-log-receiver:8080/build-events
+        query_url: ${KRUN_VICTORIALOGS_URL}
+        signing_key: ${KRUN_BUILDER_LOG_SIGNING_KEY}
       clone_directory: /workdir
       runtime_pools:
         - id: default
@@ -297,9 +301,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "secrets"]
     verbs: ["get", "list", "create", "patch", "delete"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get", "list", "create", "patch", "delete"]
@@ -377,6 +378,16 @@ spec:
                 secretKeyRef:
                   name: krun-dev-secrets
                   key: KRUN_WORKERS_SECRETS_KEY
+            - name: KRUN_BUILDER_LOG_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: LOG_BUILD_SIGNING_KEY
+            - name: KRUN_VICTORIALOGS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: krun-dev-log-config
+                  key: KRUN_VICTORIALOGS_URL
           volumeMounts:
             - name: config
               mountPath: /config
@@ -635,6 +646,7 @@ stringData:
   # 仅供该单集群开发栈，部署到共享集群时替换这些占位值。
   LOG_INGEST_TOKEN: replace-me-dev-log-ingest
   LOG_TAIL_TOKEN: replace-me-dev-log-tail
+  LOG_BUILD_SIGNING_KEY: replace-me-dev-builder-log-signing-key
   GRAFANA_ADMIN_PASSWORD: replace-me-dev-grafana
 ---
 apiVersion: v1
@@ -644,7 +656,6 @@ metadata:
   namespace: krun-dev
 data:
   # 可按环境覆盖为现有 VictoriaLogs 的内网写入、查询地址。
-  VICTORIA_URL: http://victoria-logs:9428
   KRUN_VICTORIALOGS_URL: http://victoria-logs:9428
   # 必须和本机 port-forward 地址一致。
   LOG_TAIL_PUBLIC_URL: ws://127.0.0.1:9080
@@ -903,7 +914,7 @@ spec:
               valueFrom:
                 configMapKeyRef:
                   name: krun-dev-log-config
-                  key: VICTORIA_URL
+                  key: KRUN_VICTORIALOGS_URL
             - name: LOG_TAIL_PUBLIC_URL
               valueFrom:
                 configMapKeyRef:
@@ -919,6 +930,11 @@ spec:
                 secretKeyRef:
                   name: krun-dev-log-secrets
                   key: LOG_TAIL_TOKEN
+            - name: LOG_BUILD_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: krun-dev-log-secrets
+                  key: LOG_BUILD_SIGNING_KEY
           ports:
             - name: http
               containerPort: 8080

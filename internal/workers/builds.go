@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/krun-dev/krun/internal/adapters/buildlog"
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 	authorization "github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
@@ -155,6 +156,8 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 	job := "krun-build-" + securetoken.Digest(id)[:24]
 	if s.Config.Workers.BuilderMode == "local" {
 		job = "local-" + securetoken.Digest(id)[:16]
+	} else if s.Config.Workers.BuilderLogs != nil {
+		job = buildlog.JobPrefix + securetoken.Digest(id)[:24]
 	}
 	b := domain.WorkerBuild{ID: id, Organization: t.Organization, Worker: t.ID, Environment: in.Environment, State: "queued", Entrypoint: in.Entrypoint, SourceDigest: workerartifact.BytesDigest(raw), Profile: workerartifact.WorkerProfile, CompatibilityDate: compatibilityDate, CompatibilityFlags: compatibilityFlags, Job: job, Assets: in.Assets, Created: time.Now().UTC()}
 	if in.SourceUpload != "" {
@@ -227,8 +230,7 @@ func (s *Service) WorkerBuildGet(ctx context.Context, st *domain.State, p author
 }
 
 type WorkerBuildLogRead struct {
-	BuildID string
-	State   string
+	Build   domain.WorkerBuild
 	Key     string
 	Expired bool
 }
@@ -246,27 +248,25 @@ func (s *Service) ResolveWorkerBuildLog(ctx context.Context, st *domain.State, p
 	if e != nil {
 		return WorkerBuildLogRead{}, e
 	}
-	private, ok, e := s.Store.WorkerBuildPrivate(ctx, b.ID)
-	if e != nil {
-		return WorkerBuildLogRead{}, e
+	read := WorkerBuildLogRead{Build: b, Expired: time.Since(b.Created) >= 7*24*time.Hour}
+	if !read.Expired {
+		read.Key, e = s.Store.WorkerBuildLogKey(ctx, b.ID)
 	}
-	if !ok {
-		private = domain.WorkerBuildPrivate{}
-	}
-	expired := time.Since(b.Created) >= 7*24*time.Hour
-	if expired {
-		private.LogKey = ""
-	}
-	return WorkerBuildLogRead{BuildID: b.ID, State: b.State, Key: private.LogKey, Expired: expired}, nil
+	return read, e
 }
 
 // ReadWorkerBuildLog runs after the caller releases its state snapshot or transaction.
 func (s *Service) ReadWorkerBuildLog(ctx context.Context, in WorkerBuildLogRead, inline bool) (WorkerBuildLogsResult, error) {
-	out := WorkerBuildLogsResult{BuildID: in.BuildID, State: in.State, Expired: in.Expired}
+	out := WorkerBuildLogsResult{BuildID: in.Build.ID, State: in.Build.State, Expired: in.Expired}
 	var err error
 	if inline {
 		var text string
-		text, err = s.Controller.ReadBuildLog(ctx, in.Key)
+		if buildlog.Pushed(in.Build.Job) {
+			lines, readErr := s.readWorkerBuildLogLines(ctx, in)
+			text, err = formatBuildLog(lines), readErr
+		} else {
+			text, err = s.Controller.ReadBuildLog(ctx, in.Key)
+		}
 		out.Log = &text
 	} else {
 		out.DownloadURL, err = s.Controller.BuildLogURL(ctx, in.Key)
