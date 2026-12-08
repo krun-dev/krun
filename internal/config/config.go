@@ -87,7 +87,9 @@ type Config struct {
 	// Off by default: organization.create remains system-admin only.
 	OrganizationSelfService bool `json:"organization_self_service"`
 	// WorkerMetrics enables the Grafana dashboard in the Worker detail page.
-	WorkerMetrics *WorkerMetricsConfig `json:"worker_metrics,omitempty"`
+	WorkerMetrics *WorkerDashboardConfig `json:"worker_metrics,omitempty"`
+	// WorkerLogs enables an independently authorized Grafana logs dashboard.
+	WorkerLogs *WorkerDashboardConfig `json:"worker_logs,omitempty"`
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -108,7 +110,10 @@ func LoadConfig(path string) (Config, error) {
 var Slug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 func (c *Config) Validate() error {
-	if err := c.WorkerMetrics.validate(c.Development); err != nil {
+	if err := c.WorkerMetrics.validate(c.Development, "worker_metrics", DefaultWorkerMetricsDashboard); err != nil {
+		return err
+	}
+	if err := c.WorkerLogs.validate(c.Development, "worker_logs", DefaultWorkerLogsDashboard); err != nil {
 		return err
 	}
 	if c.Workers != nil && c.Workers.BuilderMode == "local" && !c.Development {

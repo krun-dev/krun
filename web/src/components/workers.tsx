@@ -6,7 +6,7 @@ import { LocalUpload } from "./workers/local-upload";
 import { ConfigurationsPanel } from "./workers/configurations";
 import { PreviewBasePanel } from "./workers/preview-base";
 import { VersionsPanel } from "./workers/versions";
-import { WorkerMetrics } from "./workers/metrics";
+import { WorkerObservability } from "./workers/observability";
 import { BuildVersionMenu, CreateVersionDialog } from "./workers/version-create";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -622,7 +622,8 @@ function WorkerDetail({
   );
   const [tab, setTab] = useState(() => {
     const value = new URLSearchParams(location.search).get("worker_tab") || "delivery";
-    const tabs = ["delivery", "versions", "source", "routing", "configurations", "metrics"];
+    const tabs = ["delivery", "versions", "source", "routing", "configurations", "observability"];
+    if (value === "metrics") return "observability";
     return tabs.includes(value) ? value : "delivery";
   });
   const [versionDraft, setVersionDraft] = useState<{
@@ -1055,7 +1056,7 @@ function WorkerDetail({
               <TabsTrigger value="source">{t("代码源")}</TabsTrigger>
               <TabsTrigger value="routing">{t("路由与域名")}</TabsTrigger>
               <TabsTrigger value="configurations">{t("配置版本")}</TabsTrigger>
-              <TabsTrigger value="metrics">{t("指标")}</TabsTrigger>
+              <TabsTrigger value="observability">{t("可观测")}</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent
@@ -1365,10 +1366,10 @@ function WorkerDetail({
             </details>
           </TabsContent>
           <TabsContent
-            value="metrics"
+            value="observability"
             className="mt-5"
           >
-            <WorkerMetrics
+            <WorkerObservability
               key={base}
               base={base}
               environment={env.name}

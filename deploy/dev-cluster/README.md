@@ -52,6 +52,10 @@ kubectl -n krun-dev port-forward svc/krun-log-receiver 9080:8080
 
 浏览器打开 [KRUN Worker Logs](http://127.0.0.1:3000/d/krun-worker-logs/krun-worker-logs)，使用 `admin` 和开发 Secret `krun-dev-log-secrets` 的 `GRAFANA_ADMIN_PASSWORD` 登录。可以按 Worker、日志级别和时间筛选，展开异常查看堆栈。看板访问权限适用于整个开发环境。
 
+在控制台的 Worker 详情打开「可观测 → 日志」即可查看同一个看板。开发清单的 `worker_logs.grafana_url` 使用浏览器能访问的回环地址。若浏览器阻止跨站 iframe 携带 Grafana 登录会话，把清单内控制面的 `public_url` 改为 `http://127.0.0.1:30090`，重新应用清单并重启 `deployment/krun-control`。执行 `kubectl -n krun-dev port-forward svc/krun-control 30090:9000`，登录同为 `127.0.0.1` 的控制台和 Grafana。也可从日志页点「在 Grafana 中打开」直接查看。
+
+单集群清单只 provision 日志看板；接已有指标看板时另配置 `worker_metrics`。配置两类看板时，每类使用自己的 Grafana 权限。
+
 分别将 `ORG_ID` 和 `WORKER_ID` 填为 krun 的组织和 Worker ID（不是脚本名或 Host）。用下面的命令打开日志，再向 Worker 发请求：
 
 ```bash

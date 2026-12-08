@@ -219,6 +219,9 @@ data:
     public_url: http://console.krun.local:30090
     development: true
     db: ${KRUN_DATABASE_URL}
+    worker_logs:
+      # 浏览器通过本机端口转发访问 Grafana。
+      grafana_url: http://127.0.0.1:3000
     providers:
       - id: local
         source_id: krun-dev-local
@@ -684,26 +687,37 @@ data:
       "templating": {
         "list": [
           {
+            "name": "organization",
+            "label": "组织",
+            "type": "textbox",
+            "description": "输入完整值；.* 表示全部。",
+            "current": {
+              "text": ".*",
+              "value": ".*"
+            },
+            "query": ".*"
+          },
+          {
             "name": "worker",
             "label": "Worker",
-            "type": "query",
-            "datasource": {
-              "type": "victoriametrics-logs-datasource",
-              "uid": "krun-worker-logs"
-            },
-            "query": {
-              "type": "fieldValue",
-              "field": "worker",
-              "query": "component:=\"worker-business\"",
-              "limit": 100
-            },
-            "refresh": 2,
-            "includeAll": true,
-            "allValue": ".*",
+            "type": "textbox",
+            "description": "输入完整值；.* 表示全部。",
             "current": {
-              "text": "All",
-              "value": "$__all"
-            }
+              "text": ".*",
+              "value": ".*"
+            },
+            "query": ".*"
+          },
+          {
+            "name": "environment",
+            "label": "环境",
+            "type": "textbox",
+            "description": "输入完整值；.* 表示全部。",
+            "current": {
+              "text": ".*",
+              "value": ".*"
+            },
+            "query": ".*"
           },
           {
             "name": "level",
@@ -740,7 +754,7 @@ data:
               "refId": "A",
               "editorMode": "code",
               "queryType": "instant",
-              "expr": "component:=\"worker-business\" AND worker:~\"^(${worker:regex})$\" AND kind:=\"exception\"",
+              "expr": "component:=\"worker-business\" AND organization:~\"^(${organization:raw})$\" AND worker:~\"^(${worker:raw})$\" AND environment:~\"^(${environment:raw})$\" AND kind:=\"exception\"",
               "maxLines": 100
             }
           ],
@@ -771,7 +785,7 @@ data:
               "refId": "A",
               "editorMode": "code",
               "queryType": "instant",
-              "expr": "component:=\"worker-business\" AND worker:~\"^(${worker:regex})$\" AND kind:=\"console\" AND level:~\"^(${level:regex})$\"",
+              "expr": "component:=\"worker-business\" AND organization:~\"^(${organization:raw})$\" AND worker:~\"^(${worker:raw})$\" AND environment:~\"^(${environment:raw})$\" AND kind:=\"console\" AND level:~\"^(${level:regex})$\"",
               "maxLines": 200
             }
           ],
@@ -965,6 +979,8 @@ spec:
             # 可按环境覆盖为签名插件的内网镜像地址。
             - name: GF_PLUGINS_PREINSTALL_SYNC
               value: victoriametrics-logs-datasource@0.35.0@https://github.com/VictoriaMetrics/victorialogs-datasource/releases/download/v0.35.0/victoriametrics-logs-datasource-v0.35.0.zip
+            - name: GF_SECURITY_ALLOW_EMBEDDING
+              value: "true"
             - name: GF_ANALYTICS_REPORTING_ENABLED
               value: "false"
           ports:

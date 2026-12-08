@@ -1,17 +1,15 @@
 ---
 title: Workers 观测
-description: 在 Worker 详情中按环境和版本对比请求、错误、延迟、CPU 时间和 V8 内存。
+description: 在 Worker 详情的「可观测」中按环境和时间查看指标、业务日志和异常。
 ---
 
-本指南可以直接阅读。在[控制台的 Workers 列表](/?page=workers)中打开你有权查看的 Worker，点击「指标」。看板默认使用详情页选中的环境，显示最近 1 小时的数据。
+在[控制台的 Workers 列表](/?page=workers)打开你有权查看的 Worker，选择环境，再点「可观测」①。默认显示「指标」。点击「日志」②可以查看同一个 Worker、环境和时间范围内的业务日志。
 
-下方截图使用样例数据。打开「指标」页签 ①，可以看到同一生产环境中两个版本的请求数、5xx 比例和响应延迟。
+[![① 可观测入口，② 日志页签，③ 指标和日志共用的时间范围](/docs/screenshots/workers-observability/worker-logs-console.png)](/docs/screenshots/workers-observability/worker-logs-console.png)
 
-[![① 指标页签，② 环境与版本筛选，③ 时间范围](/docs/screenshots/workers-observability/workers-metrics-production.png)](/docs/screenshots/workers-observability/workers-metrics-production.png)
+用「时间范围」③选最近 15 分钟、1 小时、6 小时或 24 小时。切换页签会保留同一段起止时间，点击「刷新」才会把结束时间更新到现在。日志页可以按级别筛选，展开异常查看堆栈。运行时会记录未捕获异常以及 `waitUntil()` 异常。业务代码捕获后需要保留堆栈时，可打 `console.error(err instanceof Error ? err.stack : err)`。截图使用样例日志。
 
-1. 在 Grafana 顶部的环境与版本筛选区 ②，用 **Environment** 选择生产或预览环境，用 **Version** 选择一个或多个版本。曲线按环境和实际处理请求的版本分组，可用于比较发布或回滚前后的流量。
-2. 用右上角的时间选择器 ③ 覆盖要比较的部署时段。版本列表来自所选环境和时间范围内采集到的数据。如果找不到旧版本，先扩大时间范围。
-3. 如果看板要求登录，点击「在 Grafana 中打开」，用有该数据源访问权限的 Grafana 账号登录，再回到「指标」页刷新。
+指标看板还可按版本比较请求数、5xx 比例和响应延迟。如果找不到旧版本，先扩大时间范围。若看板要求登录，点击「在 Grafana 中打开」，登录有相应数据源访问权限的 Grafana 账号，再返回控制台刷新。
 
 在 **Environment** 中选择 **All**，可以同时比较生产和预览版本的请求数 ①、HTTP 5xx 比例 ②，以及 P50、P95 和 P99 响应延迟 ③。
 
@@ -29,6 +27,7 @@ description: 在 Worker 详情中按环境和版本对比请求、错误、延�
 
 ```bash
 krun workers metrics --org ORG_ID --worker WORKER_ID
+krun workers logs --org ORG_ID --worker WORKER_ID
 ```
 
 ## 指标口径
@@ -47,9 +46,10 @@ krun workers metrics --org ORG_ID --worker WORKER_ID
 
 | 现象 | 原因和处理 |
 | --- | --- |
-| 「尚未配置 Grafana 指标看板。」 | 控制面未配置 Grafana。联系平台管理员配置 `worker_metrics.grafana_url`。 |
+| 「尚未配置 Grafana 指标看板。」 | 联系平台管理员配置 `worker_metrics.grafana_url`。 |
+| 「尚未配置 Grafana 日志看板。」 | 联系平台管理员配置 `worker_logs.grafana_url` 和对应的数据源权限。 |
 | **Worker V8 memory by Pod** 显示 `No data` | 所选版本尚未加载、已移出 Loader，或 serving runtime 未启用内存采样。向该版本发送会进入 Worker 的请求，等待一个采集周期后刷新。 |
 | 直开 Grafana 后仍提示无权访问 | 当前 Grafana 账号缺少看板或数据源的访问权限。联系 Grafana 管理员为账号授予对应范围的访问权限。 |
-| 直开 Grafana 能看到数据，嵌入区域为空或浏览器显示拒绝连接 | 嵌入设置或浏览器会话可能阻止加载。先在 Grafana 登录并刷新指标页。若仍失败，请让平台管理员检查两端的 CSP 与 Grafana 嵌入配置。 |
+| 直开 Grafana 能看到数据，嵌入区域为空或浏览器显示拒绝连接 | 嵌入设置或浏览器会话可能阻止加载。先在 Grafana 登录并刷新可观测页。若仍失败，请让平台管理员检查两端的 CSP 与 Grafana 嵌入配置。 |
 
 [Markdown 原文](/docs/guides/workers-observability.md.txt)
