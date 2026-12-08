@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::env;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -11,6 +11,7 @@ use pingora_core::services::background::BackgroundService;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
+use crate::demotion::LruCache;
 use crate::rejection::{Rejection, Rejections};
 use crate::{Group, Traffic, count, group_limits, probe_http, try_reserve};
 
@@ -27,14 +28,14 @@ pub struct Router {
     pub token: String,
     peers: RwLock<Vec<Arc<Peer>>>,
     discovery: Option<(String, SocketAddr)>,
+    peer_subset: usize,
     limits: [usize; 2],
     stream_limit: usize,
     cooldown: Duration,
     use_capacity: bool,
     hint_ttl: Duration,
     pub health_interval: Duration,
-    hosts: Mutex<HashMap<Arc<str>, Host>>,
-    max_hosts: usize,
+    hosts: Mutex<LruCache<Arc<str>, Host>>,
 }
 
 #[derive(Default)]
@@ -94,11 +95,13 @@ impl Router {
             Ok("affinity") | Err(env::VarError::NotPresent) => false,
             _ => panic!("POOL_PEER_SELECTION must be affinity or capacity"),
         };
+        let max_hosts = count("POOL_MAX_ROUTED_KEYS", 4096, 1, 100000);
         Some(Self {
             name,
             token,
             peers: RwLock::new(configured),
             discovery,
+            peer_subset: count("POOL_PEER_SUBSET", 16, 0, 64),
             limits: group_limits(
                 "POOL_PEER_IN_FLIGHT",
                 "POOL_PEER_ORDINARY_IN_FLIGHT",
@@ -112,17 +115,14 @@ impl Router {
             health_interval: Duration::from_millis(
                 count("POOL_PEER_HEALTH_MS", 400, 50, 10000) as u64
             ),
-            hosts: Mutex::default(),
-            max_hosts: count("POOL_MAX_ROUTED_KEYS", 4096, 1, 100000),
+            hosts: Mutex::new(LruCache::new(max_hosts)),
         })
     }
 
     pub fn observe_request(&self, key: Arc<str>) {
         let mut hosts = self.hosts.lock().unwrap();
-        if hosts.contains_key(&key) || hosts.len() < self.max_hosts {
-            let host = hosts.entry(key).or_default();
-            host.requests = host.requests.saturating_add(1);
-        }
+        let host = hosts.get_or_insert_with(key, Host::default);
+        host.requests = host.requests.saturating_add(1);
     }
 
     pub fn acquire(
@@ -222,6 +222,7 @@ impl Router {
                 Ok(Ok(answers)) => answers.filter(|target| target != own).collect(),
                 _ => return,
             };
+        let discovered = select_peer_subset(&self.name, discovered, self.peer_subset);
         let mut peers = self.peers.write().unwrap();
         peers.retain(|peer| discovered.contains(&peer.address));
         for address in &discovered {
@@ -259,6 +260,22 @@ impl Router {
             .unwrap();
         }
     }
+}
+
+fn select_peer_subset(
+    own_name: &str,
+    discovered: HashSet<SocketAddr>,
+    subset: usize,
+) -> HashSet<SocketAddr> {
+    if subset == 0 || discovered.len() <= subset {
+        return discovered;
+    }
+    let mut ranked = discovered
+        .into_iter()
+        .map(|addr| (peer_score(own_name, &addr.to_string()), addr))
+        .collect::<Vec<_>>();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.into_iter().take(subset).map(|(_, addr)| addr).collect()
 }
 
 fn peer_order(
@@ -370,5 +387,21 @@ mod tests {
         assert!(peer_order(true, false, 2, 1) > peer_order(false, false, 0, 100));
         assert!(peer_order(false, false, 0, 1) > peer_order(true, true, 0, 100));
         assert!(peer_order(true, false, 0, 100) > peer_order(true, false, 0, 1));
+    }
+
+    #[test]
+    fn peer_subset_caps_large_pools_deterministically() {
+        let all: HashSet<SocketAddr> = (1..=40)
+            .map(|i| SocketAddr::from(([10, 0, 0, i], 8082)))
+            .collect();
+        let subset_a = select_peer_subset("pod-a", all.clone(), 16);
+        let subset_a_again = select_peer_subset("pod-a", all.clone(), 16);
+        let subset_b = select_peer_subset("pod-b", all.clone(), 16);
+        assert_eq!(subset_a.len(), 16);
+        assert_eq!(subset_a, subset_a_again);
+        assert_ne!(subset_a, subset_b);
+
+        let unlimited = select_peer_subset("pod-a", all.clone(), 0);
+        assert_eq!(unlimited.len(), 40);
     }
 }
