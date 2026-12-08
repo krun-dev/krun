@@ -2,7 +2,8 @@ package config
 
 // Workers is opt-in: existing authentication deployments keep their current behavior.
 type WorkersConfig struct {
-	RuntimeConfig WorkerRuntimeConfig `json:"runtime_config"`
+	RuntimeConfig     WorkerRuntimeConfig      `json:"runtime_config"`
+	WorkerLogReceiver *WorkerLogReceiverConfig `json:"worker_log_receiver,omitempty"`
 	// ManageNetworkPolicies enables local-first NetworkPolicy generation and application.
 	ManageNetworkPolicies bool `json:"manage_network_policies,omitempty"`
 	// LocalDatabaseEgress configures PostgreSQL destinations in the local-first

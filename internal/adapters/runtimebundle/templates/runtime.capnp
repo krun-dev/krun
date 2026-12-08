@@ -26,6 +26,7 @@ const config :W.Config = (
           (name = "R2_XML_SOURCE", text = embed "/app/storage/xml.js"),
 __OBJECT_STORAGE_BINDINGS__
 __PUBLIC_EGRESS_BINDING__
+__WORKER_LOG_BINDINGS__
           (name = "LOADER", workerLoader = (id = __LOADER_ID__)),
           (name = "PLATFORM", service = "platform"),
           (name = "POOL_SLOT", text = "krun-unassigned-slot"),
@@ -56,6 +57,7 @@ __STORAGE_BINDINGS__
     ),
 __OBJECT_STORAGE_SERVICES__
 __PUBLIC_EGRESS_SERVICE__
+__WORKER_LOG_SERVICE__
     (name = "pool-coordinator", external = (address = "127.0.0.1:8085", http = ())),
     (name = "deny", network = (allow = []))
   ],

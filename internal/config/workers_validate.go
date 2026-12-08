@@ -13,6 +13,9 @@ func (c *WorkersConfig) Validate() error {
 	if c == nil {
 		return nil
 	}
+	if err := c.WorkerLogReceiver.validate(); err != nil {
+		return err
+	}
 	if err := c.RuntimeConfig.Validate(); err != nil {
 		return err
 	}

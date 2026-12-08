@@ -102,6 +102,14 @@ func (o renderOptions) runtimePodPatch() map[string]any {
 		map[string]any{"name": "secrets", "mountPath": "/secrets", "readOnly": true},
 	}
 
+	if o.workers.WorkerLogReceiver != nil {
+		volumes = append(volumes, map[string]any{
+			"name":   "worker-log-auth",
+			"secret": map[string]any{"secretName": o.workers.WorkerLogReceiver.SecretName, "items": []any{map[string]string{"key": "ingest-token", "path": "token"}}},
+		})
+		mounts = append(mounts, map[string]any{"name": "worker-log-auth", "mountPath": "/worker-log", "readOnly": true})
+	}
+
 	if !o.workers.ArtifactUsesSTS() {
 		volumes = append(volumes,
 			map[string]any{
