@@ -49,6 +49,26 @@ db: ${KRUN_DATABASE_URL}
 浏览器认证依赖同源 Cookie（Secure、HttpOnly、SameSite=Lax），后端不提供 CORS。
 不要把前端改成请求另一个域名，也不要在前端注入后端地址或凭据。
 
+### 拆分公开 API 与 Runtime 控制面（`--role`）
+
+`krun-server serve` 默认以 `--role=all` 在单进程内同时提供公开 API、后台协调器和 Runtime 内部控制面。生产环境可将两者拆为独立 Deployment 隔离故障域并分别扩缩容，继续共用同一份主配置和 PostgreSQL：
+
+| 启动参数 | 监听端口 | 后台循环 | 健康检查路径 |
+| --- | --- | --- | --- |
+| `--role=all`（默认） | `listen` + `internal_listen` | 构建/发布/保留清理 | `/api/healthz`、`/api/internal/healthz` |
+| `--role=api` | 仅 `listen`（`/api/*`） | 构建/发布/保留清理 | `/api/healthz` |
+| `--role=runtime` | 仅 `internal_listen`（`/api/internal/workers/*`） | 无（纯数据面配置/凭据服务） | `/healthz`、`/api/internal/healthz` |
+
+```bash
+# 公开控制面与后台协调
+krun-server serve --config /config/control.yaml --role api
+
+# 仅面向 Runtime / Validator Pod 的内网配置与凭据服务（可独立 HPA）
+krun-server serve --config /config/control.yaml --role runtime
+```
+
+注意：`--role=runtime` 要求配置 `workers` 与 `internal_listen`；`merged_deployment: true` 模式仅支持 `--role=all`。
+
 ### 按来源 IP 跳转到内网控制台
 
 当 Go 通过 `static_dir` 直接提供控制台时，可以在同一份主 YAML 中启用域名跳转。
