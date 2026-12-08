@@ -185,6 +185,15 @@ func (s *Server) routes() {
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, notFound()) })
 	s.routeScopes = m.scopes
 	s.internalMux = http.NewServeMux()
+	internalHealth := func(w http.ResponseWriter, r *http.Request) {
+		if e := s.Store.Ping(r.Context()); e != nil {
+			s.writeError(w, r, e)
+			return
+		}
+		s.json(w, 200, map[string]string{"status": "ok"})
+	}
+	s.internalMux.HandleFunc("GET /healthz", internalHealth)
+	s.internalMux.HandleFunc("GET /api/internal/healthz", internalHealth)
 	if s.Config.Workers != nil {
 		s.internalMux.HandleFunc("GET /api/internal/workers/config/v2/watch", s.workerRuntimeResourceWatch)
 		s.internalMux.HandleFunc("POST /api/internal/workers/static-assets/{prefix}/{organization}/{worker}/{digest}/credentials", s.workerRuntimeStaticAssetCredentials)
@@ -661,7 +670,84 @@ func (s *Server) csrfHandler(w http.ResponseWriter, r *http.Request) {
 	s.json(w, 200, map[string]string{"csrf_token": out.Token})
 }
 
+type ServerRole string
+
+const (
+	RoleAll     ServerRole = "all"
+	RoleAPI     ServerRole = "api"
+	RoleRuntime ServerRole = "runtime"
+)
+
+func ParseServerRole(raw string) (ServerRole, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(RoleAll):
+		return RoleAll, nil
+	case string(RoleAPI):
+		return RoleAPI, nil
+	case string(RoleRuntime):
+		return RoleRuntime, nil
+	default:
+		return "", fmt.Errorf("invalid role %q; use all, api or runtime", raw)
+	}
+}
+
+func validateServerRole(c appconfig.Config, role ServerRole) error {
+	switch role {
+	case RoleAll:
+		return nil
+	case RoleAPI:
+		if c.MergedDeployment {
+			return errors.New("merged_deployment requires role=all")
+		}
+		return nil
+	case RoleRuntime:
+		if c.Workers == nil {
+			return errors.New("runtime role requires workers configuration")
+		}
+		if c.InternalListen == "" {
+			return errors.New("runtime role requires internal_listen")
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid role %q; use all, api or runtime", role)
+	}
+}
+
+func buildHTTPServers(handler *Server, c appconfig.Config, role ServerRole) []*http.Server {
+	var servers []*http.Server
+	if role == RoleAll || role == RoleAPI {
+		servers = append(servers, &http.Server{
+			Addr:              c.Listen,
+			Handler:           handler,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       20 * time.Second,
+			WriteTimeout:      25 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    32 << 10,
+		})
+	}
+	if (role == RoleAll || role == RoleRuntime) && c.InternalListen != "" {
+		servers = append(servers, &http.Server{
+			Addr:              c.InternalListen,
+			Handler:           http.HandlerFunc(handler.serveInternal),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      35 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    32 << 10,
+		})
+	}
+	return servers
+}
+
 func Serve(ctx context.Context, c appconfig.Config) error {
+	return ServeWithRole(ctx, c, RoleAll)
+}
+
+func ServeWithRole(ctx context.Context, c appconfig.Config, role ServerRole) error {
+	if err := validateServerRole(c, role); err != nil {
+		return err
+	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	store, e := OpenStore(ctx, c)
@@ -673,8 +759,9 @@ func Serve(ctx context.Context, c appconfig.Config) error {
 	if e != nil {
 		return e
 	}
+	runControlLoops := role == RoleAll || role == RoleAPI
 	workersDone := make(chan struct{})
-	if handler.workers != nil {
+	if runControlLoops && handler.workers != nil {
 		go func() {
 			defer close(workersDone)
 			handler.workers.Run(runCtx)
@@ -684,18 +771,22 @@ func Serve(ctx context.Context, c appconfig.Config) error {
 	}
 	retentionCtx, stopRetention := context.WithCancel(runCtx)
 	retentionDone := make(chan struct{})
-	go func() {
-		defer close(retentionDone)
-		// Session / login expiry and every per-build, per-version row is pruned
-		// here instead of on the request path.
-		retain(retentionCtx, store, time.Minute)
-	}()
-	server := &http.Server{Addr: c.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 25 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
-	servers := []*http.Server{server}
-	if c.InternalListen != "" {
-		servers = append(servers, &http.Server{Addr: c.InternalListen, Handler: http.HandlerFunc(handler.serveInternal), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10})
+	if runControlLoops {
+		go func() {
+			defer close(retentionDone)
+			// Session / login expiry and every per-build, per-version row is pruned
+			// here instead of on the request path.
+			retain(retentionCtx, store, time.Minute)
+		}()
+	} else {
+		close(retentionDone)
 	}
-	fmt.Print(localize.Format(localize.Language(ctx), "krun control server: %s/\n", c.PublicURL))
+	servers := buildHTTPServers(handler, c, role)
+	if role == RoleRuntime {
+		fmt.Printf("krun runtime control server: %s\n", c.InternalListen)
+	} else {
+		fmt.Print(localize.Format(localize.Language(ctx), "krun control server: %s/\n", c.PublicURL))
+	}
 	err := serveHTTPServers(runCtx, servers)
 	// Stop every background user of the Store before its deferred Close runs.
 	// A listener bind failure follows the same order as a normal shutdown.

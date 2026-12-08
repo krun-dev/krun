@@ -38,8 +38,12 @@ func run() (result error) {
 	source := flags.String("source", "", localize.Text(lang, "Identity source"))
 	subject := flags.String("subject", "", localize.Text(lang, "Stable external subject"))
 	var poolID string
+	var roleFlag string
 	if command == "render-runtime-pool" {
 		flags.StringVar(&poolID, "pool", "", localize.Text(lang, "Runtime pool ID"))
+	}
+	if command == "serve" {
+		flags.StringVar(&roleFlag, "role", string(control.RoleAll), localize.Text(lang, "Server role: all, api or runtime"))
 	}
 	if e := flags.Parse(args); e != nil {
 		return e
@@ -66,7 +70,11 @@ func run() (result error) {
 	defer cancel()
 	ctx = localize.WithLanguage(ctx, lang)
 	if command == "serve" {
-		return control.Serve(ctx, c)
+		role, err := control.ParseServerRole(roleFlag)
+		if err != nil {
+			return err
+		}
+		return control.ServeWithRole(ctx, c, role)
 	}
 	if command == "migrate" {
 		applied, err := storage.MigrateSchema(ctx, c.DB)
