@@ -104,6 +104,11 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	m.HandleFunc("GET "+base+"/overview", protect(false, s.workerOverview))
 	m.HandleFunc("GET "+base+"/metrics", protect(false, s.workerMetrics))
 	m.HandleFunc("GET "+base+"/logs", protect(false, s.workerLogs))
+	logEntries := protect(false, s.workerLogEntries)
+	m.HandleFunc("GET "+base+"/environments/{environment}/log-entries", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		logEntries(w, r)
+	})
 	m.HandleFunc("GET "+base+"/environments", protect(false, s.workerEnvironments))
 	m.HandleFunc("POST "+base+"/environments", protect(false, s.workerEnvironmentCreate))
 	m.HandleFunc("DELETE "+base+"/environments/{environment}", protect(false, s.workerEnvironmentDelete))

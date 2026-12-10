@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"net/url"
+	"strings"
 )
 
 // BuilderLogsConfig enables log pushes for newly queued Kubernetes builds.
@@ -16,7 +17,7 @@ func (c *BuilderLogsConfig) validate() error {
 	if c == nil {
 		return nil
 	}
-	if !validBuildLogURL(c.IngestURL) || !validBuildLogURL(c.QueryURL) {
+	if !validLogServiceURL(c.IngestURL) || !validLogServiceURL(c.QueryURL) {
 		return errors.New("workers.builder_logs URLs must be absolute HTTP(S) URLs without credentials, query or fragment")
 	}
 	if len(c.SigningKey) < 32 {
@@ -25,7 +26,16 @@ func (c *BuilderLogsConfig) validate() error {
 	return nil
 }
 
-func validBuildLogURL(value string) bool {
+// Direct selects the native VictoriaLogs JSON Lines ingestion endpoint.
+func (c *BuilderLogsConfig) Direct() bool {
+	if c == nil {
+		return false
+	}
+	u, err := url.Parse(c.IngestURL)
+	return err == nil && strings.HasSuffix(u.Path, "/insert/jsonline")
+}
+
+func validLogServiceURL(value string) bool {
 	u, err := url.Parse(value)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
 		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""

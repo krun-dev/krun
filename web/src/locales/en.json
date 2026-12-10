@@ -44,6 +44,7 @@
   "指标": "Metrics",
   "可观测": "Observability",
   "Worker 日志": "Worker logs",
+  "所选时间范围内没有日志。": "No logs in the selected time range.",
   "尚未配置 Grafana 日志看板。": "A Grafana logs dashboard has not been configured.",
   "时间范围": "Time range",
   "最近 15 分钟": "Last 15 minutes",

@@ -1,8 +1,20 @@
 import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
-const { KRUN_BUILD_LOG_URL: url, KRUN_BUILD_LOG_TOKEN: token, ...env } = process.env;
+const {
+  KRUN_BUILD_LOG_URL: url,
+  KRUN_BUILD_LOG_TOKEN: token,
+  KRUN_BUILD_LOG_ROW_KEY: rowKey,
+  KRUN_BUILD_LOG_ORGANIZATION: organization,
+  KRUN_BUILD_LOG_WORKER: worker,
+  KRUN_BUILD_LOG_BUILD: build,
+  KRUN_BUILD_LOG_PHASE: phase,
+  ...env
+} = process.env;
+const direct = Boolean(rowKey && organization && worker && build && ["0", "1"].includes(phase));
+const signingKey = direct ? Buffer.from(rowKey, "hex") : null;
 const child = spawn(
   process.execPath,
   [fileURLToPath(new URL("./build-worker.mjs", import.meta.url))],
@@ -21,7 +33,7 @@ const maxQueued = 256;
 const maxLine = 2048;
 
 function record(stream, message) {
-  if (!url || !token) return;
+  if (!url || (!direct && !token)) return;
   if (pending.length >= maxQueued) {
     pending.shift();
     dropped++;
@@ -55,6 +67,32 @@ function collect(input, output, stream) {
 collect(child.stdout, process.stdout, "stdout");
 collect(child.stderr, process.stderr, "stderr");
 
+function victoriaRows(batch) {
+  return (
+    batch
+      .map((line) => {
+        const sequence = String(line.sequence).padStart(16, "0");
+        const message = (
+          /x-(?:amz|tos|goog)-/i.test(line.message) ? "[signed URL redacted]" : line.message
+        ).toWellFormed();
+        const signed = [line.timestamp, sequence, line.stream, message].join("\n");
+        return JSON.stringify({
+          component: "worker-build",
+          organization,
+          worker,
+          build_id: build,
+          phase,
+          sequence,
+          stream: line.stream,
+          _time: line.timestamp,
+          _msg: message,
+          log_proof: createHmac("sha256", signingKey).update(signed).digest("hex"),
+        });
+      })
+      .join("\n") + "\n"
+  );
+}
+
 function send(milliseconds = 400) {
   if (sending || pending.length === 0) return sending;
   const batch = pending.splice(0, 16);
@@ -62,8 +100,13 @@ function send(milliseconds = 400) {
     try {
       const res = await fetch(url, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(batch),
+        headers: direct
+          ? {
+              "content-type": "application/stream+json",
+              "VL-Stream-Fields": "component,organization,worker",
+            }
+          : { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: direct ? victoriaRows(batch) : JSON.stringify(batch),
         signal: AbortSignal.timeout(milliseconds),
         redirect: "error",
       });

@@ -16,6 +16,17 @@ func (c *WorkersConfig) Validate() error {
 	if err := c.WorkerLogReceiver.validate(); err != nil {
 		return err
 	}
+	if c.WorkerLogOTLPAddress != "" {
+		if c.WorkerLogReceiver != nil {
+			return fmt.Errorf("configure only one of workers.worker_log_otlp_address and workers.worker_log_receiver")
+		}
+		if err := validateWorkerLogAddress(c.WorkerLogOTLPAddress, "workers.worker_log_otlp_address"); err != nil {
+			return err
+		}
+	}
+	if c.WorkerLogQueryURL != "" && !validLogServiceURL(c.WorkerLogQueryURL) {
+		return fmt.Errorf("workers.worker_log_query_url must be an absolute HTTP(S) URL without credentials, query or fragment")
+	}
 	if err := c.RuntimeConfig.Validate(); err != nil {
 		return err
 	}

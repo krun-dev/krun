@@ -2,8 +2,8 @@ import { ArrowUpRight, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api } from "@/lib/api";
-import { errorMessage, t } from "@/lib/i18n";
+import { api, APIError } from "@/lib/api";
+import { errorMessage, locale, t } from "@/lib/i18n";
 
 const sections = ["metrics", "logs"] as const;
 type Section = (typeof sections)[number];
@@ -87,17 +87,148 @@ export function WorkerObservability({ base, environment }: { base: string; envir
           key={section}
           value={section}
         >
-          <DashboardFrame
-            base={base}
-            section={section}
-            environment={environment}
-            level={section === "logs" ? level : ""}
-            from={from}
-            to={range.end}
-          />
+          {section === "logs" ? (
+            <WorkerLogHistory
+              base={base}
+              environment={environment}
+              level={level}
+              from={from}
+              to={range.end}
+            />
+          ) : (
+            <DashboardFrame
+              base={base}
+              section={section}
+              environment={environment}
+              level=""
+              from={from}
+              to={range.end}
+            />
+          )}
         </TabsContent>
       ))}
     </Tabs>
+  );
+}
+
+type DashboardWindow = {
+  base: string;
+  environment: string;
+  level: string;
+  from: number;
+  to: number;
+};
+
+type LogHistory = {
+  enabled: boolean;
+  entries: {
+    _time: string;
+    _msg: string;
+    level: string;
+    version?: string;
+    stack?: string;
+  }[];
+};
+
+function WorkerLogHistory(props: DashboardWindow) {
+  const query = new URLSearchParams({
+    from: new Date(props.from).toISOString(),
+    to: new Date(props.to).toISOString(),
+  });
+  if (props.level) query.set("level", props.level);
+  const path = `${props.base}/environments/${encodeURIComponent(props.environment)}/log-entries?${query}`;
+  const [result, setResult] = useState<{ path: string; history?: LogHistory; error?: string }>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<LogHistory>(path, "GET", undefined, controller.signal)
+      .then((history) => {
+        if (!controller.signal.aborted) setResult({ path, history });
+      })
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        if (
+          reason instanceof APIError &&
+          reason.status === 404 &&
+          reason.code === "RESOURCE_NOT_FOUND"
+        ) {
+          setResult({ path, history: { enabled: false, entries: [] } });
+        } else {
+          setResult({ path, error: errorMessage(reason) });
+        }
+      });
+    return () => controller.abort();
+  }, [path]);
+
+  if (result?.path !== path) {
+    return (
+      <p
+        role="status"
+        className="text-sm text-muted-foreground"
+      >
+        {t("正在加载…")}
+      </p>
+    );
+  }
+  if (result.history?.enabled === false)
+    return (
+      <DashboardFrame
+        {...props}
+        section="logs"
+      />
+    );
+
+  return (
+    <div className="grid min-w-0 gap-3">
+      <DashboardFrame
+        {...props}
+        section="logs"
+        showFrame={false}
+      />
+      {result.error ? (
+        <p
+          role="alert"
+          className="text-sm text-destructive"
+        >
+          {result.error}
+        </p>
+      ) : result.history?.entries.length ? (
+        <ul
+          aria-label={t("Worker 日志")}
+          className="min-w-0 divide-y rounded-lg border bg-background"
+        >
+          {result.history.entries.map((entry, index) => (
+            <li
+              key={`${entry._time}-${index}`}
+              className="min-w-0 space-y-1.5 px-3 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <time dateTime={entry._time}>{new Date(entry._time).toLocaleString(locale())}</time>
+                <span className="font-medium">{entry.level}</span>
+                {entry.version && (
+                  <span
+                    className="max-w-full break-all font-mono"
+                    title={entry.version}
+                  >
+                    {entry.version}
+                  </span>
+                )}
+              </div>
+              <pre className="break-words whitespace-pre-wrap font-mono text-sm">
+                {entry.stack ? `${entry._msg}\n${entry.stack}` : entry._msg}
+              </pre>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p
+          role="status"
+          className="text-sm text-muted-foreground"
+        >
+          {t("所选时间范围内没有日志。")}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -108,14 +239,8 @@ function DashboardFrame({
   level,
   from,
   to,
-}: {
-  base: string;
-  section: Section;
-  environment: string;
-  level: string;
-  from: number;
-  to: number;
-}) {
+  showFrame = true,
+}: DashboardWindow & { section: Section; showFrame?: boolean }) {
   const [dashboard, setDashboard] = useState<{ dashboard_url?: string } | null>(null);
   const [error, setError] = useState("");
   const [theme, setTheme] = useState(() =>
@@ -140,6 +265,7 @@ function DashboardFrame({
     return () => window.removeEventListener("krun-theme-change", syncTheme);
   }, []);
 
+  if (!showFrame && (error || !dashboard?.dashboard_url)) return null;
   if (error)
     return (
       <p
@@ -194,12 +320,14 @@ function DashboardFrame({
           <ArrowUpRight aria-hidden="true" />
         </a>
       </Button>
-      <iframe
-        src={embed.href}
-        title={section === "metrics" ? t("Worker 指标") : t("Worker 日志")}
-        referrerPolicy="no-referrer"
-        className="h-[75vh] min-h-[32rem] w-full rounded-lg border bg-background"
-      />
+      {showFrame && (
+        <iframe
+          src={embed.href}
+          title={section === "metrics" ? t("Worker 指标") : t("Worker 日志")}
+          referrerPolicy="no-referrer"
+          className="h-[75vh] min-h-[32rem] w-full rounded-lg border bg-background"
+        />
+      )}
     </div>
   );
 }

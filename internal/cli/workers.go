@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const workersHelp = `Usage: krun workers COMMAND [--org ID]
@@ -20,6 +21,7 @@ const workersHelp = `Usage: krun workers COMMAND [--org ID]
   repository                        Manage Git repository access and bindings
   metrics                           Get the Worker metrics dashboard URL
   logs                              Get the Worker logs dashboard URL
+  log-entries                       Query recent Worker runtime logs
 `
 
 func (c *Client) workers(ctx context.Context, args []string) error {
@@ -43,6 +45,8 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 		return c.routing(ctx, action, rest)
 	case "repository":
 		return c.repository(ctx, rest)
+	case "log-entries":
+		return c.workerLogEntries(ctx, rest)
 	case "metrics", "logs":
 		f := flags("workers "+action, c.Err)
 		target := c.workerFlags(f)
@@ -54,6 +58,33 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown workers command %q; use krun workers --help", action)
 	}
+}
+
+func (c *Client) workerLogEntries(ctx context.Context, args []string) error {
+	f := flags("workers log-entries", c.Err)
+	target := c.workerFlags(f)
+	environment := f.String("environment", "production", "Worker environment")
+	minutes := f.Int("minutes", 60, "Look back this many minutes (1–1440)")
+	limit := f.Int("limit", 100, "Maximum number of log entries (1–200)")
+	level := f.String("level", "", "Log level: debug, log, info, warn, error")
+	base, err := target.path(f, args)
+	if err != nil {
+		return err
+	}
+	if *minutes < 1 || *minutes > 1440 || *limit < 1 || *limit > 200 {
+		return errors.New("--minutes must be 1–1440 and --limit must be 1–200")
+	}
+	now := time.Now().UTC()
+	query := url.Values{
+		"from":  {now.Add(-time.Duration(*minutes) * time.Minute).Format(time.RFC3339Nano)},
+		"to":    {now.Format(time.RFC3339Nano)},
+		"limit": {fmt.Sprint(*limit)},
+	}
+	if *level != "" {
+		query.Set("level", *level)
+	}
+	path := base + "/environments/" + url.PathEscape(*environment) + "/log-entries?" + query.Encode()
+	return c.call(ctx, "GET", path, nil)
 }
 
 func (c *Client) workerResource(ctx context.Context, action string, args []string) error {

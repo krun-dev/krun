@@ -5,7 +5,7 @@
 #   - 单节点 MinIO（挂载 PVC minio-data，提供 S3 兼容制品存储）
 #   - krun-control（控制面 + 控制台，NodePort 30090，内部 Runtime API 9001）
 #   - krun-runtime（Pingora Supervisor + 多 workerd 执行池，NodePort 30080）
-#   - krun-log-receiver、VictoriaLogs 和 Grafana（仅内网 Service）
+#   - VictoriaLogs 和 Grafana（仅内网 Service）
 #
 # 使用方式：
 #   1. 按集群实际 StorageClass 和镜像地址调整下方标记了 # 可按环境覆盖 的字段
@@ -230,11 +230,12 @@ data:
     workers:
       reconcile_concurrency: 4
       namespace: krun-dev
+      worker_log_query_url: ${KRUN_VICTORIALOGS_URL}
       builder_image: krun-worker-builder:dev
       builder_logs:
-        ingest_url: http://krun-log-receiver:8080/build-events
+        ingest_url: ${KRUN_VICTORIALOGS_URL}/insert/jsonline
         query_url: ${KRUN_VICTORIALOGS_URL}
-        signing_key: ${KRUN_BUILDER_LOG_SIGNING_KEY}
+        signing_key: ${KRUN_WORKERS_SECRETS_KEY}
       clone_directory: /workdir
       runtime_pools:
         - id: default
@@ -378,11 +379,6 @@ spec:
                 secretKeyRef:
                   name: krun-dev-secrets
                   key: KRUN_WORKERS_SECRETS_KEY
-            - name: KRUN_BUILDER_LOG_SIGNING_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: krun-dev-log-secrets
-                  key: LOG_BUILD_SIGNING_KEY
             - name: KRUN_VICTORIALOGS_URL
               valueFrom:
                 configMapKeyRef:
@@ -467,13 +463,12 @@ data:
             (name = "PLATFORM", service = "control"),
             (name = "POOL_COORDINATOR", service = "coordinator"),
             (name = "LOADER", workerLoader = ()),
-            (name = "LOG_RECEIVER", service = "log-receiver"),
-            (name = "LOG_INGEST_TOKEN", fromEnvironment = "LOG_INGEST_TOKEN"),
+            (name = "LOG_OTLP", service = "worker-log-otlp"),
           ],
         )),
         (name = "control", external = (address = "krun-control:9001", http = ())),
         (name = "coordinator", external = (address = "127.0.0.1:8085", http = ())),
-        (name = "log-receiver", external = (address = "krun-log-receiver:8080", http = ())),
+        (name = "worker-log-otlp", external = (address = "victoria-logs:9428", http = ())),
       ],
       sockets = [
         (name = "private", address = "127.0.0.1:0", http = (), service = "entry"),
@@ -551,11 +546,6 @@ spec:
               value: "30000"
             - name: POOL_AUTO_COMPUTE_TTL_MS
               value: "300000"
-            - name: LOG_INGEST_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: krun-dev-log-secrets
-                  key: LOG_INGEST_TOKEN
             - name: POOL_MANAGEMENT_TOKEN_FILE
               value: /secrets/KRUN_MANAGEMENT_TOKEN
             - name: KRUN_RUNTIME_TOKEN
@@ -644,9 +634,6 @@ metadata:
 type: Opaque
 stringData:
   # 仅供该单集群开发栈，部署到共享集群时替换这些占位值。
-  LOG_INGEST_TOKEN: replace-me-dev-log-ingest
-  LOG_TAIL_TOKEN: replace-me-dev-log-tail
-  LOG_BUILD_SIGNING_KEY: replace-me-dev-builder-log-signing-key
   GRAFANA_ADMIN_PASSWORD: replace-me-dev-grafana
 ---
 apiVersion: v1
@@ -657,8 +644,6 @@ metadata:
 data:
   # 可按环境覆盖为现有 VictoriaLogs 的内网写入、查询地址。
   KRUN_VICTORIALOGS_URL: http://victoria-logs:9428
-  # 必须和本机 port-forward 地址一致。
-  LOG_TAIL_PUBLIC_URL: ws://127.0.0.1:9080
   victorialogs.yaml: |
     apiVersion: 1
     datasources:
@@ -881,85 +866,6 @@ spec:
   ports:
     - name: http
       port: 9428
-      targetPort: http
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: krun-log-receiver
-  namespace: krun-dev
-spec:
-  # 本地 Tail 会话只保存在本进程内。
-  replicas: 1
-  strategy:
-    type: Recreate
-  selector:
-    matchLabels:
-      app: krun-log-receiver
-  template:
-    metadata:
-      labels:
-        app: krun-log-receiver
-    spec:
-      automountServiceAccountToken: false
-      containers:
-        - name: receiver
-          # 与该清单中的 krun-runtime 使用同一运行时镜像构建。
-          image: krun-runtime:dev
-          command: [node, /app/dev-log-receiver.js]
-          env:
-            - name: RECEIVER_PORT
-              value: "8080"
-            - name: VICTORIA_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: krun-dev-log-config
-                  key: KRUN_VICTORIALOGS_URL
-            - name: LOG_TAIL_PUBLIC_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: krun-dev-log-config
-                  key: LOG_TAIL_PUBLIC_URL
-            - name: LOG_INGEST_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: krun-dev-log-secrets
-                  key: LOG_INGEST_TOKEN
-            - name: LOG_TAIL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: krun-dev-log-secrets
-                  key: LOG_TAIL_TOKEN
-            - name: LOG_BUILD_SIGNING_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: krun-dev-log-secrets
-                  key: LOG_BUILD_SIGNING_KEY
-          ports:
-            - name: http
-              containerPort: 8080
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: http
-          resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              memory: 256Mi
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: krun-log-receiver
-  namespace: krun-dev
-spec:
-  selector:
-    app: krun-log-receiver
-  ports:
-    - name: http
-      port: 8080
       targetPort: http
 ---
 apiVersion: apps/v1

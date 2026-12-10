@@ -80,8 +80,16 @@ func TestBuildJobUsesConfiguredResourcesAndScheduling(t *testing.T) {
 }
 
 func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
-	for _, repository := range []bool{false, true} {
-		t.Run(map[bool]string{false: "direct", true: "repository"}[repository], func(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		repository, victoria bool
+	}{
+		{"upload-legacy", false, false},
+		{"repository-legacy", true, false},
+		{"upload-victorialogs", false, true},
+		{"repository-victorialogs", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var job map[string]any
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
@@ -102,7 +110,11 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 			k := &Client{Base: server.URL, Namespace: "test", Client: server.Client(), builderInputMode: "env"}
 			k.builderLogs = &config.BuilderLogsConfig{IngestURL: "https://logs.test/build-events", SigningKey: strings.Repeat("test", 8)}
 			b := domain.WorkerBuild{ID: "bld-id", Job: buildlog.JobPrefix + "test", Worker: "worker-id", Organization: "org-id", Entrypoint: "index.js"}
-			if repository {
+			if tc.victoria {
+				k.builderLogs.IngestURL = "https://logs.test/insert/jsonline"
+				b.Job = buildlog.DirectJobPrefix + "test"
+			}
+			if tc.repository {
 				b.Repository = &domain.WorkerBuildRepository{ConfigPath: "wrangler.jsonc"}
 			}
 			if err := k.EnsureBuildJob(context.Background(), b, domain.WorkerBuildPrivate{}, "https://source", "https://upload", "builder:test", "Never"); err != nil {
@@ -140,6 +152,16 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 					entry := value.(map[string]any)
 					env[entry["name"].(string)] = entry["value"].(string)
 				}
+				if tc.victoria {
+					if env["KRUN_BUILD_LOG_URL"] != k.builderLogs.IngestURL ||
+						env["KRUN_BUILD_LOG_ROW_KEY"] != buildlog.RowKey(k.builderLogs.SigningKey, b, phase) ||
+						env["KRUN_BUILD_LOG_TOKEN"] != "" || env["KRUN_BUILD_LOG_BUILD"] != b.ID ||
+						env["KRUN_BUILD_LOG_ORGANIZATION"] != b.Organization ||
+						env["KRUN_BUILD_LOG_WORKER"] != b.Worker || env["KRUN_BUILD_LOG_PHASE"] != phase {
+						t.Fatalf("invalid VictoriaLogs scope for phase %s", phase)
+					}
+					return
+				}
 				body, _, _ := strings.Cut(env["KRUN_BUILD_LOG_TOKEN"], ".")
 				payload, err := base64.RawURLEncoding.DecodeString(body)
 				var scope map[string]any
@@ -155,7 +177,7 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 			if pack["upload_url"] != "https://upload" {
 				t.Fatal("missing upload URL")
 			}
-			if repository {
+			if tc.repository {
 				init := pod["initContainers"].([]any)[0].(map[string]any)
 				checkLogScope(init, "0")
 				checkLogScope(container, "1")

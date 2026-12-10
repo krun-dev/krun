@@ -199,14 +199,18 @@ workers:
   # 生产多租户建议配置 gVisor/Kata 等 RuntimeClass；留空使用集群默认运行时。
   builder_runtime_class: ""
   builder_timeout_seconds: 600
-  # 可选：Worker streaming tail 写入内部接收器；Secret 的 ingest-token 键由集群维护。
+  # 可选：Worker 日志以 OTLP/HTTP 直写私网 VictoriaLogs vlinsert。与 worker_log_receiver 二选一。
+  # worker_log_otlp_address: vlinsert.example.svc:9428
+  # 已有旧协议接收器的部署可沿用下列配置，ingest-token 继续放在 Secret 中。
   # worker_log_receiver:
   #   address: krun-log-receiver.example.svc:8080
   #   secret_name: krun-log-receiver-auth
-  # Kubernetes Builder 主动推送日志。接收器与控制面共用一个至少 32 字节的签名密钥。
+  # 可选：控制面用于查询 Worker 运行日志的 VictoriaLogs 私网查询入口。
+  # worker_log_query_url: http://vlselect.example.svc:9428
+  # Kubernetes Builder 直写 VictoriaLogs JSON Lines。签名密钥由控制面派生为构建阶段专用密钥。
   # builder_logs:
-  #   ingest_url: http://krun-log-receiver:8080/build-events
-  #   query_url: http://victoria-logs:9428
+  #   ingest_url: http://vlinsert.example.svc:9428/insert/jsonline
+  #   query_url: http://vlselect.example.svc:9428
   #   signing_key: ${KRUN_BUILDER_LOG_SIGNING_KEY}
   # 构建容器资源；缺省字段沿用下列默认值。直接上传构建使用 build 配置。
   builder_build_resources:

@@ -315,6 +315,10 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("GET "+base+"/workers/subdomain", s.cfProtected(s.cfAccountSubdomain), false)
 	add("GET "+base+"/builds/builds/{build}/logs", s.cfProtected(s.cfBuildLogs), false)
 	scripts := base + "/workers/scripts"
+	tails := scripts + "/{script}/tails"
+	add("POST "+tails, s.cfTransport(s.createWorkerTail), false)
+	add("DELETE "+tails+"/{tailID}", s.cfTransport(s.deleteWorkerTail), false)
+	add("GET "+Prefix+"/tails/{tailID}/connect", s.connectWorkerTail, true)
 	for _, method := range []string{"GET", "PUT"} {
 		add(method+" "+scripts+"/{script}/routes", s.cfProtected(s.cfScriptWorkerRoutes), false)
 	}

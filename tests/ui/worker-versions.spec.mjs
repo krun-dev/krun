@@ -113,6 +113,8 @@ async function fixture(page) {
     omitCreatedFromOverview: false,
     waitForCreate: null,
     repository: null,
+    logHistory: false,
+    logRequests: [],
   };
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -174,6 +176,15 @@ async function fixture(page) {
       data = {
         dashboard_url: `https://grafana.example.test/d/${dashboard}?var-organization=org-versions&var-worker=worker-versions`,
       };
+    } else if (path.startsWith(workerBase + "/environments/") && path.endsWith("/log-entries")) {
+      const environment = path.split("/").at(-2);
+      const query = new URL(request.url()).searchParams;
+      state.logRequests.push({ environment, from: query.get("from"), to: query.get("to"), level: query.get("level") });
+      const entries = [
+        { _time: "2026-12-10T09:33:08Z", _msg: `${environment}: request failed`, level: "error", kind: "exception", version: "version-candidate", stack: "Error: upstream timeout\n    at GET (index.js:42:9)" },
+        { _time: "2026-12-10T09:32:21Z", _msg: `${environment}: request completed`, level: "info", kind: "console", version: "version-candidate" },
+      ];
+      data = { enabled: state.logHistory, entries: state.logHistory ? entries.filter((entry) => !query.get("level") || entry.level === query.get("level")) : [] };
     } else if (path === workerBase + "/repository") {
       data = { source: state.repository, revision: 1 };
     } else if (path.endsWith("/workers/repository-providers")) {
@@ -861,4 +872,50 @@ test("Worker observability retains environment and absolute time range across da
   await expect(logs).toHaveAttribute("src", /theme=dark/);
   const frameBounds = await logs.boundingBox();
   expect(frameBounds.x + frameBounds.width).toBeLessThanOrEqual(391);
+});
+
+test("Worker observability shows scoped history and keeps the Grafana link", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  state.logHistory = true;
+  await page.route("https://grafana.example.test/**", (route) => route.fulfill({ status: 200, body: "Grafana" }));
+  await page.goto(origin + location + "&worker_tab=observability&environment=preview");
+  const observability = page.getByRole("tab", { name: "可观测" });
+  const logs = page.getByRole("tab", { name: "日志", exact: true });
+  await expect(observability).toHaveAttribute("aria-selected", "true");
+  await logs.click();
+  await expect(page.getByText("preview: request completed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "在 Grafana 中打开" })).toHaveAttribute("href", /var-environment=preview/);
+  await expect(page.locator('iframe[title="Worker 日志"]')).toHaveCount(0);
+  const rawLog = page.getByText(/preview: request failed/);
+  await expect(rawLog).toContainText("Error: upstream timeout");
+  if (process.env.KRUN_LOG_HISTORY_SCREENSHOT) {
+    for (const [locator, label] of [[observability, "①"], [logs, "②"], [page.getByLabel("时间范围"), "③"], [rawLog, "④"]]) {
+      await locator.evaluate((element, label) => {
+        const bounds = element.getBoundingClientRect();
+        const badge = document.createElement("span");
+        badge.textContent = label;
+        const left = label === "④" ? bounds.left + 247 : bounds.right - 6;
+        badge.style.cssText = `position:absolute;left:${left + window.scrollX}px;top:${bounds.top + window.scrollY - 13}px;z-index:1000;background:#b91c1c;color:white;border-radius:50%;padding:1px 6px;font-weight:700;pointer-events:none`;
+        document.body.append(badge);
+      }, label);
+    }
+    await page.screenshot({ path: process.env.KRUN_LOG_HISTORY_SCREENSHOT });
+  }
+  await page.getByLabel("时间范围").selectOption("15");
+  await page.getByLabel("日志级别").selectOption("error");
+  await expect(rawLog).toBeVisible();
+  await expect(page.getByText("preview: request completed", { exact: true })).toHaveCount(0);
+  const last = state.logRequests.at(-1);
+  expect(last.environment).toBe("preview");
+  expect(last.level).toBe("error");
+  expect(Date.parse(last.to) - Date.parse(last.from)).toBe(900_000);
+  await page.getByRole("button", { name: "切换深色主题" }).click();
+  await page.setViewportSize({ width: 390, height: 720 });
+  const bounds = await page.getByRole("list", { name: "Worker 日志" }).boundingBox();
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(391);
+  await page.goto(origin + location + "&worker_tab=observability&environment=production");
+  await page.getByRole("tab", { name: "日志", exact: true }).click();
+  await expect(page.getByText("production: request completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("preview: request completed", { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

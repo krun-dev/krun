@@ -157,7 +157,11 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 	if s.Config.Workers.BuilderMode == "local" {
 		job = "local-" + securetoken.Digest(id)[:16]
 	} else if s.Config.Workers.BuilderLogs != nil {
-		job = buildlog.JobPrefix + securetoken.Digest(id)[:24]
+		prefix := buildlog.JobPrefix
+		if s.Config.Workers.BuilderLogs.Direct() {
+			prefix = buildlog.DirectJobPrefix
+		}
+		job = prefix + securetoken.Digest(id)[:24]
 	}
 	b := domain.WorkerBuild{ID: id, Organization: t.Organization, Worker: t.ID, Environment: in.Environment, State: "queued", Entrypoint: in.Entrypoint, SourceDigest: workerartifact.BytesDigest(raw), Profile: workerartifact.WorkerProfile, CompatibilityDate: compatibilityDate, CompatibilityFlags: compatibilityFlags, Job: job, Assets: in.Assets, Created: time.Now().UTC()}
 	if in.SourceUpload != "" {
