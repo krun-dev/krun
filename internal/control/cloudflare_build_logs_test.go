@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	authapp "github.com/krun-dev/krun/internal/auth"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
@@ -75,5 +76,34 @@ func TestCloudflareBuildLogPaginationAndIsolation(t *testing.T) {
 	response := request(s, http.MethodGet, base+"/builds/"+b.ID+"/logs?inline=true", "krun_cli_admin", "")
 	if response.Code != 200 || !strings.Contains(response.Body.String(), "line 128") {
 		t.Fatalf("native inline log: %d %s", response.Code, response.Body)
+	}
+
+	insertTestSession(t, store, "oauth-browser", Session{User: "viewer", CSRF: "oauth-csrf", Created: now()})
+	login := func(scope string) string {
+		t.Helper()
+		form := oauthCodeTest(t, s, authapp.OAuthCloudflareClient, scope+" offline_access")
+		return oauthDecodeTest(t, oauthFormTest(s, oauthPrefix+"/token", form)).Access
+	}
+	token := login("workers_builds:read")
+	if response := request(s, http.MethodGet, path, token, ""); response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), "line 0") {
+		t.Fatalf("build log OAuth scope: %d %s", response.Code, response.Body)
+	}
+	if response := request(s, http.MethodGet, path, login("user:read"), ""); response.Code != http.StatusForbidden {
+		t.Fatalf("missing build log scope: %d %s", response.Code, response.Body)
+	}
+	if response := request(s, http.MethodGet, cfPrefix+"/accounts/org-a/workers/scripts/svc-a/versions", token, ""); response.Code != http.StatusForbidden {
+		t.Fatalf("unexpected Worker version access with build log scope: %d %s", response.Code, response.Body)
+	}
+	if err := store.Update(t.Context(), PartitionIAM, func(st *State) error {
+		assignment := st.Assignments["viewer"]
+		assignment.Conditions = Conditions{Environments: []string{"fix-demo"}}
+		st.Assignments[assignment.ID] = assignment
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if response := request(s, http.MethodGet, path, token, ""); response.Code != http.StatusForbidden {
+		t.Fatalf("build log scope bypassed the user's environment permission: %d %s", response.Code, response.Body)
 	}
 }

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Cloud,
   Code2,
+  FileText,
   KeyRound,
   Layers3,
   LoaderCircle,
@@ -118,8 +119,8 @@ export function OAuthConsent({
       />
     );
   const app = info?.application || "krun CLI",
-    isWrangler = info?.client_id === "krun-wrangler",
-    AppIcon = isWrangler ? Cloud : Terminal;
+    isCloudflare = info?.client_id === "krun-wrangler" || info?.client_id === "krun-cf",
+    AppIcon = isCloudflare ? Cloud : Terminal;
   const permissions = info?.scopes.includes("krun:control")
     ? [
         {
@@ -144,6 +145,15 @@ export function OAuthConsent({
                 icon: Code2,
                 title: t("管理 Worker 与部署"),
                 text: t("上传代码、发布版本，以及管理预览环境、变量和密钥。"),
+              },
+            ]
+          : []),
+        ...(info?.scopes.includes("workers_builds:read")
+          ? [
+              {
+                icon: FileText,
+                title: t("读取构建日志"),
+                text: t("查看你有权访问的 Worker 环境中的构建输出。"),
               },
             ]
           : []),
@@ -192,7 +202,7 @@ export function OAuthConsent({
               <div className="flex size-16 items-center justify-center rounded-2xl border border-border bg-muted">
                 <AppIcon
                   size={27}
-                  className={isWrangler ? "text-orange-500" : "text-primary"}
+                  className={isCloudflare ? "text-orange-500" : "text-primary"}
                 />
               </div>
               <div className="flex flex-1 items-center text-primary/40">
@@ -325,7 +335,7 @@ export function OAuthConsent({
             <>
               <div className="mb-6 flex items-center gap-3">
                 <div
-                  className={`grid size-12 place-items-center rounded-2xl border ${isWrangler ? "border-orange-400/20 bg-orange-400/10 text-orange-500" : "border-primary/20 bg-primary/10 text-primary"}`}
+                  className={`grid size-12 place-items-center rounded-2xl border ${isCloudflare ? "border-orange-400/20 bg-orange-400/10 text-orange-500" : "border-primary/20 bg-primary/10 text-primary"}`}
                 >
                   <AppIcon size={23} />
                 </div>
