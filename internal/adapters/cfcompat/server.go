@@ -68,6 +68,7 @@ type Server struct {
 	Config  *appconfig.Config
 	Store   *storage.Store
 	Workers *workerapp.Controller
+	tails   activeWorkerTails
 
 	Application func(*http.Request) *workerapp.Service
 	IAM         func() iam.Service

@@ -96,7 +96,7 @@ docker build "${task_build_args[@]}" --platform "$task_platform" -t krun-worker-
 docker build "${task_build_args[@]}" --platform "$task_platform" -t krun-e2e-git-mock:20261013 -f deploy/workers-kind/Dockerfile.git-mock .
 docker build "${task_build_args[@]}" --platform "$task_platform" -t krun-workers-backend:20261013 -f deploy/workers-kind/Dockerfile.backend deploy/workers-kind
 docker build "${task_build_args[@]}" --platform "$task_platform" -t krun-e2e-minio:20250907 -f deploy/workers-kind/Dockerfile.minio deploy/workers-kind
-for task_image in postgres:18-alpine krun-e2e-minio:20250907 krun-e2e-git-mock:20261013 krun-worker-builder:20261013 krun-worker-runtime:20261013 krun-workers-backend:20261013; do
+for task_image in postgres:18-alpine victoriametrics/victoria-logs:v1.55.0 krun-e2e-minio:20250907 krun-e2e-git-mock:20261013 krun-worker-builder:20261013 krun-worker-runtime:20261013 krun-workers-backend:20261013; do
   if [[ "$(docker image inspect --format '{{.Architecture}}' "$task_image" 2>/dev/null || true)" != "$task_arch" ]]; then
     docker pull --platform "$task_platform" "$task_image"
   fi
@@ -118,7 +118,7 @@ if [[ "$task_database_exists" != "1" ]]; then
 fi
 # Rebuilt tags are local to this lab. Restart to consume updated images/config.
 kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp rollout restart deployment/backend deployment/git-mock deployment/runtime-default deployment/runtime-isolated deployment/runtime-validator-default deployment/tester
-for task_deployment in postgres minio git-mock backend runtime-default runtime-isolated runtime-validator-default tester; do
+for task_deployment in postgres minio victoria-logs git-mock backend runtime-default runtime-isolated runtime-validator-default tester; do
   kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp rollout status "deployment/$task_deployment" --timeout=180s
 done
 for task_gateway in workers-mvp workers-public; do

@@ -39,6 +39,7 @@ def limits(memory='256Mi',request='64Mi'):return {'requests':{'cpu':'50m','memor
 def secure():return {'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'runAsNonRoot':True,'runAsUser':1000,'capabilities':{'drop':['ALL']},'seccompProfile':{'type':'RuntimeDefault'}}
 deployment('postgres',[{'name':'postgres','image':'postgres:18-alpine','imagePullPolicy':'Never','env':[env('POSTGRES_PASSWORD')],'volumeMounts':[{'name':'data','mountPath':'/var/lib/postgresql'}],'readinessProbe':{'exec':{'command':['pg_isready','-U','postgres']},'periodSeconds':2},'resources':limits('1Gi','256Mi')}],volumes=[{'name':'data','persistentVolumeClaim':{'claimName':'postgres-data'}}]);service('postgres',[5432])
 deployment('minio',[{'name':'minio','image':'krun-e2e-minio:20250907','imagePullPolicy':'Never','args':['server','/data','--console-address',':9001'],'env':[env('MINIO_ROOT_USER'),env('MINIO_ROOT_PASSWORD')],'volumeMounts':[{'name':'data','mountPath':'/data'}],'readinessProbe':{'httpGet':{'path':'/minio/health/ready','port':9000},'periodSeconds':2},'resources':limits('512Mi')}],volumes=[{'name':'data','persistentVolumeClaim':{'claimName':'minio-data'}}]);service('minio',[9000])
+deployment('victoria-logs',[{'name':'victoria-logs','image':'victoriametrics/victoria-logs:v1.55.0','imagePullPolicy':'Never','args':['-storageDataPath=/data','-retentionPeriod=3d'],'volumeMounts':[{'name':'data','mountPath':'/data'}],'readinessProbe':{'httpGet':{'path':'/health','port':9428},'periodSeconds':2},'resources':limits('512Mi')}],volumes=[{'name':'data','emptyDir':{}}]);service('victoria-logs',[9428])
 deployment('git-mock',[{'name':'git-mock','image':f'krun-e2e-git-mock:{tag}','imagePullPolicy':'Never','securityContext':secure(),'volumeMounts':[{'name':'tls','mountPath':'/tls','readOnly':True}],'readinessProbe':{'httpGet':{'scheme':'HTTPS','path':'/healthz','port':8443},'periodSeconds':2},'resources':limits('256Mi')}],volumes=[{'name':'tls','secret':{'secretName':'git-mock-tls'}}]);items.append(resource('Service','git-mock',spec={'selector':{'app':'git-mock'},'ports':[{'name':'https','port':443,'targetPort':8443}]}))
 config='''listen: 127.0.0.1:9000
 internal_listen: 127.0.0.1:9002
@@ -56,6 +57,10 @@ workers:
   namespace: workers-mvp
   builder_image: krun-worker-builder:20261013
   builder_pull_policy: Never
+  builder_logs:
+    ingest_url: http://victoria-logs:9428/insert/jsonline
+    query_url: http://victoria-logs:9428
+    signing_key: ${KRUN_WORKERS_SECRETS_KEY}
   builder_timeout_seconds: 600
   npm_registry: https://git-mock/npm/
   clone_directory: /workdir
@@ -211,7 +216,7 @@ config=config.replace('public_url: http://127.0.0.1:4380', 'public_url: '+json.d
 
 items.append(resource('ConfigMap','control-config',data={'control.yaml':config}))
 items.append(resource('ServiceAccount','workers-control'))
-items.append(resource('Role','workers-control',apiVersion='rbac.authorization.k8s.io/v1',rules=[{'apiGroups':[''],'resources':['pods'],'verbs':['get','list','delete']},{'apiGroups':[''],'resources':['pods/log'],'verbs':['get']},{'apiGroups':[''],'resources':['secrets'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['batch'],'resources':['jobs'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['discovery.k8s.io'],'resources':['endpointslices'],'verbs':['get','list']},{'apiGroups':['gateway.networking.k8s.io'],'resources':['httproutes'],'verbs':['get','list','create','patch','delete'] },{'apiGroups':['gateway.kgateway.dev'],'resources':['directresponses'],'verbs':['get','create','patch']}]))
+items.append(resource('Role','workers-control',apiVersion='rbac.authorization.k8s.io/v1',rules=[{'apiGroups':[''],'resources':['pods'],'verbs':['get','list','delete']},{'apiGroups':[''],'resources':['secrets'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['batch'],'resources':['jobs'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['discovery.k8s.io'],'resources':['endpointslices'],'verbs':['get','list']},{'apiGroups':['gateway.networking.k8s.io'],'resources':['httproutes'],'verbs':['get','list','create','patch','delete'] },{'apiGroups':['gateway.kgateway.dev'],'resources':['directresponses'],'verbs':['get','create','patch']}]))
 items.append(resource('RoleBinding','workers-control',apiVersion='rbac.authorization.k8s.io/v1',roleRef={'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'workers-control'},subjects=[{'kind':'ServiceAccount','name':'workers-control','namespace':ns}]))
 items.append({'apiVersion':'rbac.authorization.k8s.io/v1','kind':'Role','metadata':{'name':'workers-mvp-reader','namespace':'kgateway-system'},'rules':[{'apiGroups':['gateway.networking.k8s.io'],'resources':['gateways'],'resourceNames':['workers-mvp','workers-public'],'verbs':['get']}]})
 items.append({'apiVersion':'rbac.authorization.k8s.io/v1','kind':'RoleBinding','metadata':{'name':'workers-mvp-reader','namespace':'kgateway-system'},'roleRef':{'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'workers-mvp-reader'},'subjects':[{'kind':'ServiceAccount','name':'workers-control','namespace':ns}]})
@@ -401,7 +406,7 @@ def policy(name,labels,ingress=None,egress=None):
   items.append(resource('NetworkPolicy',name,apiVersion='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':labels},'policyTypes':['Ingress','Egress'],'ingress':ingress or [],'egress':egress or []}))
 policy('deny',{})
 policy('dns',{},egress=[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kube-system'}},'podSelector':{'matchLabels':{'k8s-app':'kube-dns'}}}],'ports':[{'protocol':'UDP','port':53},tcp(53)]}])
-policy('backend',{'app':'backend'},ingress=[{'from':[{'podSelector':{'matchExpressions':[{'key':'role','operator':'In','values':['krun-runtime','krun-validator']}]}}],'ports':[tcp(9001)]}],egress=[{'to':[selector('postgres')],'ports':[tcp(5432)]},{'to':[selector('minio')],'ports':[tcp(9000)]},{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kgateway-system'}},'podSelector':{'matchLabels':{'gateway.networking.k8s.io/gateway-name':'workers-mvp'}}}],'ports':[tcp(8080)]},{'to':[{'podSelector':{'matchExpressions':[{'key':'role','operator':'In','values':['krun-runtime','krun-validator']}]}}],'ports':[tcp(8083)]},{'to':[{'ipBlock':{'cidr':ip+('/32' if ':' not in ip else '/128')}} for ip in api_ips],'ports':[tcp(443),tcp(6443)]}])
+policy('backend',{'app':'backend'},ingress=[{'from':[{'podSelector':{'matchExpressions':[{'key':'role','operator':'In','values':['krun-runtime','krun-validator']}]}}],'ports':[tcp(9001)]}],egress=[{'to':[selector('victoria-logs')],'ports':[tcp(9428)]},{'to':[selector('postgres')],'ports':[tcp(5432)]},{'to':[selector('minio')],'ports':[tcp(9000)]},{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kgateway-system'}},'podSelector':{'matchLabels':{'gateway.networking.k8s.io/gateway-name':'workers-mvp'}}}],'ports':[tcp(8080)]},{'to':[{'podSelector':{'matchExpressions':[{'key':'role','operator':'In','values':['krun-runtime','krun-validator']}]}}],'ports':[tcp(8083)]},{'to':[{'ipBlock':{'cidr':ip+('/32' if ':' not in ip else '/128')}} for ip in api_ips],'ports':[tcp(443),tcp(6443)]}])
 # Only the control plane fetches repositories. A builder with package-lock
 # dependencies may additionally reach the single configured npm registry.
 repository_ips=set()
@@ -427,7 +432,8 @@ policy('git-mock',{'app':'git-mock'},ingress=[{'from':[selector('backend'),selec
 # selector keeps each instance's traffic distinct at the NetworkPolicy layer.
 gw_selector=[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kgateway-system'}},'podSelector':{'matchLabels':{'gateway.networking.k8s.io/gateway-name':g}}} for g in ['workers-mvp','workers-public']]
 policy('minio',{'app':'minio'},ingress=[{'from':[selector('backend'),selector('krun-builder'),selector('runtime-default'),selector('runtime-isolated'),selector('runtime-validator-default'),selector('tester')],'ports':[tcp(9000)]},{'from':gw_selector,'ports':[tcp(9000)]}])
-policy('builder',{'app':'krun-builder'},egress=[{'to':[selector('minio')],'ports':[tcp(9000)]}])
+policy('builder',{'app':'krun-builder'},egress=[{'to':[selector('minio')],'ports':[tcp(9000)]},{'to':[selector('victoria-logs')],'ports':[tcp(9428)]}])
+policy('victoria-logs',{'app':'victoria-logs'},ingress=[{'from':[selector('backend'),selector('krun-builder')],'ports':[tcp(9428)]}])
 policy('runtime',{'role':'krun-runtime'},ingress=[{'from':gw_selector,'ports':[tcp(8081)]},{'from':[selector('backend')],'ports':[tcp(8083)]}],egress=[{'to':[selector('backend')],'ports':[tcp(9001)]},{'to':[selector('minio')],'ports':[tcp(9000)]}])
 for pool in ['default','isolated']:
  runtime=f'runtime-{pool}'

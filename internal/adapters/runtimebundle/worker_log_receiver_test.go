@@ -48,3 +48,22 @@ func TestWorkerLogReceiverServingOnlyAndSecretReference(t *testing.T) {
 		t.Fatal("disabled receiver leaked into config")
 	}
 }
+
+func TestWorkerLogOTLPServingOnly(t *testing.T) {
+	workers := &config.WorkersConfig{
+		WorkerLogOTLPAddress: "vlinsert.example.svc:9428",
+		ArtifactStorage:      config.WorkerArtifactStorageConfig{ConfigBaseURL: "https://artifacts.example.com/config"},
+	}
+	pool := config.WorkerRuntimePool{ID: "office", RuntimeService: "runtime-office"}
+	for _, validator := range []bool{false, true} {
+		result, err := Render(workers, pool, "control.example:8080", nil, validator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(result, `name = "LOG_OTLP"`) == validator ||
+			strings.Contains(result, "vlinsert.example.svc:9428") == validator ||
+			strings.Contains(result, "LOG_INGEST_TOKEN") {
+			t.Fatalf("unexpected OTLP bindings for validator=%t", validator)
+		}
+	}
+}

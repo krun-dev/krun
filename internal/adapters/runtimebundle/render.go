@@ -128,6 +128,9 @@ func Render(workers *config.WorkersConfig, pool config.WorkerRuntimePool, contro
 		logBindings = `          (name = "LOG_RECEIVER", service = "worker-log-receiver"),
           (name = "LOG_INGEST_TOKEN", text = embed "/worker-log/token"),`
 		logService = fmt.Sprintf(`    (name = "worker-log-receiver", external = (address = %s, http = ())),`, quote(workers.WorkerLogReceiver.Address))
+	} else if !validator && workers.WorkerLogOTLPAddress != "" {
+		logBindings = `          (name = "LOG_OTLP", service = "worker-log-otlp"),`
+		logService = fmt.Sprintf(`    (name = "worker-log-otlp", external = (address = %s, http = ())),`, quote(workers.WorkerLogOTLPAddress))
 	}
 	replacer := strings.NewReplacer(
 		"__WORKER_LOG_BINDINGS__", logBindings,

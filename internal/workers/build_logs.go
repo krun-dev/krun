@@ -138,7 +138,7 @@ func (w *Controller) pushedBuildLog(ctx context.Context, b domain.WorkerBuild) (
 	if w.Config.BuilderLogs == nil {
 		return nil, errors.New("build log query is not configured")
 	}
-	return buildlog.Read(ctx, w.Config.BuilderLogs.QueryURL, b)
+	return buildlog.Read(ctx, w.Config.BuilderLogs.QueryURL, w.Config.BuilderLogs.SigningKey, b)
 }
 
 func (s *Service) readWorkerBuildLogLines(ctx context.Context, in WorkerBuildLogRead) ([]buildlog.Line, error) {
@@ -202,7 +202,7 @@ func (s *Service) ReadWorkerBuildLogPage(ctx context.Context, in WorkerBuildLogR
 	if s.Controller.Config.BuilderLogs == nil {
 		return nil, "", domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
 	}
-	lines, err := buildlog.ReadPage(ctx, s.Controller.Config.BuilderLogs.QueryURL, in.Build, after, limit+1)
+	lines, err := buildlog.ReadPage(ctx, s.Controller.Config.BuilderLogs.QueryURL, s.Controller.Config.BuilderLogs.SigningKey, in.Build, after, limit+1)
 	if err != nil {
 		return nil, "", domain.Unavailable("LOG_UNAVAILABLE", "Log storage unavailable")
 	}

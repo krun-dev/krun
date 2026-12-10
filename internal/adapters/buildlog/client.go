@@ -1,4 +1,4 @@
-// Package buildlog signs Builder ingest scopes and reads already authorized
+// Package buildlog signs Builder log scopes and reads already authorized
 // build output from the configured VictoriaLogs instance.
 package buildlog
 
@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,9 +22,26 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-const JobPrefix = "krun-build-push-"
+const (
+	JobPrefix       = "krun-build-push-"
+	DirectJobPrefix = "krun-build-vl-"
+)
 
-func Pushed(job string) bool { return strings.HasPrefix(job, JobPrefix) }
+func Pushed(job string) bool { return strings.HasPrefix(job, JobPrefix) || direct(job) }
+
+func direct(job string) bool { return strings.HasPrefix(job, DirectJobPrefix) }
+
+// RowKey scopes the signing key to a single build phase before it leaves the control plane.
+func RowKey(secret string, build domain.WorkerBuild, phase string) string {
+	return hex.EncodeToString(signature([]byte(secret),
+		strings.Join([]string{"krun-builder-log-v1", build.Organization, build.Worker, build.ID, phase}, "\x00")))
+}
+
+func signature(key []byte, text string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = io.WriteString(mac, text)
+	return mac.Sum(nil)
+}
 
 func Token(key string, build domain.WorkerBuild, phase string, expires time.Time) string {
 	scope, _ := json.Marshal(struct {
@@ -44,6 +62,21 @@ type Line struct {
 	Timestamp time.Time `json:"_time"`
 	Phase     string    `json:"phase"`
 	Sequence  string    `json:"sequence"`
+}
+
+func validRow(key []byte, line Line, stream, proof string) bool {
+	if stream != "stdout" && stream != "stderr" {
+		return false
+	}
+	if _, err := ParsePosition(line.Cursor()); err != nil {
+		return false
+	}
+	digest, err := hex.DecodeString(proof)
+	if err != nil {
+		return false
+	}
+	text := strings.Join([]string{strconv.FormatInt(line.Timestamp.UnixMilli(), 10), line.Sequence, stream, line.Message}, "\n")
+	return hmac.Equal(digest, signature(key, text))
 }
 
 var queryClient = &http.Client{
@@ -67,11 +100,11 @@ func ParsePosition(cursor string) (Position, error) {
 
 func (line Line) Cursor() string { return line.Phase + "." + line.Sequence }
 
-func Read(ctx context.Context, base string, build domain.WorkerBuild) ([]Line, error) {
-	return read(ctx, base, build, "", "desc", 512)
+func Read(ctx context.Context, base, key string, build domain.WorkerBuild) ([]Line, error) {
+	return read(ctx, base, key, build, "", "desc", 512)
 }
 
-func ReadPage(ctx context.Context, base string, build domain.WorkerBuild, after *Position, limit int) ([]Line, error) {
+func ReadPage(ctx context.Context, base, key string, build domain.WorkerBuild, after *Position, limit int) ([]Line, error) {
 	filter := ""
 	if after != nil {
 		filter = ` AND (phase:="` + after.Phase + `" AND sequence:>` + strconv.FormatUint(after.Sequence, 10)
@@ -80,10 +113,10 @@ func ReadPage(ctx context.Context, base string, build domain.WorkerBuild, after 
 		}
 		filter += ")"
 	}
-	return read(ctx, base, build, filter, "asc", limit)
+	return read(ctx, base, key, build, filter, "asc", limit)
 }
 
-func read(ctx context.Context, base string, build domain.WorkerBuild, filter, order string, limit int) ([]Line, error) {
+func read(ctx context.Context, base, key string, build domain.WorkerBuild, filter, order string, limit int) ([]Line, error) {
 	endpoint, err := url.JoinPath(base, "select/logsql/query")
 	if err != nil {
 		return nil, err
@@ -92,7 +125,7 @@ func read(ctx context.Context, base string, build domain.WorkerBuild, filter, or
 	query := `_time:8d AND component:="worker-build" AND organization:=` + strconv.Quote(build.Organization) +
 		` AND worker:=` + strconv.Quote(build.Worker) + ` AND build_id:=` + strconv.Quote(build.ID) +
 		filter + ` | sort by (phase ` + order + `, sequence ` + order + `) | limit ` +
-		strconv.Itoa(limit) + ` | fields _msg, _time, phase, sequence`
+		strconv.Itoa(limit) + ` | fields _msg, _time, phase, sequence, stream, log_proof`
 	form := url.Values{"query": {query}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form))
 	if err != nil {
@@ -110,10 +143,24 @@ func read(ctx context.Context, base string, build domain.WorkerBuild, filter, or
 	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
 	lines := []Line{}
 	seen := map[[2]string]bool{}
+	rowKeys := map[string][]byte{}
+	for _, phase := range []string{"0", "1"} {
+		rowKeys[phase], _ = hex.DecodeString(RowKey(key, build, phase))
+	}
 	for scanner.Scan() {
-		var line Line
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
+		var row struct {
+			Line
+			Stream string `json:"stream"`
+			Proof  string `json:"log_proof"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
 			return nil, err
+		}
+		line := row.Line
+		if direct(build.Job) || row.Proof != "" {
+			if len(key) < 32 || !validRow(rowKeys[line.Phase], line, row.Stream, row.Proof) {
+				continue
+			}
 		}
 		k := [2]string{line.Phase, line.Sequence}
 		if !seen[k] {

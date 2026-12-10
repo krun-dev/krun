@@ -223,10 +223,21 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		expires := time.Now().Add(time.Duration(timeout+60) * time.Second)
 		configure := func(container map[string]any, phase string) {
 			container["command"] = []string{"node", "/app/build-with-logs.mjs"}
-			container["env"] = append(container["env"].([]map[string]string),
+			env := append(container["env"].([]map[string]string),
 				map[string]string{"name": "KRUN_BUILD_LOG_URL", "value": k.builderLogs.IngestURL},
-				map[string]string{"name": "KRUN_BUILD_LOG_TOKEN", "value": buildlog.Token(k.builderLogs.SigningKey, b, phase, expires)},
 			)
+			if k.builderLogs.Direct() {
+				env = append(env,
+					map[string]string{"name": "KRUN_BUILD_LOG_ORGANIZATION", "value": b.Organization},
+					map[string]string{"name": "KRUN_BUILD_LOG_WORKER", "value": b.Worker},
+					map[string]string{"name": "KRUN_BUILD_LOG_BUILD", "value": b.ID},
+					map[string]string{"name": "KRUN_BUILD_LOG_PHASE", "value": phase},
+					map[string]string{"name": "KRUN_BUILD_LOG_ROW_KEY", "value": buildlog.RowKey(k.builderLogs.SigningKey, b, phase)},
+				)
+			} else {
+				env = append(env, map[string]string{"name": "KRUN_BUILD_LOG_TOKEN", "value": buildlog.Token(k.builderLogs.SigningKey, b, phase, expires)})
+			}
+			container["env"] = env
 		}
 		configure(buildContainer, "0")
 		if buildMode == "wrangler" {

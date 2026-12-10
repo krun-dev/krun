@@ -110,14 +110,14 @@ token 只能绑定到签发时的 Worker，且未传完或过期时不能部署�
 因此部署、回滚和固定地址复用原有运行链路；`keep_assets` 可以保留当前部署的资产。
 会话和文件元数据保留一小时，临时对象登记到现有 upload 清理任务，最长保留 24 小时。
 
-任意外部域名、通配主机名、通用 Ruleset、定时任务、tail、KV/D1/DO/Queue、
+任意外部域名、通配主机名、通用 Ruleset、定时任务、KV/D1/DO/Queue、
 Service Worker 格式仍超出兼容范围。资产路由支持 `run_worker_first`、`base_path`，
 `none` / `single-page-application` / `404-page`，以及 `none` / `auto-trailing-slash` /
 `force-trailing-slash` / `drop-trailing-slash`。`_headers` 支持路径、域名、占位符、
 合并和删除响应头；`_redirects` 支持 301/302/303/307/308 和站内 200 重写，
 不代理外部站点。规则仅作用于静态响应，随资产版本冻结。部署说明使用 `annotations["workers/message"]`，版本标签和说明随版本保存。
 缺失接口和不支持的绑定会返回错误。静态资产也可以继续走 krun 原有构建入口。
-单集群开发环境可通过[独立日志入口](../deploy/dev-cluster/README.md#worker-业务日志)使用 `wrangler tail`。
+原版 `wrangler tail` 使用同一个 KRUN API 入口，见[实时日志命令](../user-docs/src/content/docs/guides/workers-observability.md#用-wrangler-看实时日志)。
 
 ## 域名与路由
 

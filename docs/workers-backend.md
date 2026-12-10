@@ -342,13 +342,16 @@ header 与该 pool 独立 token，不能只信任 header：
 
 内联源码最多 512 文件 / 合计 2 MiB；仓库项目最多 4096 文件 / 合计 24 MiB / 单文件 8 MiB。静态资产最多 500 文件 / 合计 20 MiB / 单文件 5 MiB，含资产时归档上限 32 MiB；模块最多 512 个、单个 2 MiB、合计 8 MiB；日志最多 32 KiB；每个 Worker保留至多 100 个 Build。配置最多 32 个普通变量 / 合计 16 KiB；Secret 最多 32 个、单值最多 16 KiB。变量与 Secret 使用大写 binding 名并禁止平台预留 `KRUN_` 前缀；资产 binding 允许标准 JS 标识符式名称，但不得覆盖变量、Secret 或平台保留 binding。
 
-尚无跨构建依赖缓存、构建取消、运行日志 API 或独立消息队列。已有数据库租约队列轮转、有界并行协调、增量配置发布和共享网关路由，见 [规模边界与验证](performance-scaling.md)。完成 Job 30 分钟后由 TTL 清理，控制器按保留策略清理源码上传、日志、操作和无引用制品。实验部署采用开发登录和单节点 kind，不能直接视作生产部署模板。
+尚无跨构建依赖缓存、构建取消或独立消息队列。已有数据库租约队列轮转、有界并行协调、增量配置发布和共享网关路由，见 [规模边界与验证](performance-scaling.md)。完成 Job 30 分钟后由 TTL 清理，控制器按保留策略清理源码上传、日志、操作和无引用制品。实验部署采用开发登录和单节点 kind，不能直接视作生产部署模板。
 
 仓库来源构建、Workers 列表与管理员来源配置见 [仓库构建说明](workers-repositories.md)。控制台和 krun CLI 共用本地上传接口。请求为 multipart，使用一个 `archive` part 上传 ZIP，或使用 `file:<相对路径>` parts 上传目录文件。`Idempotency-Key` 和规范化的构建输入一起确定重试结果，可用 `project_root` 指定上传内容中的项目目录。上传创建构建记录，随后通过现有环境部署接口发布。[部署本地项目](../user-docs/src/content/docs/guides/deploy-local-project.md)
 
 同源网关需允许此接口接收最多 34 MiB 的 multipart 请求，并允许客户端在 2 分钟内上传。开发模式的本地构建器只供可信用户构建可信项目。共享环境应使用 Kubernetes 构建器。[构建隔离](workers-build-compatibility.md#isolation-boundary)
 
 ### 构建日志
+
+配置 `workers.builder_logs.ingest_url` 为 VictoriaLogs 的 `/insert/jsonline` 时，Kubernetes Builder 直接写入 build 和 pack 的 stdout/stderr。构建阶段各自使用派生密钥签名，查询时由 KRUN Server 按组织、Worker 和构建 ID 验证记录。写入仍执行原有的签名 URL 脱敏，构建进程不继承日志写入配置。前往「构建详情」或运行 `krun build logs --follow` 查看。更新控制面和 Builder 镜像后，新建 Job 使用该模式。已生成的对象存储日志快照在原保留期内仍可读取。
+
 
 本地 builder 每 10 秒采集 stdout/stderr；Kubernetes builder 在控制器轮询时以 10 秒为间隔采集 Pod 日志。日志快照脱敏后最多 32 KiB，使用现有 S3 兼容客户端写入私有 `build-logs/` 对象前缀。每个快照有独立内容键，数据库仅以 `krun_worker_build_private.log_key` 引用当前快照，不存日志正文；构建结束后保存最终对象键。仓库诊断前缀从构建元数据生成，控制器接管后也不依赖数据库日志正文。租约条件更新阻止旧副本发布日志引用。
 
@@ -362,6 +365,17 @@ CLI：`krun build logs --org ID --worker ID --build ID [--follow]`。`--follow` 
 
 DDL 仅保留日志对象引用 `log_key`，无日志正文列或独立日志表，遵循迁移历史校验；已有数据库通过显式迁移升级，不自动删除数据。
 
+### Worker 运行日志
+
+`GET /api/v1/orgs/{org}/workers/{resource}/environments/{environment}/log-entries` 在指定环境校验 `worker.read`。请求可带 RFC3339 `from` 和 `to`、`level`、`limit`。默认最近一小时和 100 条，查询窗口最长 24 小时，最多返回 200 条。Go 控制面在释放状态读取后，通过 `workers.worker_log_query_url` 访问 VictoriaLogs 的 `/select/logsql/query`，由服务端固定组织、Worker 和环境过滤条件。查询限时 3 秒，响应带 `Cache-Control: private, no-store`。
+
+配置该地址时，`200` 响应含 `enabled: true` 和 `entries`，无匹配记录时 `entries` 为空数组。未配置时响应为 `enabled: false`，控制台可回退到 Grafana。`422 LOG_QUERY_INVALID` 时检查时间、级别或条数，`503 LOG_UNAVAILABLE` 时确认控制面到 VictoriaLogs 查询端口的连通性。Worker 日志页与 CLI 示例见 [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md)。
+
+原版 `wrangler tail` 通过 KRUN Cloudflare 兼容入口建立 WebSocket。控制面在创建会话和连接时按 Worker 的生产环境校验 `worker.read`，通过 `workers.worker_log_query_url` 调用 VictoriaLogs 的 `/select/logsql/tail`，将新增日志推送给 Wrangler。客户端使用 KRUN API Key，WebSocket URL 由服务端签发且仅在 45 秒内可用于连接。日志先入库再推送，通常延迟几秒。
+
+### Worker 日志写入
+
+配置 `workers.worker_log_otlp_address` 为私网 VictoriaLogs vlinsert 的 DNS 名和端口，serving runtime 通过 workerd streaming tail 采集日志，直接发往 `/insert/opentelemetry/v1/logs`。OTLP/HTTP protobuf 中保留组织、Worker、环境和版本字段，可以和过去写入的记录一起查。写入端由私网访问策略限制。
 
 ## Worker 删除和构建资源清理
 
