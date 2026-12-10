@@ -595,6 +595,38 @@ test("switching organizations closes old management pages until new permissions 
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
+test("switching organizations from a Worker opens the new organization's Worker list", async ({
+  page,
+}) => {
+  await fixture(page, {
+    orgs: [organization("org-a"), organization("org-new")],
+    actions: { "org-a": admin, "org-new": admin },
+  });
+  await page.route("**/api/v1/orgs/org-a/workers?*", (route) =>
+    route.fulfill({ json: { items: [{ id: "worker-a", name: "Source Worker" }] } }),
+  );
+  const targetRequests = [];
+  await page.route("**/api/v1/orgs/org-new/workers?*", (route) => {
+    targetRequests.push(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { items: [] } });
+  });
+
+  await page.goto(
+    origin + "/?page=workers&workspace=org-a&worker=worker-a&environment=preview&worker_tab=observability",
+  );
+  await expect(page.getByRole("button", { name: "返回Worker列表" })).toBeVisible();
+  await page.getByRole("button", { name: "切换组织: org-a", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "org-new" }).click();
+  await expect(page.getByRole("heading", { name: "还没有 Worker" })).toBeVisible();
+  await expect(page).toHaveURL(origin + "/?page=workers&workspace=org-new");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(targetRequests.length).toBeGreaterThan(0);
+  expect(targetRequests.every((query) => !query.has("worker"))).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "还没有 Worker" })).toBeVisible();
+});
+
 test("organization switcher supports keyboard selection and escape", async ({ page }) => {
   await fixture(page, {
     orgs: [organization("org-a"), organization("org-b")],

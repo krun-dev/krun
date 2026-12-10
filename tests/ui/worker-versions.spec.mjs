@@ -115,6 +115,7 @@ async function fixture(page) {
     repository: null,
     logHistory: false,
     logRequests: [],
+    extraLogEntries: 0,
   };
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -183,6 +184,12 @@ async function fixture(page) {
       const entries = [
         { _time: "2026-12-10T09:33:08Z", _msg: `${environment}: request failed`, level: "error", kind: "exception", version: "version-candidate", stack: "Error: upstream timeout\n    at GET (index.js:42:9)" },
         { _time: "2026-12-10T09:32:21Z", _msg: `${environment}: request completed`, level: "info", kind: "console", version: "version-candidate" },
+        ...Array.from({ length: state.extraLogEntries }, (_, index) => ({
+          _time: new Date(Date.parse("2026-12-10T09:32:20Z") - index * 1000).toISOString(),
+          _msg: `${environment}: request ${index + 1} completed`,
+          level: "info",
+          version: "version-candidate",
+        })),
       ];
       data = { enabled: state.logHistory, entries: state.logHistory ? entries.filter((entry) => !query.get("level") || entry.level === query.get("level")) : [] };
     } else if (path === workerBase + "/repository") {
@@ -877,6 +884,8 @@ test("Worker observability retains environment and absolute time range across da
 test("Worker observability shows scoped history and keeps the Grafana link", async ({ page }) => {
   const { state, errors } = await fixture(page);
   state.logHistory = true;
+  state.extraLogEntries = 24;
+  await page.clock.setFixedTime(new Date("2026-12-10T09:35:08Z"));
   await page.route("https://grafana.example.test/**", (route) => route.fulfill({ status: 200, body: "Grafana" }));
   await page.goto(origin + location + "&worker_tab=observability&environment=preview");
   const observability = page.getByRole("tab", { name: "可观测" });
@@ -888,19 +897,37 @@ test("Worker observability shows scoped history and keeps the Grafana link", asy
   await expect(page.locator('iframe[title="Worker 日志"]')).toHaveCount(0);
   const rawLog = page.getByText(/preview: request failed/);
   await expect(rawLog).toContainText("Error: upstream timeout");
+  const logList = page.getByRole("list", { name: "Worker 日志" });
+  const timestamp = logList.locator("time").first();
+  await expect(timestamp).toHaveText("2分钟前");
+  await expect(timestamp).toHaveAttribute("datetime", "2026-12-10T09:33:08Z");
+  await expect(timestamp).toHaveAttribute("title", /2026/);
   if (process.env.KRUN_LOG_HISTORY_SCREENSHOT) {
-    for (const [locator, label] of [[observability, "①"], [logs, "②"], [page.getByLabel("时间范围"), "③"], [rawLog, "④"]]) {
+    for (const [locator, label] of [
+      [observability, "①"],
+      [logs, "②"],
+      [page.getByLabel("时间范围"), "③"],
+      [logList, "④"],
+    ]) {
       await locator.evaluate((element, label) => {
         const bounds = element.getBoundingClientRect();
         const badge = document.createElement("span");
         badge.textContent = label;
-        const left = label === "④" ? bounds.left + 247 : bounds.right - 6;
+        const left = label === "④" ? bounds.left + 14 : bounds.right - 6;
         badge.style.cssText = `position:absolute;left:${left + window.scrollX}px;top:${bounds.top + window.scrollY - 13}px;z-index:1000;background:#b91c1c;color:white;border-radius:50%;padding:1px 6px;font-weight:700;pointer-events:none`;
         document.body.append(badge);
       }, label);
     }
-    await page.screenshot({ path: process.env.KRUN_LOG_HISTORY_SCREENSHOT });
+    await page.screenshot({ path: process.env.KRUN_LOG_HISTORY_SCREENSHOT, fullPage: true });
   }
+  await page.clock.setFixedTime(new Date("2026-12-10T09:36:08Z"));
+  await expect(timestamp).toHaveText("3分钟前");
+  await expect
+    .poll(() => logList.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true);
+  await logList.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => logList.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   await page.getByLabel("时间范围").selectOption("15");
   await page.getByLabel("日志级别").selectOption("error");
   await expect(rawLog).toBeVisible();

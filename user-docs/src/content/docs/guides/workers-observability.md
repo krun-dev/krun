@@ -5,9 +5,9 @@ description: 在 Worker 详情的「可观测」中按环境和时间查看指�
 
 在[控制台的 Workers 列表](/?page=workers)打开你有权查看的 Worker，选择环境，再点「可观测」①。默认显示「指标」。点击「日志」②可以查看同一个 Worker、环境和时间范围内的业务日志。
 
-[![① 可观测入口，② 日志页签，③ 时间范围，④ 原始日志](/docs/screenshots/workers-observability/worker-logs-console.png)](/docs/screenshots/workers-observability/worker-logs-console.png)
+[![① 可观测入口，② 日志页签，③ 时间范围，④ 日志滚动区](/docs/screenshots/workers-observability/worker-logs-console.png)](/docs/screenshots/workers-observability/worker-logs-console.png)
 
-用「时间范围」③选最近 15 分钟、1 小时、6 小时或 24 小时。切换页签会保留同一段起止时间，点击「刷新」才会把结束时间更新到现在。控制台直接显示选定环境最近的 100 条原始日志④，可以按级别筛选。运行时记录的堆栈与日志正文一起显示。截图使用样例日志。
+用「时间范围」③选最近 15 分钟、1 小时、6 小时或 24 小时。切换页签会保留同一段起止时间，点击「刷新」才会把结束时间更新到现在。在日志框④内滚动可查看选定环境最近的 100 条原始日志，也可以按级别筛选。日志时间显示为「2 分钟前」等相对时间，悬停可查看具体时间。运行时记录的堆栈与日志正文一起显示。截图使用样例日志。
 
 指标看板还可按版本比较请求数、5xx 比例和响应延迟。如果找不到旧版本，先扩大时间范围。若看板要求登录，点击「在 Grafana 中打开」，登录有相应数据源访问权限的 Grafana 账号，再返回控制台刷新。
 
