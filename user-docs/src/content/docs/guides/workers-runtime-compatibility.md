@@ -47,19 +47,19 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 
 ## 必读
 
-- [krun Workers 能力与限制]({{KRUN_ORIGIN}}/docs/guides/component-workers.md)
+- [krun Workers 能力与限制]({{KRUN_ORIGIN}}/docs/guides/component-workers.md.txt)
 - [Cloudflare Fetch Handler：模块入口写法](https://developers.cloudflare.com/workers/runtime-apis/handlers/fetch/index.md)
 
 ## 按需读取
 
 - 处理请求：[Request](https://developers.cloudflare.com/workers/runtime-apis/request/index.md)，只参考标准请求属性和 body 读取。
 - 生成响应：[Response](https://developers.cloudflare.com/workers/runtime-apis/response/index.md)，只参考标准响应属性和方法。
-- 使用对象存储：[krun R2 binding 方法与限制]({{KRUN_ORIGIN}}/docs/guides/component-object-storage.md)。
+- 使用对象存储：[krun R2 binding 方法与限制]({{KRUN_ORIGIN}}/docs/guides/component-object-storage.md.txt)。
 - 理解绑定：[Cloudflare Bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/index.md)，只参考 binding、资源和 env 的关系，不扩展 krun 支持的绑定类型。
 - 学习桶绑定和读写：[Cloudflare Use R2 from Workers](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/index.md)，参考 binding / bucket_name 和代码写法；资源创建和发布遵循 krun 流程。
 - 查询 R2 方法：[Cloudflare R2 Workers API reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/index.md)，先读 krun 对象存储文档，再查询其中明确支持的方法和参数。
-- 构建和发布：[krun Wrangler 部署流程]({{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md)。
-- 配置项目：[krun Wrangler 配置兼容范围]({{KRUN_ORIGIN}}/docs/guides/wrangler-configuration.md)，按实际发布方式选择配置；仓库构建不会自动导入 vars、R2 binding 或 env 配置段。
+- 构建和发布：[krun Wrangler 部署流程]({{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt)。
+- 配置项目：[krun Wrangler 配置兼容范围]({{KRUN_ORIGIN}}/docs/guides/wrangler-configuration.md.txt)，按实际发布方式选择配置；仓库构建不会自动导入 vars、R2 binding 或 env 配置段。
 
 ## 编码约束
 

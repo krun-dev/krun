@@ -15,7 +15,7 @@ Wrangler 是 Cloudflare 提供的 Workers 开发和部署命令行工具；它�
 
 ## 1. 准备账号
 
-准备 Node.js、npm、krun 控制台地址、组织短名或 ID，以及有 Worker 发布权限的 krun API Key。可先通过 `krun org list` 查看组织短名（`short_name`）和 ID，并在控制台创建 API Key。
+准备 Node.js、npm、krun 控制台地址、组织短名或 ID，以及有 Worker 发布权限的 krun API Key。在控制台确认组织短名或 ID，并在「API Keys」页面创建 API Key。
 
 在终端配置连接，将组织短名或 ID 和 API Key 替换为自己的值：
 
@@ -36,7 +36,7 @@ API Key 携带一份策略（policy）。**策略决定 Wrangler 部署能否成
 - `actions: ["*"]` **只会展开到选择器 `kind` 匹配的动作**。`kind: organization` 的 `*` 不含 `worker.create` 等 Worker 级动作——这是「Key 能登录却部署失败」的最常见原因。
 - 组织内全量部署用 `kind: "*"` + `all_in_organization: true`；最小授权用 `kind: worker` + `ids: [Worker 定位符]`。
 
-用 CLI 创建（`--policy` 文件只包含策略对象本身，`--name`、`--expires` 单独传参）：
+在控制台「API Keys」页面创建并填写策略。也可选择用 krun CLI 创建（`--policy` 文件只包含策略对象本身，`--name`、`--expires` 单独传参）：
 
 ```sh
 cat > deploy-policy.yaml <<'EOF'
@@ -157,7 +157,7 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 | Wrangler 报错 | 平台原因 | 处理 |
 | --- | --- | --- |
 | `code 10000 没有访问权限` | Token 无效，或 API Key 策略未覆盖该接口所需动作（见上文通配符展开规则） | 核对 `CLOUDFLARE_API_TOKEN`；用 `krun check --kind worker --id ORG/WORKER --action worker.publish --env production` 验证策略 |
-| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该组织 | 先创建 Worker（`krun workers create --name NAME`）或核对 `CLOUDFLARE_ACCOUNT_ID` 组织短名 |
+| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该组织 | 在控制台确认 Worker 和组织，或核对 `CLOUDFLARE_ACCOUNT_ID` 组织短名 |
 | `code 10021`（创建 R2 桶等资源） | 兼容接口不会按 `wrangler.jsonc` 自动创建桶等资源 | 先在 krun 创建资源并绑定，再把配置中的 `bucket_name` 指向实际桶名 |
 | `HYPERDRIVE_NOT_CONFIGURED` | 控制面未配置 Workers 密钥环 | 请平台管理员配置 Workers 密钥环 |
 

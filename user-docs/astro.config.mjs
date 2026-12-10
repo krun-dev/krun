@@ -15,6 +15,25 @@ export default defineConfig({
     build: { assetsInlineLimit: 0 },
     plugins: [
       {
+        // Starlight exposes .md in dev; production also serves a .md.txt alias.
+        name: "krun-dev-markdown",
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const url = req.url ?? "";
+            if (!/\.md(?:\.txt)?(?:\?|$)/.test(url)) return next();
+            req.url = url.replace(/\.md\.txt(?=\?|$)/, ".md");
+            const setHeader = res.setHeader;
+            res.setHeader = function (name, value) {
+              if (String(name).toLowerCase() === "content-type" && String(value).startsWith("text/markdown")) {
+                value = "text/plain; charset=utf-8";
+              }
+              return setHeader.call(this, name, value);
+            };
+            next();
+          });
+        },
+      },
+      {
         // Starlight imports Astro virtual modules; keep them inside Vite in this subproject.
         name: "krun-starlight-no-external",
         enforce: "post",

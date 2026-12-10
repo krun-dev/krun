@@ -9,21 +9,20 @@ test("quick start is public and uses the current origin", async ({ page, context
   const response = await page.goto("/docs/");
   expect(response.headers()["content-type"]).toContain("text/html");
   await expect(page.getByRole("heading", { name: "Quick Start" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "2. 安装 CLI" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1. 编写第一个 Worker" })).toBeVisible();
   await expect(page.getByRole("link", { name: "查看原文" })).toHaveAttribute("href", "/docs/index.md.txt");
   await expect(page.getByRole("link", { name: "LLM 文档索引" })).toHaveAttribute(
     "href",
     "/docs/llms.txt",
   );
-  const download = page.getByRole("link", { name: "macOS Apple Silicon" });
-  await expect(download).toHaveAttribute("href", "/downloads/krun-darwin-arm64");
   await page.getByRole("button", { name: "复制 Markdown" }).click();
   await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
   const markdown = await page.evaluate(() => navigator.clipboard.readText());
-  expect(markdown).toContain(`${new URL(page.url()).origin}/downloads/krun-darwin-arm64`);
-  expect(markdown).toContain(`krun config set endpoint ${new URL(page.url()).origin}`);
+  expect(markdown).toContain(`${new URL(page.url()).origin}/docs/guides/component-workers.md.txt`);
+  expect(markdown).toContain("krun 是一个自托管应用平台");
+  expect(markdown).toContain("npx wrangler@4.155.0 deploy --dry-run");
   expect((await page.request.get("/docs/llms.txt")).status()).toBe(200);
-  await expect(page.getByRole("link", { name: "基础概念", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true })).toHaveAttribute(
     "href",
     "/docs/guides/concepts.html",
   );
@@ -34,17 +33,19 @@ test("quick start is public and uses the current origin", async ({ page, context
   expect(await raw.text()).toContain("{{KRUN_ORIGIN}}");
   expect(markdown).not.toContain("{{KRUN_ORIGIN}}");
   await expect(page.locator(".sl-markdown-content")).toContainText(
-    `krun config set endpoint ${new URL(page.url()).origin}`,
+    "给编码 Agent",
   );
   expect(apiRequests).toEqual([]);
+  await page.goto("/docs/index.md.txt");
+  await expect(page.locator("body")).toContainText("krun 是一个自托管应用平台");
 });
 
 test("documents remain readable without JavaScript", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto("/docs/");
-  await expect(page.getByRole("heading", { name: "2. 安装 CLI" })).toBeVisible();
-  await page.getByRole("link", { name: "基础概念", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "1. 编写第一个 Worker" })).toBeVisible();
+  await page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true }).click();
   await expect(page.getByRole("heading", { name: "组织与权限" })).toBeVisible();
   await context.close();
 });
@@ -72,11 +73,11 @@ test("Starlight works with the control plane content security policy", async ({
     });
   });
   await page.goto("/docs/");
-  await expect(page.getByRole("heading", { name: "2. 安装 CLI" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1. 编写第一个 Worker" })).toBeVisible();
   await page.getByRole("button", { name: "复制 Markdown" }).click();
   await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
   const content = await page.evaluate(() => navigator.clipboard.readText());
-  expect(content).toContain(`krun config set endpoint ${new URL(page.url()).origin}`);
+  expect(content).toContain(`${new URL(page.url()).origin}/docs/guides/component-workers.md.txt`);
   await page.getByRole("button", { name: /搜索/ }).first().click();
   const dialog = page.getByRole("dialog", { name: "搜索" });
   await expect(dialog).toBeVisible();
@@ -91,6 +92,6 @@ test("mobile navigation and markdown actions are available", async ({ browser })
   await page.goto("/docs/");
   await expect(page.getByRole("link", { name: "查看原文" })).toBeVisible();
   await page.getByRole("button", { name: /菜单/ }).click();
-  await expect(page.getByRole("link", { name: "基础概念", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true })).toBeVisible();
   await context.close();
 });

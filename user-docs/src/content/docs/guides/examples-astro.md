@@ -5,6 +5,10 @@ description: 使用 Astro Cloudflare adapter 在 krun Workers 上渲染页面与
 
 [Astro 示例源码](https://github.com/krun-dev/krun-examples/tree/main/examples/astro)使用 Astro Cloudflare adapter 生成模块 Worker。首页根据查询参数按请求渲染，同时提供 JSON API。此示例是 **Workers 服务端渲染**，不需要部署 Node.js 服务，也不使用 session、KV 或图片优化。
 
+:::note[适用场景]
+此示例用于展示 SSR 的兼容用法。krun 不推荐将 SSR 作为主要应用模式，也不推荐 CPU 密集型业务运行在 Workers 上；页面优先使用静态构建，并通过 Worker API 获取动态数据。
+:::
+
 ## 在 Workers 上部署
 
 按[通用部署步骤](/docs/guides/worker-examples.html#在控制台构建并发布)关联 `https://github.com/krun-dev/krun-examples`，分支选择 `main`，项目目录填写 **`examples/astro`**，构建成功后发布到目标环境，无需额外资源绑定。

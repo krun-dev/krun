@@ -98,8 +98,11 @@ async function copyOutput(relative = "") {
         await writeFile(target, text.replaceAll("https://krun.invalid/", "/"));
       } else {
         await cp(path.join(source, item), target);
-        // Browsers display text/plain inline, while .md remains available to tools.
-        if (item.endsWith(".md")) await cp(path.join(source, item), `${target}.txt`);
+        // A UTF-8 BOM keeps text readable when static hosts omit the charset.
+        if (item.endsWith(".md")) {
+          const markdown = await readFile(path.join(source, item));
+          await writeFile(`${target}.txt`, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), markdown]));
+        }
       }
     }
   }
