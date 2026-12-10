@@ -10,7 +10,7 @@ description: 按 Workers + R2、PostgreSQL、Hono、Astro 和静态页面选择�
 | [Workers + R2](/docs/guides/examples-r2-workers.html) | 拾光照片墙、拾物文件工作台：Worker API 读写对象存储 | `examples/photo-wall`、`examples/object-storage` | 分别绑定 `PHOTOS`、`FILES` 对象桶 |
 | [Workers + PG](/docs/guides/examples-postgres-todo.html) | 留白 · TODO：静态前端、Worker API 和 PostgreSQL 持久化 | `examples/postgres-todo` | PostgreSQL 和 Hyperdrive 绑定 `DB` |
 | [Hono](/docs/guides/examples-hono.html) | 轻量页面和 JSON API | `examples/hono` | 无 |
-| [Astro](/docs/guides/examples-astro.html) | 服务端渲染页面和 JSON API | `examples/astro` | 无 |
+| [Astro](/docs/guides/examples-astro.html) | SSR 兼容性示例（不推荐作为主要应用模式） | `examples/astro` | 无 |
 | [静态页面](/docs/guides/examples-static-site.html) | 一隅：HTML / CSS / SVG 小站，含移动端布局和 404 页面 | `examples/static-site` | 无 |
 
 ## 准备工作
@@ -35,21 +35,8 @@ description: 按 Workers + R2、PostgreSQL、Hono、Astro 和静态页面选择�
 
 ## 无浏览器自动化部署（Agent / CI）
 
-先[安装 krun CLI](/docs/guides/krun-cli.html#安装)。使用已有 API Key 时，可以由 krun CLI 管理资源、原版 Wrangler 发布代码，无需浏览器。没有 Key 时，先让用户通过设备授权登录，再创建部署 Key：
+在控制台或由管理员准备具有目标组织和部署权限的 API Key，按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html)配置兼容 API 地址、组织和凭据。不要将 Key 写入仓库或聊天记录。克隆示例仓库，进入所选项目目录，安装依赖并使用 Wrangler 构建和部署。部署前检查目标环境及权限。
 
-```sh
-krun login --endpoint {{KRUN_ORIGIN}} --device --browser=false
-```
+R2 和 PostgreSQL 示例需要先创建相应资源、配置 binding，并将项目中的桶名或 Hyperdrive 配置 ID 替换为实际值；具体步骤见各示例页。部署后访问目标环境的地址验证业务行为。
 
-Agent 将命令输出的一次性链接和确认码交给用户，在命令保持运行时请用户用自己的浏览器登录并批准。授权成功后执行 `krun whoami`、`krun org list`，并用 `krun config set org ORG_ID` 选择组织。链接最多 5 分钟有效；超时或进程被中断时重新运行登录命令。不要索取密码或让用户发送令牌。详细步骤见 [CLI 设备授权](/docs/guides/krun-cli.html#登录和退出)。
-
-Wrangler 需要单独的 API Key，不能使用设备授权保存的 CLI 会话。登录后按 [Wrangler 指南](/docs/guides/cloudflare-workers.html#创建可部署的-api-key)创建有部署权限的 Key，或由管理员通过安全方式提供已有 Key；不要把 Key 写入仓库或聊天记录。然后：
-
-1. 安装 [krun CLI](/docs/guides/krun-cli.html)，使用上述设备授权，或用 `krun login --token-stdin` / `KRUN_ENDPOINT` + `KRUN_TOKEN` 使用已有 API Key；`krun config set org ORG_ID` 选定组织。
-2. 每个示例先 `krun workers create --name NAME` 创建 Worker 资源。
-3. 按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html#创建可部署的-api-key) 创建策略覆盖部署动作的 API Key，配置 `CLOUDFLARE_API_BASE_URL`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` 三个环境变量。
-4. 克隆示例仓库，进入示例目录执行 `npm ci && npx wrangler@4.155.0 deploy`。
-5. R2 示例部署前：`krun r2 bucket create BUCKET` 建桶，`krun workers environments update --worker NAME --env production --r2-bindings-file bindings.yaml` 绑定（文件格式为 `绑定名: 桶名` 的映射），并把该示例 `wrangler.jsonc` 里的 `bucket_name` 改成实际桶名——配置里的桶名若与平台桶不一致，Wrangler 会尝试自动建桶并失败。
-6. Workers + PG 示例：把 `wrangler.jsonc` 中 `hyperdrive[0].id` 的全零占位值替换为实际配置 ID（保留占位值直接部署会上传无效绑定）。创建 Hyperdrive 配置可以用 `npx wrangler@4.155.0 hyperdrive create NAME --connection-string "$ORIGIN_DSN"`。
-
-每篇示例与指南页都可以直接抓取 Markdown 原文：在页面 URL 后加 `.md.txt`。给编码 Agent 的完整入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
+每篇指南都提供 Markdown 原文，页面 URL 后加 `.md.txt` 即可读取。给编码 Agent 的入口见 [Quick Start](/docs/)。krun CLI 可用于资源管理，详见 [CLI 指南](/docs/guides/krun-cli.html)。
