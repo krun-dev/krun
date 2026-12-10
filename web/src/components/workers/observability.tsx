@@ -1,5 +1,5 @@
 import { ArrowUpRight, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, APIError } from "@/lib/api";
@@ -130,6 +130,15 @@ type LogHistory = {
   }[];
 };
 
+function formatLogAge(time: Date, now: number, formatter: Intl.RelativeTimeFormat) {
+  const seconds = (time.getTime() - now) / 1000;
+  const age = Math.abs(seconds);
+  if (age >= 86_400) return formatter.format(Math.trunc(seconds / 86_400), "day");
+  if (age >= 3600) return formatter.format(Math.trunc(seconds / 3600), "hour");
+  if (age >= 60) return formatter.format(Math.trunc(seconds / 60), "minute");
+  return formatter.format(Math.trunc(seconds), "second");
+}
+
 function WorkerLogHistory(props: DashboardWindow) {
   const query = new URLSearchParams({
     from: new Date(props.from).toISOString(),
@@ -138,6 +147,20 @@ function WorkerLogHistory(props: DashboardWindow) {
   if (props.level) query.set("level", props.level);
   const path = `${props.base}/environments/${encodeURIComponent(props.environment)}/log-entries?${query}`;
   const [result, setResult] = useState<{ path: string; history?: LogHistory; error?: string }>();
+  const [now, setNow] = useState(Date.now);
+  const language = locale();
+  const relativeTime = useMemo(
+    () => new Intl.RelativeTimeFormat(language, { numeric: "auto" }),
+    [language],
+  );
+  const hasEntries = result?.path === path && Boolean(result.history?.entries.length);
+
+  useEffect(() => {
+    if (!hasEntries) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasEntries]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -195,30 +218,40 @@ function WorkerLogHistory(props: DashboardWindow) {
       ) : result.history?.entries.length ? (
         <ul
           aria-label={t("Worker 日志")}
-          className="min-w-0 divide-y rounded-lg border bg-background"
+          tabIndex={0}
+          className="max-h-[min(60dvh,32rem)] min-w-0 divide-y overflow-y-auto overscroll-y-contain rounded-lg border bg-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
-          {result.history.entries.map((entry, index) => (
-            <li
-              key={`${entry._time}-${index}`}
-              className="min-w-0 space-y-1.5 px-3 py-2.5"
-            >
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <time dateTime={entry._time}>{new Date(entry._time).toLocaleString(locale())}</time>
-                <span className="font-medium">{entry.level}</span>
-                {entry.version && (
-                  <span
-                    className="max-w-full break-all font-mono"
-                    title={entry.version}
+          {result.history.entries.map((entry, index) => {
+            const time = new Date(entry._time);
+            const validTime = Number.isFinite(time.getTime());
+            return (
+              <li
+                key={`${entry._time}-${index}`}
+                className="min-w-0 space-y-1.5 px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <time
+                    dateTime={entry._time}
+                    title={validTime ? time.toLocaleString(language) : undefined}
                   >
-                    {entry.version}
-                  </span>
-                )}
-              </div>
-              <pre className="break-words whitespace-pre-wrap font-mono text-sm">
-                {entry.stack ? `${entry._msg}\n${entry.stack}` : entry._msg}
-              </pre>
-            </li>
-          ))}
+                    {validTime ? formatLogAge(time, now, relativeTime) : entry._time}
+                  </time>
+                  <span className="font-medium">{entry.level}</span>
+                  {entry.version && (
+                    <span
+                      className="max-w-full break-all font-mono"
+                      title={entry.version}
+                    >
+                      {entry.version}
+                    </span>
+                  )}
+                </div>
+                <pre className="break-words whitespace-pre-wrap font-mono text-sm">
+                  {entry.stack ? `${entry._msg}\n${entry.stack}` : entry._msg}
+                </pre>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p

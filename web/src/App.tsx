@@ -443,6 +443,32 @@ export default function App() {
   // when the server enables self-service organizations.
   const canCreateOrg = Boolean(me?.system_admin) || orgSelfService;
   const scopeName = system ? t("平台管理") : (org?.name ?? t("选择组织"));
+  function selectOrganization(id: string) {
+    if (id !== scope) {
+      // A resource selected in the current organization does not belong to the next one.
+      const url = new URL(location.href);
+      for (const parameter of [
+        "worker",
+        "worker_tab",
+        "workers_tab",
+        "environment",
+        "repository_pick",
+        "configuration",
+        "bucket",
+        "prefix",
+      ]) {
+        url.searchParams.delete(parameter);
+      }
+      if (url.href !== location.href) history.replaceState(null, "", url);
+      setScope(id);
+    }
+    if (system) {
+      closeInventoryDetail();
+      setSystemView(false);
+      setSection("overview");
+    }
+    setMenu(false);
+  }
   function sectionHref(page: Section) {
     const params = new URLSearchParams();
     if (scope) {
@@ -551,15 +577,7 @@ export default function App() {
           <OrganizationSwitcher
             organizations={orgs}
             value={scope}
-            onChange={(v) => {
-              setScope(v);
-              if (system) {
-                closeInventoryDetail();
-                setSystemView(false);
-                setSection("overview");
-              }
-              setMenu(false);
-            }}
+            onChange={selectOrganization}
           />
         </div>
         {system ? (
@@ -845,10 +863,7 @@ export default function App() {
                         <button
                           className="mb-2 flex w-full items-center gap-4 rounded-lg border p-4 text-left hover:bg-secondary/50"
                           key={o.id}
-                          onClick={() => {
-                            setScope(o.id);
-                            setSection("overview");
-                          }}
+                          onClick={() => selectOrganization(o.id)}
                         >
                           <div className="rounded-lg bg-secondary p-2.5">
                             <Building2 size={18} />
@@ -912,11 +927,7 @@ export default function App() {
           ) : section === "orgs" ? (
             <OrgCatalogPage
               orgs={orgCatalog}
-              onSelect={(id) => {
-                setScope(id);
-                setSystemView(false);
-                setSection("overview");
-              }}
+              onSelect={selectOrganization}
             />
           ) : section === "system-config" ? (
             <SystemConfigPage refresh={refresh} />
@@ -1073,7 +1084,7 @@ export default function App() {
                   name: orgName,
                   short_name: orgShortName.value,
                 });
-                setScope(organization.id);
+                selectOrganization(organization.id);
                 setOrgDialog(false);
                 setOrgName("");
                 orgShortName.reset();
