@@ -585,6 +585,8 @@
   "读取你有权访问的组织和 Worker。": "Read organizations and Workers you have permission to access.",
   "管理 Worker 与部署": "Manage Workers and deployments",
   "上传代码、发布版本，以及管理预览环境、变量和密钥。": "Upload code, deploy versions, and manage previews, variables, and secrets.",
+  "读取构建日志": "Read build logs",
+  "查看你有权访问的 Worker 环境中的构建输出。": "Read build output for Worker environments you can access.",
   "读取基本账号信息": "Read basic account information",
   "用于在终端识别当前登录账号。": "Identify the account signed in to your terminal.",
   "保持终端登录": "Stay signed in",

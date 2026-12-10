@@ -23,7 +23,7 @@
 | POST | /api/auth/oauth/token | form 编码；authorization_code、refresh_token、device_code 三种 grant |
 | POST | /api/auth/oauth/revoke | form 编码；撤销 access 或 refresh 所属的整次授权；未知 token 也返回成功 |
 
-krun CLI 和 Wrangler 共用 OAuth 授权与凭据存储。Access Token 有效 1 小时；携带
+krun CLI、Wrangler 和 Cloudflare CLI 共用 OAuth 授权与凭据存储。Access Token 有效 1 小时；携带
 `offline_access` 时签发最长 30 天的刷新授权。刷新令牌每次使用后轮换，旧令牌重放会
 撤销整次授权。使用 access token 调用 `/api/auth/logout`，或使用 access/refresh token
 调用 `/api/auth/oauth/revoke`，都会使所属授权下的全部 access/refresh 失效。浏览器 Session
@@ -34,9 +34,11 @@ krun CLI 和 Wrangler 共用 OAuth 授权与凭据存储。Access Token 有效 1
 请求记录保留至 5 分钟过期，access Session 保留至 1 小时到期，授权及 refresh 记录保留
 至最长 30 天到期，由统一后台清理。刷新与撤销在同一授权行上 CAS 协调；不使用全局锁。
 
-注册的公共客户端为 `krun-cli` 和 `krun-wrangler`。krun CLI 请求 `krun:control`，仍受
+注册的公共客户端为 `krun-cli`、`krun-wrangler` 和 `krun-cf`。krun CLI 请求 `krun:control`，仍受
 用户当前角色限制；Wrangler 请求的 scopes 只签发当前支持的 account/user/Workers
 子集，不能访问 krun 的 IAM 管理入口，不授予未实现的 CF 存储或其他产品权限。
+Cloudflare CLI 支持 `account:read`、`user:read`、`workers_builds:read` 和 `offline_access`。
+`workers_builds:read` 映射到 `log.read`，查询时仍校验登录用户对构建所属 Worker 环境的权限。
 回调仅允许 `http://localhost:PORT/oauth/callback`、IPv4/IPv6 loopback 对应地址；不接受
 外部回调、隐式 grant 或 plain PKCE。
 

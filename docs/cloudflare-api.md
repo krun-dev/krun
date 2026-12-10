@@ -24,12 +24,12 @@ npx wrangler@4.155.0 versions deploy VERSION_ID@100% --yes
 使用同一组环境变量和具备对应 Worker 环境 `log.read` 权限的 krun API Key，可直接查看构建详情中的 ID：
 
 ```sh
-cf builds logs get "$BUILD_ID"
+cf builds logs "$BUILD_ID"
 # 有下一页时，将结果里的 cursor 传回 --cursor。
-cf builds logs get "$BUILD_ID" --cursor "$CURSOR"
+cf builds logs "$BUILD_ID" --cursor "$CURSOR"
 ```
 
-`cf builds logs get` 按页读取构建输出。`wrangler tail` 订阅已部署 Worker 的运行日志，`krun build logs --follow` 持续读取构建输出。
+`cf builds logs` 按页读取构建输出。Cloudflare CLI 也可经浏览器向 `krun-cf` 申请 `workers_builds:read`。`wrangler tail` 订阅已部署 Worker 的运行日志，`krun build logs --follow` 持续读取构建输出。连接配置、Key 策略和浏览器授权见 [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md#配置日志-cli)。
 
 浏览器登录使用与 krun CLI 相同的 OAuth issuer。Wrangler 固定版本 4.155.0 配置：
 
