@@ -293,7 +293,7 @@ func TestExternalObjectStoreConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Workers.ArtifactStorage.Region != "cn-beijing" || cfg.Workers.ArtifactStorage.Prefix != "dev/run" || cfg.Workers.ArtifactStorage.BucketMode != "external" || cfg.Workers.ArtifactStorage.ConfigBaseURL != "https://krun-artifacts.s3.runtime.internal.example.com/dev/run/config" {
+	if cfg.Workers.ArtifactStorage.Region != "cn-beijing" || cfg.Workers.ArtifactStorage.Prefix != "dev/run" || cfg.Workers.ArtifactStorage.BucketMode != "external" {
 		t.Fatalf("object storage config not loaded correctly")
 	}
 	for _, test := range []struct{ from, to string }{

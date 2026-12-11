@@ -30,7 +30,6 @@ providers:
 workers:
   # 每个控制面副本与 Runtime Pod 都有独立的有界缓存；所有副本共用 PostgreSQL 主库。
   runtime_config:
-    protocol: 2
     verify_millis: 5000
     cache_entries: 65536
     cache_bytes: 134217728

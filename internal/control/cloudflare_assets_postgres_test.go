@@ -2,45 +2,13 @@ package control
 
 import (
 	"context"
-	"encoding/json"
+
 	"testing"
 	"time"
 
 	"github.com/krun-dev/krun/internal/securetoken"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
-
-func TestPostgresRuntimeDeltaPreservesJSONNullValues(t *testing.T) {
-	store := postgresTestStore(t)
-	ctx := context.Background()
-	pool := postgresTestPool(store)
-	if _, err := pool.Exec(ctx, `INSERT INTO worker_config_revisions(config_revision,digest) VALUES(1,'fixture')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO worker_config_ops(config_revision,ordinal,pool,op_type,version_id,payload) VALUES(1,0,'default','version_put','fixture','{"id":"fixture","variables":{"EMPTY":null,"CONFIG":{"nullable":null,"array":[null,false,1]}}}'::jsonb)`); err != nil {
-		t.Fatal(err)
-	}
-	revisions, _, _, err := store.ConfigRevisionsSince(ctx, 0, 10)
-	if err != nil || len(revisions) != 1 {
-		t.Fatal(revisions, err)
-	}
-	var ops []struct {
-		Version struct {
-			Variables map[string]any `json:"variables"`
-		} `json:"version"`
-	}
-	if err = json.Unmarshal(revisions[0].Ops, &ops); err != nil {
-		t.Fatal(err)
-	}
-	vars := ops[0].Version.Variables
-	if value, ok := vars["EMPTY"]; !ok || value != nil {
-		t.Fatal("top-level null binding was removed", vars)
-	}
-	nested := vars["CONFIG"].(map[string]any)
-	if value, ok := nested["nullable"]; !ok || value != nil {
-		t.Fatal("nested null value was removed", nested)
-	}
-}
 
 func TestPostgresAssetUploadCapabilityAndRetention(t *testing.T) {
 	store := postgresTestStore(t)

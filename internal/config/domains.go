@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"regexp"
 	slices "slices"
 	"strings"
@@ -55,13 +54,6 @@ func (c *WorkersConfig) ValidateCatalog(dns *regexp.Regexp) error {
 			if !dns.MatchString(v) {
 				return fmt.Errorf("invalid Workers gateway %s", g.ID)
 			}
-		}
-		if g.Base != "" {
-			u, e := url.Parse(g.Base)
-			if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return fmt.Errorf("invalid Workers gateway base for %s", g.ID)
-			}
-			g.Base = strings.TrimSuffix(g.Base, "/")
 		}
 	}
 	if len(c.Domains) == 0 {

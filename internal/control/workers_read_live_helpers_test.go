@@ -40,10 +40,6 @@ func startLiveReadRuntime(t *testing.T, ctx context.Context, c *config.WorkersCo
 		"secrets/KRUN_RUNTIME_TOKEN":    pool.RuntimeToken,
 		"secrets/KRUN_MANAGEMENT_TOKEN": pool.ManagementToken,
 	}
-	if !c.ArtifactUsesSTS() && !validator {
-		bindings["storage/access"] = c.ArtifactStorage.Credentials.AccessKeyID
-		bindings["storage/secret"] = c.ArtifactStorage.Credentials.SecretAccessKey
-	}
 	for name, value := range bindings {
 		filename := filepath.Join(directory, name)
 		if err := os.MkdirAll(filepath.Dir(filename), 0700); err != nil {
@@ -54,6 +50,7 @@ func startLiveReadRuntime(t *testing.T, ctx context.Context, c *config.WorkersCo
 		}
 		text = strings.ReplaceAll(text, `"/`+name+`"`, quoteLiveRead(filename))
 	}
+	text = strings.ReplaceAll(text, "127.0.0.1:8085", backend)
 	text = strings.ReplaceAll(text, `"/app/`, `"`+filepath.ToSlash(filepath.Join(root, "workers/runtime"))+`/`)
 	filename := filepath.Join(directory, "runtime.capnp")
 	if err := os.WriteFile(filename, []byte(text), 0600); err != nil {

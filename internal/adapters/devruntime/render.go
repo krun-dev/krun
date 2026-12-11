@@ -146,7 +146,6 @@ func (o renderOptions) templateReplacements() *strings.Replacer {
 		"__MINIO_HOST__", o.storageHost,
 		"__MINIO_PORT__", o.storagePort,
 		"__STORAGE_ALLOW__", allowedNetworks,
-		"__CONFIG_BASE__", quote(o.workers.ArtifactStorage.ConfigBaseURL+"/pools/default"),
 	)
 }
 
@@ -184,7 +183,7 @@ func CheckStorage(c *config.WorkersConfig) error {
 	defer cancel()
 
 	if c.ArtifactUsesSTS() {
-		for object := range client.ListObjects(ctx, c.ArtifactStorage.Bucket, objectstore.ListObjectsOptions{Prefix: "config/", MaxKeys: 1}) {
+		for object := range client.ListObjects(ctx, c.ArtifactStorage.Bucket, objectstore.ListObjectsOptions{Prefix: "artifacts/", MaxKeys: 1}) {
 			return object.Err
 		}
 		return ctx.Err()

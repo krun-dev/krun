@@ -55,7 +55,6 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	w.RuntimePools[0].ManagementToken = securetoken.Random()
 	w.Domains[0].StaticDomain = "static.fixture.test"
 	w.ArtifactStorage.Prefix += "/integration-tests/" + securetoken.NewID("reads")
-	w.ArtifactStorage.ConfigBaseURL = w.S3ObjectURL(w.ArtifactStorage.RuntimeEndpoint, "config")
 	s.Config.Workers = &w
 	s.routes()
 	html := []byte("<!doctype html><title>live STS assets</title>")
@@ -139,7 +138,7 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 			metadata[key] = objectstore.PutObjectOptions{ContentType: "text/html; charset=utf-8", UserMetadata: map[string]string{"krun-sha256": workerartifact.BytesDigest(html)}}
 		}
 	}
-	position, err := store.ConfigPosition(ctx)
+	epoch, _, err := store.RuntimeGenerations(ctx, nil)
 	if err != nil {
 		t.Fatal("fixture config cursor unavailable")
 	}
@@ -163,15 +162,20 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	var manifests, renewals, staticGrants, bootstraps atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, request *http.Request) {
 		path := request.URL.Path
-		if strings.HasSuffix(path, "/config/snapshot") {
+		switch path {
+		case "/config/head":
 			bootstraps.Add(1)
-		}
-		if strings.Contains(path, "/config/routes/") {
-			if _, allowed := s.workerRuntimeServingPool(request); !allowed {
-				out.WriteHeader(403)
-				return
-			}
-			s.json(out, 200, map[string]any{"pool": "default", "config_epoch": position.Epoch, "config_revision": position.Revision, "routes": []map[string]any{{"host": "live.fixture.test", "version": version.ID, "enabled": true}}, "versions": map[string]any{version.ID: version}})
+			s.json(out, 200, map[string]any{
+				"config_epoch": epoch, "config_fresh": true, "config_sync_healthy": true,
+				"config_current": true, "confirmed_unix_millis": time.Now().UnixMilli(),
+			})
+			return
+		case "/config/resolve":
+			s.json(out, 200, map[string]any{
+				"handle": strings.Repeat("a", 64), "config_epoch": epoch, "target_generation": 1,
+				"route":    map[string]any{"host": request.Header.Get("X-Krun-Host"), "version": version.ID, "enabled": true},
+				"versions": map[string]any{version.ID: version},
+			})
 			return
 		}
 		if strings.HasSuffix(path, "/assets") {
@@ -218,8 +222,8 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	if status, _, body := call("HEAD", "/about", "live.fixture.test", nil); status != 200 || len(body) != 0 {
 		t.Fatal("asset HEAD failed")
 	}
-	if bootstraps.Load() != 1 {
-		t.Fatal("Runtime did not bootstrap exactly once from the control plane")
+	if bootstraps.Load() == 0 {
+		t.Fatal("Runtime did not bootstrap through the coordinator")
 	}
 	if manifests.Load() != 1 || renewals.Load() != 0 {
 		t.Fatal("asset reads made per-file control calls")

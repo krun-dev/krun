@@ -22,7 +22,6 @@ type WorkerArtifactStorageConfig struct {
 	LocationID      string                     `json:"location_id"`
 	AddressingStyle string                     `json:"addressing_style,omitempty"`
 	BucketMode      string                     `json:"bucket_mode,omitempty"`
-	ConfigBaseURL   string                     `json:"config_base_url,omitempty"`
 	Credentials     ArtifactStorageCredentials `json:"credentials"`
 }
 
@@ -148,14 +147,6 @@ func (c *WorkersConfig) validateArtifactStorage() error {
 		}
 	}
 
-	if s.ConfigBaseURL == "" {
-		s.ConfigBaseURL = c.S3ObjectURL(s.RuntimeEndpoint, "config")
-	}
-	u, err := url.Parse(s.ConfigBaseURL)
-	if err != nil || !storageHTTPURL(u) {
-		return fmt.Errorf("invalid workers.artifact_storage.config_base_url")
-	}
-	s.ConfigBaseURL = strings.TrimSuffix(s.ConfigBaseURL, "/")
 	return nil
 }
 

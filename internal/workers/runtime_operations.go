@@ -23,7 +23,7 @@ func (w *Controller) observeResourceOperation(ctx context.Context, op domain.Wor
 	if !ok {
 		return note("Committed; waiting for runtime pool")
 	}
-	if _, err := w.PublishConfig(context.WithValue(ctx, storage.WorkerConfigPriorityKey{}, op.Worker)); err != nil {
+	if _, err := w.PublishRuntimeResources(context.WithValue(ctx, storage.WorkerConfigPriorityKey{}, op.Worker)); err != nil {
 		return err
 	}
 	target, err := w.Service.Store.PinOperationResourceGeneration(ctx, op.ID, pool.ID)
@@ -61,7 +61,7 @@ func (w *Controller) observeResourceOperation(ctx context.Context, op domain.Wor
 				"host": target.Host, "path": target.Path, "worker_id": op.Worker, "environment": op.Environment,
 				"version_id": version, "generation": target.Generation,
 			})
-			if err != nil || status != 200 || probe["pod_uid"] != pod.UID || probe["pool"] != pool.ID || probe["config_epoch"] != target.Epoch || probe["version_id"] != version || probe["config_protocol"] != float64(2) {
+			if err != nil || status != 200 || probe["pod_uid"] != pod.UID || probe["pool"] != pool.ID || probe["config_epoch"] != target.Epoch || probe["version_id"] != version {
 				prepared = false
 				break
 			}
@@ -74,11 +74,10 @@ func (w *Controller) observeResourceOperation(ctx context.Context, op domain.Wor
 		if !prepared {
 			continue
 		}
-		cursor := domain.EdgeConfigCursor{Epoch: target.Epoch, Revision: target.Generation}
 		if op.Kind == domain.WorkerVersionURLOperation {
-			return w.Service.Store.ConfirmResourceVersionURL(ctx, op.ID, pool.ID, cursor)
+			return w.Service.Store.ConfirmResourceVersionURL(ctx, op.ID, pool.ID, target)
 		}
-		return w.Service.Store.ConfirmOperation(ctx, op.ID, pool.ID, cursor, true)
+		return w.Service.Store.ConfirmOperation(ctx, op.ID, pool.ID, target)
 	}
 
 	return w.Service.Store.NoteResourceOperation(ctx, op.ID, "Committed; waiting for serving configuration and version preparation probe")

@@ -104,7 +104,7 @@ func poolDeploymentSpec(c config.Config, pool config.WorkerRuntimePool, configNa
 		"role":                      "krun-runtime",
 	}
 	maps.Copy(labels, d.PodLabels)
-	volumes, mounts := poolVolumes(pool, configName, c.Workers.ArtifactUsesSTS(), c.Workers.WorkerLogReceiver)
+	volumes, mounts := poolVolumes(pool, configName, c.Workers.WorkerLogReceiver)
 	socket := map[string]int{"port": 8083}
 	container := map[string]any{
 		"name":            "workerd",
@@ -184,7 +184,7 @@ func poolDeploymentSpec(c config.Config, pool config.WorkerRuntimePool, configNa
 	}
 }
 
-func poolVolumes(pool config.WorkerRuntimePool, configName string, useSTS bool, logReceiver *config.WorkerLogReceiverConfig) ([]any, []any) {
+func poolVolumes(pool config.WorkerRuntimePool, configName string, logReceiver *config.WorkerLogReceiverConfig) ([]any, []any) {
 	d := pool.Deployment
 	uid := "metadata.uid"
 	if d.PodUIDAnnotation != "" {
@@ -214,13 +214,6 @@ func poolVolumes(pool config.WorkerRuntimePool, configName string, useSTS bool, 
 	if logReceiver != nil {
 		volumes = append(volumes, poolSecretVolume("worker-log-auth", logReceiver.SecretName, map[string]string{"ingest-token": "token"}))
 		mounts = append(mounts, map[string]any{"name": "worker-log-auth", "mountPath": "/worker-log", "readOnly": true})
-	}
-	if !useSTS {
-		volumes = append(volumes, poolSecretVolume("storage", d.SecretName, map[string]string{
-			"artifact-access": "access",
-			"artifact-secret": "secret",
-		}))
-		mounts = append(mounts, map[string]any{"name": "storage", "mountPath": "/storage", "readOnly": true})
 	}
 	return volumes, mounts
 }

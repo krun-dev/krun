@@ -23,8 +23,6 @@ type Store struct {
 	orm                 *bun.DB
 	repositoryTokenKeys RepositoryTokenKeys
 
-	configMu     sync.Mutex
-	configCh     chan struct{}
 	runtimeDone  chan struct{}
 	runtimeClose sync.Once
 }

@@ -10,7 +10,6 @@ const config :W.Config = (
           (name = "assets.js", esModule = embed "/app/assets.js"),
           (name = "service.js", esModule = embed "/app/service.js"),
           (name = "cache.js", esModule = embed "/app/cache.js"),
-          (name = "storage.js", esModule = embed "/app/storage.js"),
           (name = "storage/signature.js", esModule = embed "/app/storage/signature.js"),
           (name = "storage/signer.js", esModule = embed "/app/storage/signer.js"),
           (name = "storage/metadata.js", esModule = embed "/app/storage/metadata.js"),

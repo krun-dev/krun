@@ -55,8 +55,7 @@ func TestRenderPoolManifests(t *testing.T) {
 			Namespace:    "workers",
 			RuntimePools: []config.WorkerRuntimePool{pool},
 			ArtifactStorage: config.WorkerArtifactStorageConfig{
-				ConfigBaseURL: "https://artifacts.example.com/config",
-				Credentials:   config.ArtifactStorageCredentials{Mode: "ak_sk", SecretAccessKey: secretValue},
+				Credentials: config.ArtifactStorageCredentials{Mode: "ak_sk", SecretAccessKey: secretValue},
 			},
 		},
 	}
@@ -131,7 +130,7 @@ func TestRenderPoolManifests(t *testing.T) {
 	if pod["tolerations"].([]any)[0].(map[string]any)["tolerationSeconds"] != 60 {
 		t.Fatal("tolerations were not propagated")
 	}
-	for _, part := range []string{name, "runtime-office-credentials", "artifact-access", "example.com/pod-uid", "POOL_PEER_DNS"} {
+	for _, part := range []string{name, "runtime-office-credentials", "example.com/pod-uid", "POOL_PEER_DNS"} {
 		if !strings.Contains(rendered.Deployment, part) {
 			t.Errorf("Deployment missing %q", part)
 		}
@@ -141,12 +140,6 @@ func TestRenderPoolManifests(t *testing.T) {
 		t.Fatalf("unexpected joint serving and peer Service: %v", serviceSpec)
 	}
 
-	cfg.Workers.ArtifactStorage.Credentials.Mode = "sts"
-	sts := render()
-	if strings.Contains(sts.Deployment, name) || strings.Contains(sts.Deployment, "artifact-access") ||
-		strings.Contains(sts.ConfigMap, "STORAGE_SECRET_KEY") || !strings.Contains(sts.ConfigMap, "CONFIG_STORAGE_STS") {
-		t.Fatal("changing Cap'n Proto must roll the ConfigMap reference and remove the static storage mount")
-	}
 }
 
 func parsePoolManifests(t *testing.T, manifests string) []map[string]any {

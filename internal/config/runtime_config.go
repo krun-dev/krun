@@ -5,7 +5,6 @@ import "fmt"
 // WorkerRuntimeConfig bounds configuration memory, authority checks and cold
 // reads across each control-plane replica. Replicas share the deployment budget.
 type WorkerRuntimeConfig struct {
-	Protocol          int   `json:"protocol"`
 	VerifyMillis      int   `json:"verify_millis"`
 	CacheEntries      int   `json:"cache_entries"`
 	CacheBytes        int64 `json:"cache_bytes"`
@@ -20,9 +19,6 @@ type WorkerRuntimeConfig struct {
 }
 
 func (c *WorkerRuntimeConfig) Validate() error {
-	if c.Protocol == 0 {
-		c.Protocol = 2
-	}
 	defaults := []struct {
 		value                      *int
 		fallback, minimum, maximum int
@@ -51,8 +47,8 @@ func (c *WorkerRuntimeConfig) Validate() error {
 	if c.PodCacheBytes == 0 {
 		c.PodCacheBytes = 64 << 20
 	}
-	if c.Protocol != 1 && c.Protocol != 2 || c.CacheBytes < 1<<20 || c.CacheBytes > 2<<30 || c.PodCacheBytes < 1<<20 || c.PodCacheBytes > 2<<30 || c.ResourceBytes > int(c.CacheBytes*3/4) || c.ResourceBytes > int(c.PodCacheBytes*3/4) {
-		return fmt.Errorf("invalid workers.runtime_config limits or protocol")
+	if c.CacheBytes < 1<<20 || c.CacheBytes > 2<<30 || c.PodCacheBytes < 1<<20 || c.PodCacheBytes > 2<<30 || c.ResourceBytes > int(c.CacheBytes*3/4) || c.ResourceBytes > int(c.PodCacheBytes*3/4) {
+		return fmt.Errorf("invalid workers.runtime_config limits")
 	}
 	return nil
 }

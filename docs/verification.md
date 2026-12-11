@@ -16,7 +16,7 @@ make check-static-build
 
 通过 `KRUN_TEST_POSTGRES_URL` 提供专用 PostgreSQL 18 测试库。控制面和存储集成测试为每个用例创建独立 schema，并在结束后删除。测试账号须有创建 schema 的权限。`make test` 和只运行 Go 测试的 `make test-go` 在未提供连接串时立即报错，CI 使用专用 PostgreSQL service 运行 `make test-go`。如果只想快速运行纯逻辑测试，可以直接运行 `go test ./...`，此时数据库集成测试会跳过。
 
-## 资源配置协议 v2
+## 资源配置协议
 
 Go/PostgreSQL 测试覆盖稳定绑定、源代次、漏通知修复、最低代次、删除重建、旧会话 ACK 拒绝、
 传播成员分类、固定版本地址以及双版本 serving 准备确认。Rust 测试覆盖真实二进制 WebSocket、
@@ -30,8 +30,7 @@ npx playwright test tests/ui/navigation.spec.mjs
 
 真实 supervisor + 多 workerd + 资源 WebSocket 的集成测试需要 Linux cgroup。
 下面容器测试使用独立端口和临时目录，不访问业务数据库或对象存储；依赖先运行
-`npm ci --prefix workers/runtime` 安装测试用 WebSocket fixture。生产镜像不包含 `ws` 测试依赖，运行 v2 用例时单独只读挂载；
-旧协议 smoke 不加载该 fixture，可直接在生产镜像中运行。
+`npm ci --prefix workers/runtime` 安装测试用 WebSocket fixture。容器测试通过只读挂载加载 `ws` 测试依赖。
 
 ```sh
 docker build -t krun-runtime-resources:test workers/runtime
@@ -40,7 +39,7 @@ docker run --rm --cpus=4 --memory=2g \
   --mount "type=bind,source=$PWD/workers/runtime/test,target=/app/test,readonly" \
   --mount "type=bind,source=$PWD/workers/runtime/node_modules/ws,target=/app/node_modules/ws,readonly" \
   --env KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor \
-  --env KRUN_TEST_RESOURCE_AGENT=1 krun-runtime-resources:test \
+  krun-runtime-resources:test \
   node /app/test/r2-workerd-smoke.mjs
 ```
 

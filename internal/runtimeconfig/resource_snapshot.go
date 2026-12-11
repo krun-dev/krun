@@ -7,8 +7,7 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-// ResourceSnapshot is used for authenticated exact-version checks and the
-// compatibility route endpoint. It assembles only the requested host graph.
+// ResourceSnapshot assembles the requested host graph for exact-version authorization.
 func ResourceSnapshot(resources []domain.RuntimeResource) (domain.EdgeConfigProjection, error) {
 	byKey := map[string]domain.RuntimeResource{}
 	out := domain.EdgeConfigProjection{Routes: []domain.EdgeConfigRoute{}, Versions: map[string]domain.WorkerVersion{}}

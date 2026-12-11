@@ -39,6 +39,10 @@ func run() (result error) {
 	subject := flags.String("subject", "", localize.Text(lang, "Stable external subject"))
 	var poolID string
 	var roleFlag string
+	var onlineOnly bool
+	if command == "migrate" {
+		flags.BoolVar(&onlineOnly, "online-only", false, localize.Text(lang, "Apply only migrations compatible with the serving schema"))
+	}
 	if command == "render-runtime-pool" {
 		flags.StringVar(&poolID, "pool", "", localize.Text(lang, "Runtime pool ID"))
 	}
@@ -77,11 +81,18 @@ func run() (result error) {
 		return control.ServeWithRole(ctx, c, role)
 	}
 	if command == "migrate" {
-		applied, err := storage.MigrateSchema(ctx, c.DB)
+		migrate := storage.MigrateSchema
+		if onlineOnly {
+			migrate = storage.MigrateSchemaOnline
+		}
+		applied, err := migrate(ctx, c.DB)
 		if err != nil {
 			return err
 		}
 		message := "Database schema is already current"
+		if onlineOnly {
+			message = "Database schema is ready for startup"
+		}
 		if applied {
 			message = "Database schema upgraded"
 		}

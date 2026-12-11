@@ -281,7 +281,7 @@ impl Agent {
             return Err(503);
         }
         Ok(
-            json!({"config_epoch":state.epoch,"config_revision":0,"lazy_routes":true,"protocol":2,
+            json!({"config_epoch":state.epoch,
             "pool":self.settings.pool,"config_fresh":state.fresh(),"config_sync_healthy":state.connected,
             "verify_millis":state.verify_millis,"config_current":state.applied && state.fresh(),"confirmed_unix_millis":state.authority_stamp}),
         )

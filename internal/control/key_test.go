@@ -181,6 +181,75 @@ func TestKeyExpiryAndOwnerIsolation(t *testing.T) {
 	}
 }
 
+func TestPostgresAPIKeyRotationExpiryAndRevocation(t *testing.T) {
+	s, store := testServer(t)
+	ctx := t.Context()
+	const admin = "krun_cli_admin"
+	const base = "/api/v1/me/api-keys"
+	var issued struct{ ID, Key string }
+	mustWorkspaceRequest(t, s, "POST", base, admin, `{"name":"rotation","expires_in":3600}`, 201, &issued)
+	path := base + "/" + issued.ID
+	rotate := func(body string) string {
+		t.Helper()
+		var replacement struct{ Key string }
+		mustWorkspaceRequest(t, s, "POST", path+"/rotations", admin, body, 200, &replacement)
+		return replacement.Key
+	}
+	verify := func(secret string, status int) {
+		t.Helper()
+		mustWorkspaceRequest(t, s, "GET", "/api/auth/me", secret, "", status, nil)
+	}
+	previous := rotate(`{"expected_revision":1,"overlap_seconds":900}`)
+	verify(issued.Key, 200)
+	verify(previous, 200)
+	current := rotate(`{"expected_revision":2,"overlap_seconds":900}`)
+	mustWorkspaceRequest(t, s, "POST", path+"/rotations", admin, `{"expected_revision":2}`, 409, nil)
+	verify(issued.Key, 401)
+	verify(previous, 200)
+	verify(current, 200)
+
+	db := postgresTestPool(store)
+	if _, err := db.Exec(ctx, `UPDATE krun_api_key_credentials SET expires_at=now()
+		WHERE key_id=$1 AND hash=$2`, issued.ID, digest(previous)); err != nil {
+		t.Fatal(err)
+	}
+	verify(previous, 401)
+	verify(current, 200)
+	if err := store.RetainExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCredentialCounts := func(wantCurrent, wantHistorical int) {
+		t.Helper()
+		var active, historical int
+		err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expires_at IS NULL),
+			count(*) FILTER (WHERE expires_at IS NOT NULL)
+			FROM krun_api_key_credentials WHERE key_id=$1`, issued.ID).Scan(&active, &historical)
+		if err != nil || active != wantCurrent || historical != wantHistorical {
+			t.Fatalf("credential rows: current=%d history=%d err=%v", active, historical, err)
+		}
+	}
+	assertCredentialCounts(1, 0)
+
+	previous, current = current, rotate(`{"expected_revision":3,"overlap_seconds":900}`)
+	if _, err := db.Exec(ctx, `UPDATE krun_api_keys SET expires_at=now() WHERE key_id=$1`, issued.ID); err != nil {
+		t.Fatal(err)
+	}
+	verify(previous, 401)
+	verify(current, 401)
+	if _, err := db.Exec(ctx, `UPDATE krun_api_keys SET expires_at=now()+interval '1 hour' WHERE key_id=$1`, issued.ID); err != nil {
+		t.Fatal(err)
+	}
+	verify(previous, 200)
+	verify(current, 200)
+	mustWorkspaceRequest(t, s, "DELETE", path, admin, "", 204, nil)
+	verify(previous, 401)
+	verify(current, 401)
+	if err := store.RetainExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertCredentialCounts(1, 0)
+}
+
 func TestSystemSelectorIsLimitedToPlatformResources(t *testing.T) {
 	st, admin, _ := fixture()
 	policy := Policy{Version: 1, Statements: []Statement{{Effect: "allow", Actions: []string{"*"}, Resource: Selector{Kind: "system", AllSystem: true}}}}

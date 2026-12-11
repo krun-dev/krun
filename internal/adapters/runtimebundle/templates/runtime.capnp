@@ -10,7 +10,6 @@ const config :W.Config = (
           (name = "assets.js", esModule = embed "/app/assets.js"),
           (name = "service.js", esModule = embed "/app/service.js"),
           (name = "cache.js", esModule = embed "/app/cache.js"),
-          (name = "storage.js", esModule = embed "/app/storage.js"),
           (name = "storage/signature.js", esModule = embed "/app/storage/signature.js"),
           (name = "storage/signer.js", esModule = embed "/app/storage/signer.js"),
           (name = "storage/metadata.js", esModule = embed "/app/storage/metadata.js"),
@@ -31,13 +30,11 @@ __WORKER_LOG_BINDINGS__
           (name = "PLATFORM", service = "platform"),
           (name = "POOL_SLOT", text = "krun-unassigned-slot"),
           (name = "POOL_COORDINATOR", service = "pool-coordinator"),
-          (name = "CONFIG_PROTOCOL", text = __CONFIG_PROTOCOL__),
           (name = "POD_NAME", text = embed "/pod/name"),
           (name = "POD_UID", text = embed "/pod/uid"),
           (name = "RUNTIME_TOKEN", text = embed "/secrets/KRUN_RUNTIME_TOKEN"),
           (name = "MANAGEMENT_TOKEN", text = embed "/secrets/KRUN_MANAGEMENT_TOKEN"),
           (name = "RUNTIME_POOL", text = __POOL__),
-          (name = "CONFIG_BASE", text = __CONFIG_BASE__),
 __STORAGE_BINDINGS__
           (name = "ASSETS_CACHE_MAX", text = "67108864")
         ],

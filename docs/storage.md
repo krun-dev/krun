@@ -30,12 +30,12 @@ IAM 与 Workers 是两套独立分区，**不共享事务**：
 
 | 分区 | 表 |
 | --- | --- |
-| IAM | `krun_users`、`krun_organizations`、`krun_org_sources`、`krun_members`、`krun_groups`、`krun_group_members`、`krun_assignments`、`krun_resources`、`krun_api_keys`、`krun_api_key_hashes`、`krun_invitations`、`krun_identity_sources`、`krun_identity_providers`、`krun_meta` |
+| IAM | `krun_users`、`krun_organizations`、`krun_org_sources`、`krun_members`、`krun_groups`、`krun_group_members`、`krun_assignments`、`krun_resources`、`krun_api_keys`、`krun_api_key_credentials`、`krun_invitations`、`krun_identity_sources`、`krun_identity_providers`、`krun_meta` |
 | Workers | `krun_workers`、`krun_worker_domains`、`krun_worker_environments`、`krun_worker_secret_versions`、`krun_worker_environment_secrets`、`krun_worker_builds`、`krun_worker_build_private`、`krun_worker_artifacts`、`krun_worker_versions`、`krun_worker_deployments`、`krun_worker_version_secrets`、`krun_worker_operations`、`krun_worker_history`、`krun_worker_idempotency`、`krun_repository_connections`、`krun_repository_connect_states` |
 | 会话（不属于任何分区） | `krun_sessions`、`krun_browsers`、`krun_login_states`、`krun_email_logins`、`krun_oauth_authorizations`、`krun_oauth_grants`、`krun_oauth_refresh_tokens` |
 | 组织邀请（类型化方法，不进入 State） | `krun_org_invitation_links`、`krun_org_invitation_redemptions`；邀请、名额、成员和直接角色在有界 IAM 事务内提交 |
-| 资源分发 v2 | `worker_runtime_bindings`、`worker_runtime_generations`、`worker_runtime_notifications`、`worker_runtime_route_dirty`、`worker_runtime_sessions`、`worker_runtime_resource_acks` |
-| 旁路 / v1 兼容 | `krun_audits`、`worker_config_revisions`、`worker_config_routes`、`worker_config_versions`、`worker_config_ops`、`worker_config_dirty`、`worker_config_checkpoints`、`worker_asset_objects`、`worker_retention_scopes`、`worker_runtime_acks` |
+| Runtime 资源分发 | `worker_runtime_bindings`、`worker_runtime_generations`、`worker_runtime_notifications`、`worker_runtime_route_dirty`、`worker_runtime_sessions`、`worker_runtime_resource_acks` |
+| 审计与回收 | `krun_audits`、`worker_asset_objects`、`worker_retention_scopes` |
 
 仓库 OAuth 的访问令牌与刷新令牌使用 `workers.secrets_keys` 中的版本化密钥做 AES-256-GCM
 加密。加密验证绑定用户、仓库提供商与字段。轮换时保留旧密钥版本，已有连接仍可读取，新连接
@@ -43,7 +43,7 @@ IAM 与 Workers 是两套独立分区，**不共享事务**：
 
 构建日志正文仅存于对象存储；`krun_worker_build_private` 只保留 `log_key` 引用，不含日志正文列。
 
-`internal/storage/schema.sql` 是当前结构快照和模型生成输入。新库按 `internal/storage/migrations/` 的顺序执行 SQL；已有库校验迁移记录，升级通过人工执行增量 SQL。
+`internal/storage/schema.sql` 是当前结构快照和模型生成输入。空库直接执行 `migrations/0001_initial.sql`，之后按迁移记录增量升级。
 
 ## 读路径
 
@@ -82,13 +82,17 @@ UPDATE krun_worker_environments SET version_id=$4, deployment_revision=deploymen
 
 ## 边缘收敛
 
-v2 将稳定 host/path 绑定单独归一化，发布目标直接读取环境源行，Version 保持不可变。逐资源代次与合并通知在同一源事务提交；副本通知使用 PostgreSQL LISTEN/NOTIFY，主库版本复核修复漏通知。session 与资源 ACK 只记录传播观测。v1 的全局 head/ops/checkpoint 表仅用于兼容。见 [规模边界与验证](performance-scaling.md)。
+Runtime 将稳定 host/path 绑定单独归一化，发布目标直接读取环境源行，Version 保持不可变。逐资源代次与合并通知在同一源事务提交；副本通知使用 PostgreSQL LISTEN/NOTIFY，主库版本复核修复漏通知。session 与资源 ACK 只记录传播观测。见 [规模边界与验证](performance-scaling.md)。
 
 **Hosts 从域名目录推导，v2 的稳定绑定是可重建的读取投影。** 环境的主机名由域名目录 + 服务的域名选择现算，`workers.Service.NormalizeWorker`、`reconcile` 的 HTTPRoute 生成、边缘增量投影共用同一套推导，因此三者不会漂移。
 
 ## 认证数据
 
 登录事务先原子消费（`UPDATE ... WHERE consumed=false`），再在锁外认证，最后写入用户与会话。会话与 `auth_version` 不再同一事务：半写只会导致这次登录需要重来，不会放行已撤销的身份。不需要应用加密密钥；PKCE verifier / nonce、CSRF 与待领取 CLI 凭据直接保存，state、browser token、Session 与 API Key 的认证值保存 SHA-256 摘要。
+
+`krun_api_key_credentials` 保存当前和历史凭据的摘要。每个 Key 最多有一行 `expires_at` 为空的当前凭据。
+带宽限期的轮换为上一个凭据保留到期时间，无宽限期的轮换立即替换凭据。每次轮换都清除更早的凭据。
+Key 本身的到期时间和撤销状态保存在 `krun_api_keys`，对当前和历史凭据同时生效。
 
 ## 数据保留
 
@@ -99,6 +103,7 @@ v2 将稳定 host/path 绑定单独归一化，发布目标直接读取环境源
 | `krun_sessions` | 30 分钟未活动或超过 8 小时绝对上限 |
 | `krun_browsers` / `krun_login_states` / `krun_email_logins` / `krun_oauth_authorizations`、`krun_oauth_grants`、`krun_oauth_refresh_tokens` / `krun_repository_connect_states` / `krun_invitations` | 过期即删 |
 | `krun_audits` | 7 天 |
+| `krun_api_key_credentials` | 每批最多清理 1000 条已到期、所属 Key 已撤销或不存在的历史凭据 |
 | `krun_org_invitation_links` / `krun_org_invitation_redemptions` | 链接到期后 7 天一并清理，每批 1000 条；删除组织显式删除关联行；清理孤儿 redemption |
 | `krun_worker_builds` | 每服务最近 100 条终态；临时日志及对象键 7 天后清空；`build-logs/` 私有对象由后台清理器保留 7 天 |
 | `krun_worker_operations` | 终态保留 30 天 |
@@ -107,7 +112,6 @@ v2 将稳定 host/path 绑定单独归一化，发布目标直接读取环境源
 | `krun_worker_history` | 每 (service, env) 最近 50 条 |
 | `krun_worker_secret_versions` | 无环境或 Version 引用后保留 30 天 |
 | `krun_worker_asset_sessions` / `krun_worker_asset_session_files` | 资产上传能力及逐文件清单，一小时过期；文件先删、会话后删 |
-| `worker_config_revisions` | 512 条 |
 
 CF 资产临时对象在写入前登记 `krun_worker_source_uploads`，由现有 upload GC 在 24 小时后
 删除对象并移除登记；会话过期不会丢失临时对象的清理索引。变量仍属于对应环境或版本行的
@@ -115,41 +119,62 @@ CF 资产临时对象在写入前登记 `krun_worker_source_uploads`，由现有
 
 ## Schema 基线
 
-`OpenStore` 在空 schema 按顺序执行全部 SQL migration，并记录版本、文件名和 SHA-256。
-已有库启动时校验全部已知迁移及其校验和，并要求该版本所需的迁移已经执行；启动不会升级已有库。
+`OpenStore` 在空 schema 执行完整基线 `internal/storage/migrations/0001_initial.sql`，登记迁移
+版本、文件名和 SHA-256，再执行后续迁移。此前的开发库需使用新的空 schema，现有数据由操作人员处理。
+从当前基线初始化的数据库启动时要求该版本所需的迁移已经执行。发布流程须先完成迁移，再运行 `serve`。
+两个迁移命令都会拒绝包含 `DROP`、`DELETE` 或 `TRUNCATE` 的增量 SQL，包括 `ALTER TABLE … DROP COLUMN`。
+增量 SQL 支持常用建表、改表、索引和数据回填语句，过程定义和动态 SQL 需单独处理。
+删表、删列、清空表和删除记录由数据库操作人员在迁移流程之外执行。
 新版迁移可声明兼容的最低 schema 版本，例如 `0002_online_from_0001_add_example.sql` 表示
 从基线 0001 开始的控制面可与此迁移后的库并行运行。支持此协议的旧版本启动时会校验自己的完整
 历史，以及后续迁移的连续版本、名称和校验和格式；未标记或最低兼容版本过高时拒绝启动。未知迁移
 内容无法由旧二进制校验：名称是一项必须经过审查和并发测试的兼容性承诺，不是 SQL 安全证明。
 
-### 手动执行在线迁移
+### 发布时自动执行在线迁移
 
-适用于已经完成上述兼容协议过渡、且迁移经过在线兼容验证的已有数据库。需要 Python 3、`psql`，
-PostgreSQL service 文件中配置目标库、凭据和应用 schema 的 `search_path`。以下以未来迁移为例，
-将 `MIGRATION` 替换为目标版本实际包含的文件名；按版本顺序逐个运行：
+在发布流程中用即将部署的二进制和同一份应用配置执行。命令失败会阻断后续发布。
 
 ```sh
-MIGRATION=0002_online_from_0001_add_example.sql
-python3 scripts/render-online-migration.py "$MIGRATION" > /tmp/krun-online-migration.sql
-# 审核生成的 SQL、目标数据库和 schema 后执行：
-psql 'service=krun_production' -v ON_ERROR_STOP=1 -f /tmp/krun-online-migration.sql
+KRUN_CONFIG=/path/to/main.yaml
+krun-server migrate --online-only --config "$KRUN_CONFIG"
 ```
 
-生成脚本在事务内核验此前每条迁移的版本、文件名和 SHA-256，执行 SQL 并登记本次迁移；
-任何一步失败都回滚，记录已存在或历史不符时拒绝执行。核对 PostgreSQL service 的库和 schema
-与应用配置相同。迁移成功后滚动部署新版本，确认旧、新 Pod 同时健康及读写正常，再完成发布。
+空库通过预检，随后由 `serve` 初始化。已有库在锁定迁移账本后校验历史，并在一个事务中执行待处理的
+在线迁移。若批次包含维护迁移，或要求先部署中间版本，整批会被拒绝。部署方应先确认在线迁移所声明的
+最低版本覆盖仍在运行的所有副本。发生锁等待超时可以重试整个发布步骤。
+
+### 手动执行在线迁移
+
+需要人工触发在线迁移时，使用待发布的二进制和目标环境的主配置：
+
+```sh
+KRUN_CONFIG=/path/to/main.yaml
+krun-server migrate --online-only --config "$KRUN_CONFIG"
+```
+
+命令在事务内校验迁移账本、执行 SQL 并登记版本，失败时整批回滚。迁移成功后滚动部署新版本，
+确认旧、新 Pod 同时健康及读写正常，再完成发布。
 如执行结果因连接中断不明，先核对迁移记录与数据库状态，不要直接重复或手工修改记录。
 
-文件名的 `online_from_NNNN` 标记必须对应已发布的最低兼容 schema。迁移仅做兼容性扩展；
-删除、重命名、收紧约束或更改读写语义需要先发布兼容双读写版本并完成回填，确认所有旧版本
-退出及回滚窗口关闭后才能清理。大表回填须分批、可恢复且能处理并发写入；建索引等可能长时间
+文件名的 `online_from_NNNN` 标记必须对应已发布的最低兼容 schema。在线迁移仅做兼容性扩展。
+大表回填须分批、可恢复且能处理并发写入；建索引等可能长时间
 锁表的操作需单独设计，例如在事务外预先创建并验证并发索引。SQL 不得自行提交事务；不支持
 事务内的 `CREATE INDEX CONCURRENTLY`。每次迁移须验证旧、新版本并发读写、重启、超时、失败及恢复。
 
-当前以 `0001_initial.sql` 为初始基线。此前的数据库历史不属于这条迁移链；需要新的空库
-初始化，服务不会自动清除已有数据。
+### 在维护窗口执行迁移
 
-新增迁移时，追加连续编号的在线兼容文件，保持已发布文件不变；同步更新 `schema.sql`、生成模型和数据库测试，确保新库和升级库结构一致。备份、历史版本升级与恢复步骤见[生产部署](../deploy/production/README.md#更新与恢复)。
+文件名带 `_maintenance_` 的迁移需要停掉所有连接目标数据库的控制面实例。执行前备份 PostgreSQL，
+并在独立数据库验证恢复。使用包含该迁移的新版本 `krun-server`，将 `KRUN_CONFIG` 改为目标环境的主配置路径：
+
+```sh
+KRUN_CONFIG=/path/to/main.yaml
+krun-server migrate --config "$KRUN_CONFIG"
+```
+
+升级成功后启动新版本。较旧控制面会在启动时拒绝通过此迁移的数据库。迁移失败会回滚；
+若迁移已经成功、仍需切回旧版本，则从迁移前的备份恢复。
+
+新增迁移时，追加连续编号的迁移文件，保持已发布文件不变。同步更新 `schema.sql`、生成模型和数据库测试，确保新库和升级库结构一致。备份、历史版本升级与恢复步骤见[生产部署](../deploy/production/README.md#更新与恢复)。
 
 ## 已知限制
 
@@ -180,6 +205,3 @@ Secret 引用与 R2 引用分别按绑定名称保存在 `krun_worker_configurat
 配置绑定及配置行；删除 Worker 的后台清理也覆盖这三张表。非活动配置 30 天过期，当前、
 已确认和进行中的部署引用受保护；`RetainExpired` 每批清理最多 1000 份。Secret 版本清理
 同时检查配置引用，防止尚存配置丢失 Secret。配置接口见 [Workers 后端](workers-backend.md)。
-
-资源协议表由 `0002_online_from_0001_runtime_resources.sql` 增量迁移引入，不改写既有 migration。
-已有库先按本页流程审核并执行增量 SQL，再部署新控制面和 Runtime；启动不会自动升级既有库。

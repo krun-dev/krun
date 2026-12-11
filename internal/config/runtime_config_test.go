@@ -7,11 +7,10 @@ func TestRuntimeResourceDefaultsAndBudgets(t *testing.T) {
 	if err := limits.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if limits.Protocol != 2 || limits.VerifyMillis != 5000 || limits.CacheEntries != 65536 || limits.PodColdConcurrent != 4 {
+	if limits.VerifyMillis != 5000 || limits.CacheEntries != 65536 || limits.PodColdConcurrent != 4 {
 		t.Fatalf("unexpected defaults: %+v", limits)
 	}
 	for name, change := range map[string]func(*WorkerRuntimeConfig){
-		"unknown protocol":    func(c *WorkerRuntimeConfig) { c.Protocol = 3 },
 		"unbounded reads":     func(c *WorkerRuntimeConfig) { c.ReadConcurrency = 257 },
 		"tiny frame":          func(c *WorkerRuntimeConfig) { c.FrameBytes = 512 },
 		"oversize resource":   func(c *WorkerRuntimeConfig) { c.ResourceBytes = 16 << 20; c.PodCacheBytes = 1 << 20 },
@@ -24,9 +23,5 @@ func TestRuntimeResourceDefaultsAndBudgets(t *testing.T) {
 				t.Fatal("invalid budget accepted")
 			}
 		})
-	}
-	legacy := WorkerRuntimeConfig{Protocol: 1}
-	if err := legacy.Validate(); err != nil {
-		t.Fatal(err)
 	}
 }

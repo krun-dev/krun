@@ -26,7 +26,6 @@
 workers:
   reconcile_concurrency: 8
   runtime_config:
-    protocol: 2
     verify_millis: 5000
     read_concurrency: 32
     pod_cold_concurrency: 4
@@ -48,18 +47,17 @@ Profile、domain 选择、placement 和 Runtime pool 认证仍共同约束可访
 部署侧为每个 `*.<domain-suffix>` 配置 DNS 和 TLS，即可覆盖单层业务主机名。
 
 控制台是 `/` 静态 SPA，全部控制面接口仍在 `/api/*`；冷路由接口位于内部 listener 的
-`/api/internal/workers/config/v2/watch`（WebSocket）。生产 OSS + 同域 `/api/*` 分发契约不变。
+`/api/internal/workers/config/watch`（WebSocket）。生产 OSS + 同域 `/api/*` 分发契约不变。
 
 ## 持久化与恢复
 
-v2 使用 `worker_runtime_bindings` 保存一条路径规则一行，`worker_runtime_generations` 保存逐资源代次，
+资源配置使用 `worker_runtime_bindings` 保存一条路径规则一行，`worker_runtime_generations` 保存逐资源代次，
 `worker_runtime_notifications` 合并未发通知，`worker_runtime_route_dirty` 合并绑定重建。
 `worker_runtime_sessions` 和 `worker_runtime_resource_acks` 保存带 session 的有限观测状态。
 通知通过主库 LISTEN/NOTIFY 传播，丢失后通过主库版本复核修复，不把通知作为持久事件日志。
 删除代次保留 24 小时，过期 session/ACK 有界清理；源实体缺失始终返回删除状态。
 
-v1 的 `worker_config_*` 与 `worker_runtime_acks` 只在过渡模式中使用，原保留窗口和 checkpoint 清理仍适用。
-制品和资产仍存对象存储；v2 配置不写 S3 checkpoint，不依赖恢复全池路由快照。
+制品和资产仍存对象存储；路由配置通过 WebSocket 按资源分发。
 断连保留已加载资源并暂停主动回收，原授权租约不延长，冷加载和离线重启不保证成功。
 详见[边缘配置分发](workers-backend.md#边缘配置分发)。
 
@@ -116,5 +114,5 @@ UI 覆盖登录/语言/退出、106 站点跨页、页外深链接、仓库绑�
 指定已编译的路径。默认 `HEAD` 使用仓库实际默认分支，并有真实 Git 仓库回归。
 
 生产容量还需按活跃比例、站点资产大小、总 QPS、发布突发和可用性目标压测 Gateway、
-控制面、PostgreSQL、对象存储/CDN 及 Runtime 工作集。v2 已移除全局 revision 提交与 checkpoint 重写，
+控制面、PostgreSQL、对象存储/CDN 及 Runtime 工作集。资源分发按工作集扩展，
 后续扩展依据资源复核、冷加载预算及主库查询的实际瓶颈决定。

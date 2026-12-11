@@ -33,7 +33,7 @@ func (w *Controller) ProcessOperation(ctx context.Context, op domain.WorkerOpera
 		if err != nil || !scheduled {
 			return err
 		}
-		return w.observeOperation(ctx, op, state, routesReady)
+		return w.observeResourceOperation(ctx, op, state, routesReady)
 	}
 
 	claim, owned, err := w.Service.Store.ClaimOperation(ctx, op.ID, w.Replica)
@@ -51,12 +51,7 @@ func (w *Controller) ProcessOperation(ctx context.Context, op domain.WorkerOpera
 	if !committed {
 		return lost
 	}
-	if op.Kind == domain.WorkerVersionURLOperation && w.Config.RuntimeConfig.Protocol != 2 {
-		_, err = w.PublishConfig(context.WithValue(ctx, storage.WorkerConfigPriorityKey{}, op.Worker))
-		return err
-	}
-	op.EdgeRevision = 0
-	return w.observeOperation(ctx, op, state, routesReady)
+	return w.observeResourceOperation(ctx, op, state, routesReady)
 }
 
 func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOperation, state domain.WorkerState, routesReady bool, claim storage.OperationClaim) (bool, error) {
@@ -242,7 +237,7 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 		return fail("Version permission revoked")
 	}
 	if op.Kind == domain.WorkerVersionURLOperation {
-		return w.Service.Store.CommitVersionURL(ctx, claim, w.Config.RuntimeConfig.Protocol == 2)
+		return w.Service.Store.CommitVersionURL(ctx, claim)
 	}
 	retention := time.Duration(w.Config.GradualAssetRetentionSeconds) * time.Second
 	if retention == 0 {
@@ -250,86 +245,6 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 	}
 	return w.Service.Store.CommitOperation(ctx, claim, retention)
 }
-
-func (w *Controller) observeOperation(ctx context.Context, op domain.WorkerOperation, state domain.WorkerState, routesReady bool) error {
-	if w.Config.RuntimeConfig.Protocol == 2 {
-		return w.observeResourceOperation(ctx, op, state, routesReady)
-	}
-	revision := int64(op.EdgeRevision)
-	note := func(message string) error {
-		return w.Service.Store.NoteCommittedOperation(ctx, op.ID, revision, message)
-	}
-	version, ok := state.Versions[op.Version]
-	if !ok {
-		return note("Committed; waiting for version")
-	}
-	if _, ok := state.Artifacts[version.Artifact]; !ok {
-		return note("Committed; waiting for artifact")
-	}
-	placement, placed := domain.ActiveWorkerPlacement(&state, op.Worker)
-	pool, ok := w.Config.RuntimePool(placement.Pool)
-	if !placed || !ok {
-		return note("Committed; waiting for runtime pool")
-	}
-	if !routesReady {
-		return note("Committed; waiting for Gateway and HTTPRoute confirmation")
-	}
-	pinned, err := w.Service.Store.PinOperationEdgeRevision(ctx, op.ID, pool.ID)
-	if err != nil {
-		return err
-	}
-	if pinned == 0 {
-		if _, err := w.PublishConfig(context.WithValue(ctx, storage.WorkerConfigPriorityKey{}, op.Worker)); err != nil {
-			return note("Committed; waiting for configuration publication")
-		}
-		pinned, err = w.Service.Store.PinOperationEdgeRevision(ctx, op.ID, pool.ID)
-		if err != nil {
-			return err
-		}
-		if pinned == 0 {
-			return note("Committed; waiting for configuration publication")
-		}
-	}
-	revision = pinned
-	pods, e := w.Kube.RuntimeMembers(ctx, pool.ID, pool.RuntimeService)
-	if e != nil {
-		return e
-	}
-	if len(pods) == 0 {
-		return note("Committed; waiting for serving runtime members")
-	}
-	acks, e := w.Service.Store.ReadAcks(ctx)
-	if e != nil {
-		return e
-	}
-	after, e := w.Kube.RuntimeMembers(ctx, pool.ID, pool.RuntimeService)
-	if e != nil {
-		return e
-	}
-	if WorkerMemberIDs(after) != WorkerMemberIDs(pods) {
-		return note("Committed; runtime membership changed")
-	}
-
-	for _, pod := range pods {
-		if op.Candidate != "" {
-			status, code, err := w.Management(ctx, pool, pod, "", "/ready", nil)
-			if err != nil || code != 200 || status["pod_uid"] != pod.UID ||
-				status["pool"] != pool.ID || status["gradual_release_protocol"] != float64(1) {
-				return note("Committed; waiting for gradual release support on serving members")
-			}
-		}
-		ack, ok := acks[pod.UID]
-		if !ok || ack.Pool != pool.ID || ack.Revision < int(revision) || time.Now().UTC().Sub(ack.Time) > 10*time.Second {
-			return nil
-		}
-	}
-	return w.Service.Store.ConfirmOperation(ctx, op.ID, pool.ID, domain.EdgeConfigCursor{
-		Epoch: acks[pods[0].UID].Epoch, Revision: revision,
-	})
-}
-
-// Only this candidate's secrets travel to the selected member; a shared
-// validator never receives another pool's serving token or general read access.
 func (w *Controller) validationSecrets(ctx context.Context, version domain.WorkerVersion, pool string) (map[string]any, error) {
 	values := map[string]string{}
 	if version.SecretDigest != "" {

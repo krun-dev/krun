@@ -188,7 +188,6 @@ workers:
   gateway_request_timeout_seconds: 300
   # 每个控制面副本与 Runtime Pod 都有独立的有界缓存；所有副本共用 PostgreSQL 主库。
   runtime_config:
-    protocol: 2
     verify_millis: 5000
     cache_entries: 65536
     cache_bytes: 134217728
@@ -253,7 +252,6 @@ workers:
       name: workers-public
       namespace: kgateway-system
       section: public
-      base: ""
   # 域名清单，数量不限。access、labels、gateway 都是部署侧的匹配和路由元数据，
   # 不会返回给组织用户。label 是允许展示的域名备注。
   # default: true 的域名会被新建环境默认选中。

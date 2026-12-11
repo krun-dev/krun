@@ -197,19 +197,14 @@ func (s *Server) routes() {
 	s.internalMux.HandleFunc("GET /healthz", internalHealth)
 	s.internalMux.HandleFunc("GET /api/internal/healthz", internalHealth)
 	if s.Config.Workers != nil {
-		s.internalMux.HandleFunc("GET /api/internal/workers/config/v2/watch", s.workerRuntimeResourceWatch)
+		s.internalMux.HandleFunc("GET /api/internal/workers/config/watch", s.workerRuntimeResourceWatch)
 		s.internalMux.HandleFunc("POST /api/internal/workers/static-assets/{prefix}/{organization}/{worker}/{digest}/credentials", s.workerRuntimeStaticAssetCredentials)
-		s.internalMux.HandleFunc("GET /api/internal/workers/config/snapshot", s.workerRuntimeConfigSnapshot)
-		s.internalMux.HandleFunc("POST /api/internal/workers/config/credentials", s.workerRuntimeConfigCredentials)
-		s.internalMux.HandleFunc("GET /api/internal/workers/config/changes", s.workerRuntimeConfigChanges)
-		s.internalMux.HandleFunc("GET /api/internal/workers/config/routes/{host}", s.workerRuntimeConfigRoute)
 		s.internalMux.HandleFunc("GET /api/internal/workers/versions/{version}/assets", s.workerRuntimeVersionAssets)
 		s.internalMux.HandleFunc("POST /api/internal/workers/versions/{version}/assets/credentials", s.workerRuntimeAssetCredentials)
 		s.internalMux.HandleFunc("GET /api/internal/workers/versions/{version}/secrets", s.workerRuntimeVersionSecrets)
 		s.internalMux.HandleFunc("GET /api/internal/workers/versions/{version}/hyperdrive-direct", s.workerRuntimeHyperdrive)
 		s.internalMux.HandleFunc("POST /api/internal/workers/versions/{version}/bindings/{binding}/credentials", s.workerRuntimeStorageCredentials)
 		s.internalMux.HandleFunc("GET /api/internal/workers/artifacts/{artifact}", s.workerRuntimeArtifact)
-		s.internalMux.HandleFunc("POST /api/internal/workers/ack", s.workerRuntimeAck)
 		s.internalMux.HandleFunc("POST /api/internal/workers/version-overrides/authorize", s.workerRuntimeAuthorizeOverride)
 		s.internalMux.HandleFunc("/api/internal/workers/service-invoke/{caller}/{binding}", s.workerRuntimeServiceInvoke)
 		s.internalMux.HandleFunc("GET /api/internal/workers/service-descriptor/{version}", s.workerRuntimeServiceDescriptor)
@@ -748,10 +743,6 @@ func buildHTTPServers(handler *Server, c appconfig.Config, role ServerRole) []*h
 		})
 	}
 	return servers
-}
-
-func Serve(ctx context.Context, c appconfig.Config) error {
-	return ServeWithRole(ctx, c, RoleAll)
 }
 
 func ServeWithRole(ctx context.Context, c appconfig.Config, role ServerRole) error {

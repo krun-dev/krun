@@ -1,3 +1,4 @@
+import { configHead, configBundle, serveConfigFixture } from "./config-coordinator-fixture.mjs";
 import { fixtureConfigEpoch } from "./entry-source.mjs";
 import { fixtureRead, readObjectURL } from "./read-grant.mjs";
 import assert from "node:assert/strict";
@@ -237,7 +238,7 @@ let descriptor = null;
 let artifactDownloads = 0;
 let controlAvailable = true;
 let failedControlPolls = 0;
-const configRevision = 1;
+let lastConfigProof = Date.now();
 let activeVersion;
 let untracedVersion;
 let untracedArtifact;
@@ -267,9 +268,6 @@ async function eventually(check, message) {
 function rejectControlDuringOutage(request, response) {
   if (controlAvailable || !request.url.startsWith("/api/internal/workers/")) {
     return false;
-  }
-  if (request.url.startsWith("/api/internal/workers/config/changes")) {
-    failedControlPolls++;
   }
   response.writeHead(503);
   response.end("control unavailable");
@@ -316,66 +314,39 @@ const server = createServer((request, response) => {
       response.end(experimentalArtifact);
       return;
     }
-    if (request.url === "/api/internal/workers/config/snapshot") {
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify({
-          pool: "default",
-          config_epoch: fixtureConfigEpoch,
-          config_revision: configRevision,
-          lazy_routes: true,
-          routes: [],
-          versions: {},
+    if (request.url === "/config/head") {
+      if (controlAvailable) lastConfigProof = Date.now();
+      else failedControlPolls++;
+      serveConfigFixture(
+        response,
+        configHead({
+          config_sync_healthy: controlAvailable,
+          config_fresh: controlAvailable,
+          config_current: controlAvailable,
+          confirmed_unix_millis: lastConfigProof,
         }),
       );
       return;
     }
-    const alternate = new Map([
-      [activeHost, activeVersion],
-      [untracedHost, untracedVersion],
-      [experimentalHost, experimentalVersion],
-    ]);
-    const host = request.url.split("/").at(-1);
-    if (request.url.startsWith("/api/internal/workers/config/routes/") && alternate.has(host)) {
-      const routedVersion = alternate.get(host);
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify({
-          pool: "default",
-          config_epoch: fixtureConfigEpoch,
-          config_revision: configRevision,
-          routes: [{ host, enabled: true, version: routedVersion.id }],
-          versions: { [routedVersion.id]: routedVersion },
-        }),
+    if (request.url === "/config/resolve") {
+      const host = request.headers["x-krun-host"];
+      const alternate = new Map([
+        [activeHost, activeVersion],
+        [untracedHost, untracedVersion],
+        [experimentalHost, experimentalVersion],
+      ]);
+      const selected = host === fixtureHost ? version : alternate.get(host);
+      if (!selected) {
+        serveConfigFixture(response, {}, controlAvailable ? 404 : 503);
+        return;
+      }
+      serveConfigFixture(
+        response,
+        configBundle(
+          host === fixtureHost ? route() : { host, enabled: true, version: selected.id },
+          { [selected.id]: selected },
+        ),
       );
-      return;
-    }
-    if (request.url === "/api/internal/workers/config/routes/" + fixtureHost) {
-      response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify({
-          pool: "default",
-          config_epoch: fixtureConfigEpoch,
-          config_revision: configRevision,
-          routes: [route()],
-          versions: { [version.id]: version },
-        }),
-      );
-      return;
-    }
-    if (request.url.startsWith("/api/internal/workers/config/changes")) {
-      setTimeout(() => {
-        if (rejectControlDuringOutage(request, response)) {
-          return;
-        }
-        response.writeHead(204, { "x-krun-config-epoch": fixtureConfigEpoch });
-        response.end();
-      }, 50);
-      return;
-    }
-    if (request.url === "/api/internal/workers/ack") {
-      response.setHeader("content-type", "application/json");
-      response.end('{"ok":true}');
       return;
     }
     if (request.url === "/api/internal/workers/artifacts/" + version.artifact_id) {
@@ -556,12 +527,25 @@ export class SmokeManagement extends Management {
 }
 `,
   );
+  const embeddedModules = [
+    "assets.js",
+    "service.js",
+    "cache.js",
+    "storage/binding.js",
+    "storage/metadata.js",
+    "storage/xml.js",
+    "storage/signature.js",
+    "storage/signer.js",
+  ].map(
+    (name) =>
+      `(name=${JSON.stringify(name)},esModule=embed ${JSON.stringify(path.join(runtimeRoot, name))})`,
+  );
   const config = `using W = import "/workerd/workerd.capnp";
 const config :W.Config = (
  services = [
-  (name="entry",worker=(modules=[(name="entry.js",esModule=embed ${JSON.stringify(entryPath)}),(name="assets.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "assets.js"))}),(name="service.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "service.js"))}),(name="cache.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "cache.js"))}),(name="storage.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage.js"))}),(name="storage/binding.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage/binding.js"))}),(name="storage/metadata.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage/metadata.js"))}),(name="storage/xml.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage/xml.js"))}),(name="storage/signature.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage/signature.js"))}),(name="storage/signer.js",esModule=embed ${JSON.stringify(path.join(runtimeRoot, "storage/signer.js"))})],compatibilityDate="2026-09-28",compatibilityFlags=["experimental","enable_ctx_exports","enable_request_signal","request_signal_passthrough"],bindings=[
+  (name="entry",worker=(modules=[(name="entry.js",esModule=embed ${JSON.stringify(entryPath)}),${embeddedModules.join(",")}],compatibilityDate="2026-09-28",compatibilityFlags=["experimental","enable_ctx_exports","enable_request_signal","request_signal_passthrough"],bindings=[
    (name="CACHE_SOURCE",text=embed ${JSON.stringify(path.join(runtimeRoot, "cache.js"))}),(name="LOADER",workerLoader=(id="krun-wrangler-artifact-smoke")),
-   (name="PLATFORM",service="platform"),(name="POD_NAME",text="pod"),(name="POD_UID",text="uid"),(name="RUNTIME_TOKEN",text="runtime-token"),(name="MANAGEMENT_TOKEN",text="management-token"),(name="RUNTIME_POOL",text="default"),(name="ASSETS_CACHE_MAX",text="1048576")
+   (name="PLATFORM",service="platform"),(name="POOL_COORDINATOR",service="platform"),(name="POD_NAME",text="pod"),(name="POD_UID",text="uid"),(name="RUNTIME_TOKEN",text="runtime-token"),(name="MANAGEMENT_TOKEN",text="management-token"),(name="RUNTIME_POOL",text="default"),(name="ASSETS_CACHE_MAX",text="1048576")
   ],globalOutbound="storage")),
   (name="platform",external=(address="127.0.0.1:${platformPort}",http=())),
   (name="storage",network=(allow=["127.0.0.1/32"]))
@@ -753,7 +737,7 @@ const config :W.Config = (
   const downloadsBeforeOutage = artifactDownloads;
   const afterIdleDeadline = Date.now() + 2 * idleMs;
   const disconnected = await ready(afterIdleDeadline);
-  assert.equal(disconnected.config_fresh, true);
+  assert.equal(disconnected.config_fresh, false);
   await delay(100);
   const warmDuringOutage = await requestWorker("/run", { host: activeHost });
   assert.equal(warmDuringOutage.status, 200, warmDuringOutage.body + "\n" + output);

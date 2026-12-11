@@ -1,7 +1,6 @@
 package control
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -32,12 +31,12 @@ func TestMergedDeploymentPreservesRuntimeAuthentication(t *testing.T) {
 				pool   string
 				status int
 			}{
-				{"/api/internal/workers/config/snapshot", pool.RuntimeToken, pool.ID, http.StatusOK},
-				{"/api/internal/workers/config/snapshot", "", pool.ID, http.StatusForbidden},
-				{"/api/internal/workers/config/snapshot", "wrong-token", pool.ID, http.StatusForbidden},
-				{"/api/internal/workers/config/snapshot", pool.RuntimeToken, "another-pool", http.StatusForbidden},
+				{"/api/internal/workers/config/watch", pool.RuntimeToken, pool.ID, http.StatusUpgradeRequired},
+				{"/api/internal/workers/config/watch", "", pool.ID, http.StatusForbidden},
+				{"/api/internal/workers/config/watch", "wrong-token", pool.ID, http.StatusForbidden},
+				{"/api/internal/workers/config/watch", pool.RuntimeToken, "another-pool", http.StatusForbidden},
 				{"/api/internal/workers/unknown", pool.RuntimeToken, pool.ID, http.StatusNotFound},
-				{"/api/internal/workers-evil/config/snapshot", pool.RuntimeToken, pool.ID, http.StatusNotFound},
+				{"/api/internal/workers-evil/config/watch", pool.RuntimeToken, pool.ID, http.StatusNotFound},
 			} {
 				req, err := http.NewRequest(http.MethodGet, public.URL+test.path, nil)
 				if err != nil {
@@ -66,14 +65,7 @@ func TestMergedDeploymentPreservesRuntimeAuthentication(t *testing.T) {
 				if response.Header.Get("Cache-Control") != "no-store" {
 					t.Fatal("Runtime API response is cacheable")
 				}
-				if enabled && expected == http.StatusOK {
-					var payload struct {
-						Pool string `json:"pool"`
-					}
-					if err := json.Unmarshal(raw, &payload); err != nil || payload.Pool != pool.ID {
-						t.Fatal("wrong runtime pool response")
-					}
-				}
+
 			}
 			response, err := public.Client().Get(public.URL + "/api/healthz")
 			if err != nil {
@@ -137,7 +129,7 @@ func TestMergedDeploymentUnavailableInternalListener(t *testing.T) {
 	s.routes()
 	public := httptest.NewServer(s)
 	defer public.Close()
-	response, err := public.Client().Get(public.URL + "/api/internal/workers/config/snapshot")
+	response, err := public.Client().Get(public.URL + "/api/internal/workers/config/watch")
 	if err != nil {
 		t.Fatal(err)
 	}

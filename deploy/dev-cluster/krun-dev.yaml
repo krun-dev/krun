@@ -435,6 +435,7 @@ metadata:
   namespace: krun-dev
 data:
   runtime.capnp: |
+    # krun-config-agent {"control_url":"http://krun-control:9001/api/internal/workers/config/watch","pool":"default","token_file":"/secrets/KRUN_RUNTIME_TOKEN","pod_file":"/pod/uid","limits":{"frame_bytes":262144,"resource_bytes":4194304,"pod_cache_bytes":67108864,"pod_cache_entries":65536,"pod_cold_concurrency":4}}
     using Workerd = import "/workerd/workerd.capnp";
 
     const config :Workerd.Config = (
@@ -445,7 +446,6 @@ data:
             (name = "assets.js", esModule = embed "/app/assets.js"),
             (name = "service.js", esModule = embed "/app/service.js"),
             (name = "cache.js", esModule = embed "/app/cache.js"),
-            (name = "storage.js", esModule = embed "/app/storage.js"),
             (name = "storage/signature.js", esModule = embed "/app/storage/signature.js"),
             (name = "storage/signer.js", esModule = embed "/app/storage/signer.js"),
             (name = "storage/metadata.js", esModule = embed "/app/storage/metadata.js"),
@@ -455,7 +455,6 @@ data:
           compatibilityDate = "2026-09-28",
           compatibilityFlags = ["experimental", "enable_request_signal", "request_signal_passthrough"],
           bindings = [
-            (name = "CONFIG_PROTOCOL", text = "2"),
             (name = "RUNTIME_POOL", text = "default"),
             (name = "POOL_SLOT", text = "krun-unassigned-slot"),
             (name = "RUNTIME_TOKEN", fromEnvironment = "KRUN_RUNTIME_TOKEN"),

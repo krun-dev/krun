@@ -716,7 +716,7 @@ func sameOperation(a, b domain.WorkerOperation) bool {
 	return a.ID == b.ID && a.Kind == b.Kind && a.Worker == b.Worker && a.Organization == b.Organization &&
 		a.Environment == b.Environment && a.State == b.State && a.Build == b.Build &&
 		a.Version == b.Version && a.ExpectedRevision == b.ExpectedRevision &&
-		a.ConfigRevision == b.ConfigRevision && a.EdgeRevision == b.EdgeRevision &&
+		a.ConfigRevision == b.ConfigRevision &&
 		a.DeploymentRevision == b.DeploymentRevision && a.Error == b.Error &&
 		reflect.DeepEqual(a.Steps, b.Steps) && a.Created.Equal(b.Created)
 }
@@ -733,7 +733,7 @@ func writeOperations(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState)
 		}
 		actor := aw.OperationPrivate[id].Actor
 		if !existed {
-			if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_operations (operation_id, kind, org_id, worker_id, env_name, state, build_id, version_id, expected_revision, config_revision, edge_revision, deployment_revision, error, steps, actor_user_id, actor_key_id, actor_auth_version, created_at, finished_at, candidate_version_id, candidate_weight) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`, id, op.Kind, op.Organization, op.Worker, op.Environment, op.State, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.EdgeRevision, op.DeploymentRevision, op.Error, steps, actor.User, actor.Key, actor.AuthVersion, op.Created, op.Finished, op.Candidate, op.CandidateWeight); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_operations (operation_id, kind, org_id, worker_id, env_name, state, build_id, version_id, expected_revision, config_revision, deployment_revision, error, steps, actor_user_id, actor_key_id, actor_auth_version, created_at, finished_at, candidate_version_id, candidate_weight) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, id, op.Kind, op.Organization, op.Worker, op.Environment, op.State, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.DeploymentRevision, op.Error, steps, actor.User, actor.Key, actor.AuthVersion, op.Created, op.Finished, op.Candidate, op.CandidateWeight); err != nil {
 				return err
 			}
 			continue
@@ -741,12 +741,12 @@ func writeOperations(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState)
 		// A state transition is a compare-and-set: if another replica already
 		// moved this row, this writer drops its change instead of fighting.
 		if old.State != op.State {
-			if _, err := tx.Exec(ctx, `UPDATE krun_worker_operations SET state=$3, build_id=$4, version_id=$5, expected_revision=$6, config_revision=$7, edge_revision=$8, deployment_revision=$9, error=$10, steps=$11, finished_at=$12 WHERE operation_id=$1 AND state=$2`, id, old.State, op.State, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.EdgeRevision, op.DeploymentRevision, op.Error, steps, op.Finished); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE krun_worker_operations SET state=$3, build_id=$4, version_id=$5, expected_revision=$6, config_revision=$7, deployment_revision=$8, error=$9, steps=$10, finished_at=$11 WHERE operation_id=$1 AND state=$2`, id, old.State, op.State, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.DeploymentRevision, op.Error, steps, op.Finished); err != nil {
 				return err
 			}
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE krun_worker_operations SET build_id=$2, version_id=$3, expected_revision=$4, config_revision=$5, edge_revision=$6, deployment_revision=$7, error=$8, steps=$9, finished_at=$10 WHERE operation_id=$1`, id, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.EdgeRevision, op.DeploymentRevision, op.Error, steps, op.Finished); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE krun_worker_operations SET build_id=$2, version_id=$3, expected_revision=$4, config_revision=$5, deployment_revision=$6, error=$7, steps=$8, finished_at=$9 WHERE operation_id=$1`, id, op.Build, op.Version, op.ExpectedRevision, op.ConfigRevision, op.DeploymentRevision, op.Error, steps, op.Finished); err != nil {
 			return err
 		}
 	}

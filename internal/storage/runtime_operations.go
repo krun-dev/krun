@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/krun-dev/krun/internal/domain"
 )
 
 type RuntimeOperationTarget struct {
@@ -39,14 +38,14 @@ func (s *Store) PinOperationResourceGeneration(ctx context.Context, id, pool str
 
 // ConfirmResourceVersionURL confirms a serving preparation probe without
 // changing the environment's traffic selection or deployment history.
-func (s *Store) ConfirmResourceVersionURL(ctx context.Context, id, pool string, target domain.EdgeConfigCursor) error {
+func (s *Store) ConfirmResourceVersionURL(ctx context.Context, id, pool string, target RuntimeOperationTarget) error {
 	_, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations o SET state='available',error='',finished_at=now(),
   steps=(SELECT jsonb_agg(jsonb_set(step,'{state}','"done"')) FROM jsonb_array_elements(o.steps) step)
   WHERE o.operation_id=$1 AND o.kind='version-url' AND o.state='committed' AND o.resource_pool=$2 AND o.resource_generation=$3 AND o.resource_epoch=$4
   AND EXISTS(SELECT 1 FROM krun_meta WHERE key='worker_config_epoch' AND value=$4)
   AND EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=o.worker_id AND e.env_name=o.env_name AND e.enabled)
   AND EXISTS(SELECT 1 FROM worker_runtime_bindings b WHERE b.worker_id=o.worker_id AND b.pool=$2 AND b.fixed_version_id=o.version_id AND b.enabled AND b.expires_at>now())
-  AND `+activeOperationPool, id, pool, target.Revision, target.Epoch)
+  AND `+activeOperationPool, id, pool, target.Generation, target.Epoch)
 	return err
 }
 

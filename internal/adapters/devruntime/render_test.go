@@ -25,7 +25,6 @@ func TestExternalRenderSeparatesRuntimeCredentialsAndEnablesVerifiedTLS(t *testi
 				RuntimeEndpoint: "https://storage.example.com",
 				BucketMode:      "external",
 				Region:          "cn-beijing",
-				ConfigBaseURL:   "https://bucket.storage.example.com/dev/run/config",
 				Credentials: config.ArtifactStorageCredentials{
 					AccessKeyID:     "fixture-access",
 					SecretAccessKey: "fixture-secret",
@@ -61,15 +60,8 @@ func TestExternalRenderSeparatesRuntimeCredentialsAndEnablesVerifiedTLS(t *testi
 	if err = json.Unmarshal(raw, &secrets); err != nil {
 		t.Fatal(err)
 	}
-	if len(secrets.Items) != 2 {
-		t.Fatal("expected separate runtime and storage secrets")
-	}
-	names := map[string]bool{}
-	for _, secret := range secrets.Items {
-		names[secret.Metadata.Name] = true
-	}
-	if names["workers-credentials"] || !names["workers-runtime"] || !names["workers-storage"] {
-		t.Fatal("renderer must never replace the shared infrastructure secret")
+	if len(secrets.Items) != 1 || secrets.Items[0].Metadata.Name != "workers-runtime" {
+		t.Fatal("expected only the dedicated runtime token secret")
 	}
 	for _, name := range []string{"runtime.capnp", "validator.capnp", "networkpolicy.json"} {
 		b, err := os.ReadFile(filepath.Join(out, name))
@@ -84,8 +76,8 @@ func TestExternalRenderSeparatesRuntimeCredentialsAndEnablesVerifiedTLS(t *testi
 		}
 	}
 	runtime, _ := os.ReadFile(filepath.Join(out, "runtime.capnp"))
-	if !regexp.MustCompile(`trustBrowserCas\s*=\s*true`).Match(runtime) || !strings.Contains(string(runtime), "/dev/run/config/pools/default") || !strings.Contains(string(runtime), "/storage/secret") {
-		t.Fatal("runtime missing private storage or TLS wiring")
+	if !regexp.MustCompile(`trustBrowserCas\s*=\s*true`).Match(runtime) || !strings.Contains(string(runtime), "/api/internal/workers/config/watch") {
+		t.Fatal("runtime missing coordinator or TLS wiring")
 	}
 	patch, _ := os.ReadFile(filepath.Join(out, "runtime-patch.json"))
 	if !strings.Contains(string(patch), `"secretName": "workers-runtime"`) {
@@ -126,7 +118,6 @@ func TestRenderStorageModes(t *testing.T) {
 						RuntimeEndpoint: test.endpoint,
 						BucketMode:      test.bucketMode,
 						Region:          "us-east-1",
-						ConfigBaseURL:   test.endpoint + "/bucket/config",
 					},
 
 					RuntimePools: []config.WorkerRuntimePool{
@@ -142,8 +133,8 @@ func TestRenderStorageModes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(runtime), "STORAGE_SECRET_KEY") {
-				t.Fatal("runtime storage credentials are required")
+			if !strings.Contains(string(runtime), "/api/internal/workers/config/watch") {
+				t.Fatal("runtime requires a configuration stream")
 			}
 			if _, staticErr := os.Stat(filepath.Join(out, "static-assets.yaml")); !os.IsNotExist(staticErr) {
 				t.Fatal("signed runtime reads must not render a direct object origin")
@@ -250,7 +241,6 @@ func TestLocalDatabaseEgressIsOnlyGrantedToServingPods(t *testing.T) {
 						RuntimeEndpoint: "http://192.0.2.20:9000",
 						BucketMode:      "external",
 						Region:          "us-east-1",
-						ConfigBaseURL:   "http://192.0.2.20:9000/bucket/config",
 					},
 
 					LocalDatabaseEgress: []config.WorkerDatabaseEgress{

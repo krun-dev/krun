@@ -35,10 +35,11 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 	)`); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_previous_key_credentials WHERE hash IN (
-		SELECT hash FROM krun_previous_key_credentials c WHERE expires_at<=now() OR NOT EXISTS (
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_api_key_credentials WHERE expires_at IS NOT NULL AND (key_id,hash) IN (
+		SELECT key_id,hash FROM krun_api_key_credentials c WHERE expires_at IS NOT NULL
+		AND (expires_at<=now() OR NOT EXISTS (
 			SELECT 1 FROM krun_api_keys k WHERE k.key_id=c.key_id AND NOT k.revoked
-		) ORDER BY expires_at LIMIT 1000
+		)) ORDER BY expires_at LIMIT 1000
 	)`); err != nil {
 		return err
 	}

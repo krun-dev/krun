@@ -30,17 +30,17 @@ sequenceDiagram
     A-->>C: 202 + queued Operation
     A->>V: 在选中成员加载候选 Version（隔离实例 + RPC）
     A->>A: CAS 提交 Version，Operation committed
-    A->>A: 生成 config revision（routes + versions 的不可变投影）
-    A->>S: 写入受影响的 host-hash shard checkpoint 与 compact latest.json
-    W->>A: 增量长轮询 /config/changes?since=...
-    A-->>W: ops batch（version_put / route_upsert / route_delete）
-    W->>A: ack 已应用的 config revision
-    A->>A: 当前所有 serving 成员已 ack -> Operation available（可观测性）
+    A->>A: 更新环境与资源代次，登记配置通知
+    W->>A: 订阅资源，缺失的依赖按需解析
+    A-->>W: 发送资源图与新代次
+    W->>A: 确认应用的资源
+    A->>W: 对已选版本执行 serving 准备探测
+    A->>A: 探测通过，Operation available
 ```
 
-构建和发布都异步处理。Build、源码、Operation、Version、历史、幂等记录和执行者身份都按实体持久化在 PostgreSQL 的 `krun_worker_*` 表中。边缘配置的当前发布头按 route / version 分行保存在 `worker_config_routes` 与 `worker_config_versions`，`worker_config_revisions` 只保存 revision 元数据，增量则是一条 op 一行的 `worker_config_ops`。Runtime ACK 存在独立的 `worker_runtime_acks`，按 Pod 和配置代次记录。未完成的 Build / Operation 行就是持久化工作队列；控制服务重启后扫描恢复。多个控制服务通过行级 CAS 与超时租约竞争不同工作，配置发布通过 `worker_config_head` CAS 线性推进。
+构建和发布都异步处理。Build、源码、Operation、Version、历史、幂等记录和执行者身份都按实体持久化在 PostgreSQL 的 `krun_worker_*` 表中。Runtime 按需读取已订阅的路由、环境和版本。未完成的 Build / Operation 行就是持久化工作队列；控制服务重启后扫描恢复。多个控制服务通过行级 CAS 与超时租约竞争不同工作。
 
-Operation 每次认领递增认领代次。验证期间续租，进度、失败和提交都校验执行者、代次及租约。接管后迟到的验证结果由数据库丢弃。提交后由任意控制面副本观察 ACK。边缘 revision 与当前 serving 池的环境路由在同一数据库快照中核对并固定。资源池变更后重新确认新池的发布目标，随后只为匹配的当前部署记录成功历史。禁用或删除环境会在同一事务中结束尚未确认的发布。
+Operation 每次认领递增认领代次。验证期间续租，进度、失败和提交都校验执行者、代次及租约。接管后迟到的验证结果由数据库丢弃。提交后，控制面固定当前 serving 池的资源代次，并请求 serving 成员准备目标版本。资源池变更后重新确认新池的发布目标，随后只为匹配的当前部署记录成功历史。禁用或删除环境会在同一事务中结束尚未确认的发布。
 
 Kubernetes、S3 和 runtime HTTP 请求均在 IAM 状态事务外进行。执行者的用户状态、AuthVersion、API Key 和当前权限会在执行及提交前重新检查。
 
@@ -173,18 +173,18 @@ URI 路径、query、method、body 保留；网关和入口清除客户端伪造
 
 配置了资产的版本在入口 Worker 内多一层路径决策：`run_worker_first` 命中 → 业务 Worker；否则查资产表（含 `html_handling` 规范化）→ 命中直接返回（ETag/304）；未命中且是导航请求 → 按 `not_found_handling` 返回 `index.html`；其余交给业务 Worker。资产按文件从桶的 `pub/` 前缀懒加载并做进程内 LRU，归档（`v1/` 前缀）始终需要凭证。两个静态域各有一条共享 HTTPRoute，统一由可信入口 Runtime 本地签名读取。
 
-每个 Pod 的 Rust supervisor 管理多个 workerd 执行槽，可动态加载多个业务 Worker。入口通过固定 `PLATFORM` service binding 请求受限内部 API；内部制品接口校验资源权限后返回元数据及限定到不可变制品目录的只读存储授权，runtime 本地计算 S3 SigV4，直连对象存储下载并校验归档与模块 hash。静态资产同样使用目录级授权，不逐文件获取签名 URL。通过 `artifact_storage.credentials` 集中选择 AK/SK 或 STS 模式。凭据只进入可信入口内存，候选验证通过管理请求获得制品只读授权，不允许独立 validator 调用 serving 凭据接口。仅兼容协议 v1 的 STS 配置快照使用限定到本池当前代次的只读授权。当 Version 含 Secret 时，入口再按精确 Version ID 从内部接口取值，核对绑定摘要后仅在 Loader 创建业务 isolate 时注入内存；Secret 不进入对象存储快照、公开 Version JSON 或业务日志。平台的对象存储凭据只由可信入口持有。入口 Worker 的出网白名单使用 workerd 的 `network=(allow=[...])`，**只接受 CIDR**（`host:port` 会在启动时报 `invalid CIDR`），需覆盖对象存储 Service 的 ClusterIP 网段；Pod 级 NetworkPolicy 仍把实际目标钉在对象存储 Pod 的 :9000。Loader key 包含组织、Worker、环境、Version、runtime 版本和构建 profile，使用不可变模块及显式变量。业务 `globalOutbound` 根据 serving 池选择公网出口或关闭，候选始终关闭全局出网。
+每个 Pod 的 Rust supervisor 管理多个 workerd 执行槽，可动态加载多个业务 Worker。入口通过固定 `PLATFORM` service binding 请求受限内部 API；内部制品接口校验资源权限后返回元数据及限定到不可变制品目录的只读存储授权，runtime 本地计算 S3 SigV4，直连对象存储下载并校验归档与模块 hash。静态资产同样使用目录级授权，不逐文件获取签名 URL。通过 `artifact_storage.credentials` 集中选择 AK/SK 或 STS 模式。凭据只进入可信入口内存，候选验证通过管理请求获得制品只读授权，不允许独立 validator 调用 serving 凭据接口。当 Version 含 Secret 时，入口再按精确 Version ID 从内部接口取值，核对绑定摘要后仅在 Loader 创建业务 isolate 时注入内存；Secret 不进入对象存储快照、公开 Version JSON 或业务日志。平台的对象存储凭据只由可信入口持有。入口 Worker 的出网白名单使用 workerd 的 `network=(allow=[...])`，**只接受 CIDR**（`host:port` 会在启动时报 `invalid CIDR`），需覆盖对象存储 Service 的 ClusterIP 网段；Pod 级 NetworkPolicy 仍把实际目标钉在对象存储 Pod 的 :9000。Loader key 包含组织、Worker、环境、Version、runtime 版本和构建 profile，使用不可变模块及显式变量。业务 `globalOutbound` 根据 serving 池选择公网出口或关闭，候选始终关闭全局出网。
 
 serving Pod 在本地按 Version 记录最近一次转发业务请求的时间、当前分钟调用次数和在途调用数。workerd 的本地流式 Tail 事件跟踪调用生命周期，覆盖流式响应、WebSocket、同 isolate 内的入口调用和 `waitUntil()`。管理探针异步触发回收，每轮最多检查 32 个缓存项、尝试回收 4 个。距上次转发满 5 分钟且没有在途工作时，入口通过动态 Worker 的内部入口移除 Loader 缓存项，无需查询控制面。5 分钟是可回收阈值，实际回收时间还取决于探针扫描与在途工作结束时间。路由继续有效，下次请求到该 Pod 时按需冷加载。workerd 不为名为 `test` 的入口发送 Tail 事件，导出该名称的版本跳过平台主动回收。
 
 ### 边缘配置分发
 
-默认使用资源协议 v2。PostgreSQL 主库是配置事实来源，控制面副本只保留可丢弃的有界缓存。
+Runtime 使用资源配置协议。PostgreSQL 主库是配置事实来源，控制面副本只保留可丢弃的有界缓存。
 Host/路径绑定、Worker/环境的发布目标和不可变 Version 分开读取；切换版本只更新目标，
-不会重写所有域名，也不提交全局 revision head 或等待对象存储 checkpoint。
+发布更新环境资源，现有 hostname 绑定继续指向同一环境。
 
 1. **Pod 连接**：Rust supervisor 使用 pool token，通过内部
-   `GET /api/internal/workers/config/v2/watch` 建立一条二进制 WebSocket。多个 workerd 共用该连接。
+   `GET /api/internal/workers/config/watch` 建立一条二进制 WebSocket。多个 workerd 共用该连接。
    hello 携带每次连接随机生成的 256 位 `session_proof`。控制面按 pool 标签从 Kubernetes API
    查找 Pod UID（包含尚未 Ready 的启动中 Pod），再使用独立的 management token 直连该 Pod 的
    `POST /config-session`，核对 UID、pool 和连接凭证后才创建或替换会话；校验失败不改写会话或传播状态。
@@ -232,7 +232,7 @@ Host/路径绑定、Worker/环境的发布目标和不可变 Version 分开读�
 `config_fresh: false` 与 readiness 可承流分开，超过新鲜度期限不会自动停止热服务。
 原凭据租约、资产/响应缓存 TTL 和地址到期时间保持有效约束；已收到的停用、删除和过期继续执行。
 冷路由、新 Pod、缺失的代码/manifest/Secret、凭据到期后的续签可能返回 503。
-v2 不从 S3 checkpoint 恢复冷路由，也不提供离线重启保证。
+冷路由和 Runtime 重启均需要连接控制面。
 指定版本覆盖与 Service binding 的逐请求在线授权仍需控制面；这些调用不会因为已有缓存而跳过授权。
 收到明确配置认证拒绝或新的 epoch 时使旧视图失效；恢复备份后仍需轮换
 [配置代次](../deploy/production/README.md#备份恢复后的配置代次)。
@@ -242,10 +242,8 @@ v2 不从 S3 checkpoint 恢复冷路由，也不提供离线重启保证。
 显式版本覆盖头仅允许当前主/候选版本，仍逐请求在线鉴权；未知或不可用的指定版本不会回退到默认版本。
 `Cloudflare-Workers-Version-Key` 是灰度分桶键，不是精确版本 ID。缓存、Loader 和资产按真实 Version 与作用域隔离。
 
-协议 v1 仅用于过渡或显式 `protocol: 1`，保留原 head/ops/checkpoint 接口；
-检测到最近 15 秒内的旧 ACK 时，控制器独立兼容循环更新旧 feed，不把 checkpoint 放回 v2 发布临界路径。
-v2 的操作目标使用独立的 `resource_generation/resource_epoch/resource_pool` 列，不复用旧 `edge_revision` 游标。
-升级先执行增量数据库迁移，再更新所有控制面，最后更新 Runtime 镜像及其生成配置；新的 serving 准备确认语义在控制面升级完成后适用。
+Operation 通过 `resource_generation`、`resource_epoch` 和 `resource_pool` 记录探测目标。
+迁移到唯一的资源配置协议时，在同一个维护窗口更新控制面和 Runtime。
 Serving 与独立 validator 的入口、权限和候选 Loader 隔离保持一致。
 
 资源池和 Network Profile 来自主 YAML，使用有效 placement 限定路由和内部数据访问；
@@ -287,16 +285,12 @@ header 与该 pool 独立 token，不能只信任 header：
 
 | 方法与路径 | 用途 |
 | --- | --- |
-| `GET /api/internal/workers/config/v2/watch` | v2 Protobuf WebSocket，订阅/解析/恢复/资源 ACK |
-| `GET /api/internal/workers/config/snapshot` | v1 当前代次及紧凑配置 head |
-| `GET /api/internal/workers/config/routes/{host}` | 当前 pool 的单条路由与 Version |
-| `GET /api/internal/workers/config/changes?epoch=&since=&wait=5s` | v1 增量、同代次心跳与重新同步 |
+| `GET /api/internal/workers/config/watch` | Protobuf WebSocket，订阅/解析/恢复/资源 ACK |
 | `GET /api/internal/workers/versions/{id}/assets` | 资产 manifest |
 | `POST /api/internal/workers/versions/{id}/assets/credentials` | 续期本 Version 资产目录的只读授权 |
 | `POST /api/internal/workers/static-assets/{prefix}/{org}/{worker}/{digest}/credentials` | signed 静态域的目录级只读授权 |
 | `GET /api/internal/workers/versions/{id}/secrets` | 精确 Version 的 Secret 值，仅接受 serving runtime token，并校验本池 placement |
 | `GET /api/internal/workers/artifacts/{id}` | 制品元数据与目录级只读授权 |
-| `POST /api/internal/workers/ack` | v1 上报已应用的配置代次和 revision |
 
 构建请求（静态资产随源码包进入，见 [静态资产设计](workers-assets.md)）：
 

@@ -2,14 +2,13 @@ package control
 
 import (
 	"context"
-	"encoding/json"
+
 	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
 	appconfig "github.com/krun-dev/krun/internal/config"
-	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
 func seedPerformanceSites(t *testing.T, s *Store, n int) {
@@ -92,65 +91,6 @@ func TestPostgresScopedSiteReadsAndPagination(t *testing.T) {
 	}
 }
 
-func TestPostgresDeltaPublisherOnlyWritesChangedSite(t *testing.T) {
-	s := postgresTestStore(t)
-	seedPerformanceSites(t, s, 20)
-	ctx := context.Background()
-	config := workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})
-
-	controller := &workerapp.Controller{Service: (&Server{Store: s}).workerApplication(nil), Config: config}
-	rev, err := controller.PublishConfig(ctx)
-	if err != nil || rev != 1 {
-		t.Fatalf("initial delta: %d %v", rev, err)
-	}
-	var before string
-	if err = postgresTestPool(s).QueryRow(ctx, `SELECT xmin::text FROM worker_config_routes WHERE worker_id='site-000004'`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = postgresTestPool(s).Exec(ctx, `UPDATE krun_worker_environments SET enabled=false WHERE worker_id='site-000002'`); err != nil {
-		t.Fatal(err)
-	}
-	rev, err = controller.PublishConfig(ctx)
-	if err != nil || rev != 2 {
-		t.Fatalf("single delta: %d %v", rev, err)
-	}
-	var after string
-	var count int
-	if err = postgresTestPool(s).QueryRow(ctx, `SELECT xmin::text FROM worker_config_routes WHERE worker_id='site-000004'`).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
-	if before != after {
-		t.Fatal("unrelated route was rewritten")
-	}
-	if err = postgresTestPool(s).QueryRow(ctx, `SELECT count(*) FROM worker_config_ops WHERE config_revision=2`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("single-route delta has %d ops: %v", count, err)
-	}
-	dirty, err := s.DirtyWorkers(ctx)
-	if err != nil || len(dirty) != 0 {
-		t.Fatalf("queue not acknowledged: %+v %v", dirty, err)
-	}
-	var route workerConfigRoute
-	row := postgresTestPool(s).QueryRow(ctx, `SELECT host FROM worker_config_routes WHERE worker_id='site-000002'`)
-	if err = row.Scan(&route.Host); err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest("GET", "/api/internal/workers/config/routes/"+route.Host, nil)
-	request.SetPathValue("host", route.Host)
-	request.Header.Set("X-Runtime-Pool", "default")
-	request.Header.Set("Authorization", "Bearer fixture")
-	config.RuntimePools[0].RuntimeToken = "fixture"
-	server := &Server{Store: s, Config: appconfig.Config{Workers: config}}
-	response := httptest.NewRecorder()
-	server.workerRuntimeConfigRoute(response, request)
-	if response.Code != 200 {
-		t.Fatalf("resolve=%d %s", response.Code, response.Body.String())
-	}
-	var snap workerapp.EdgeConfigSnapshot
-	if err = json.Unmarshal(response.Body.Bytes(), &snap); err != nil || len(snap.Routes) != 1 || snap.Routes[0].Enabled {
-		t.Fatalf("resolved stale route: %+v %v", snap, err)
-	}
-}
-
 func TestPostgresWorkQueueRotatesPastFirstHundred(t *testing.T) {
 	s := postgresTestStore(t)
 	ctx := context.Background()
@@ -185,38 +125,6 @@ func TestPostgresWorkQueueRotatesPastFirstHundred(t *testing.T) {
 			t.Fatalf("queue age consumed execution timeout: %v %v", started, err)
 		}
 		break
-	}
-}
-
-func TestPostgresStaleDirtyGenerationCannotPublishOrDropNewerWork(t *testing.T) {
-	s := postgresTestStore(t)
-	seedPerformanceSites(t, s, 2)
-	ctx := context.Background()
-	dirty, err := s.DirtyWorkers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = postgresTestPool(s).Exec(ctx, `UPDATE krun_worker_environments SET enabled=false WHERE worker_id=$1`, dirty[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	_, won, err := s.AppendConfigDelta(ctx, 0, dirty, []workerConfigOp{{Type: "route_delete", Pool: "default", Host: "stale.test"}})
-	if err != nil || won {
-		t.Fatalf("stale projection won=%v err=%v", won, err)
-	}
-	remaining, err := s.DirtyWorkers(ctx)
-	if err != nil || len(remaining) != 2 {
-		t.Fatalf("new mutation was lost: %v %v", remaining, err)
-	}
-	controller := &workerapp.Controller{Service: (&Server{Store: s}).workerApplication(nil), Config: workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})}
-	revision, err := controller.PublishConfig(ctx)
-	if err != nil || revision != 1 {
-		t.Fatal(err)
-	}
-	// A no-op publisher must return the current head, never its stale expected
-	// head, or an operation could accept an ack that predates its publication.
-	revision, won, err = s.AppendConfigDelta(ctx, 0, nil, nil)
-	if err != nil || !won || revision != 1 {
-		t.Fatalf("no-op returned stale acknowledgement target: %d %v %v", revision, won, err)
 	}
 }
 

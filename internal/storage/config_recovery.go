@@ -39,9 +39,9 @@ func RotateConfigEpoch(ctx context.Context, dsn string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM worker_runtime_acks;
-		UPDATE worker_config_checkpoints SET published_revision=0 WHERE published_revision<>0;
-		UPDATE krun_worker_operations SET edge_revision=0,edge_pool='' WHERE state='committed' AND edge_revision<>0`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM worker_runtime_resource_acks;
+		DELETE FROM worker_runtime_sessions;
+		UPDATE krun_worker_operations SET resource_generation=0,resource_epoch='',resource_pool='' WHERE state='committed' AND resource_generation<>0`); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(ctx); err != nil {

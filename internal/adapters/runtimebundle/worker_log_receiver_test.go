@@ -10,7 +10,7 @@ import (
 func TestWorkerLogReceiverServingOnlyAndSecretReference(t *testing.T) {
 	workers := &config.WorkersConfig{
 		WorkerLogReceiver: &config.WorkerLogReceiverConfig{Address: "logs.example.svc:8080", SecretName: "log-auth"},
-		ArtifactStorage:   config.WorkerArtifactStorageConfig{ConfigBaseURL: "https://artifacts.example.com/config"},
+		ArtifactStorage:   config.WorkerArtifactStorageConfig{},
 	}
 	pool := config.WorkerRuntimePool{ID: "office", RuntimeService: "runtime-office", Deployment: &config.RuntimePoolDeployment{SecretName: "runtime-auth"}}
 	serving, err := Render(workers, pool, "control.example:8080", nil, false)
@@ -29,7 +29,7 @@ func TestWorkerLogReceiverServingOnlyAndSecretReference(t *testing.T) {
 	if strings.Contains(validator, "LOG_RECEIVER") || strings.Contains(validator, "/worker-log/token") {
 		t.Fatal("validator must not receive log credentials")
 	}
-	volumes, mounts := poolVolumes(pool, "runtime-config", true, workers.WorkerLogReceiver)
+	volumes, mounts := poolVolumes(pool, "runtime-config", workers.WorkerLogReceiver)
 	volume := volumes[len(volumes)-1].(map[string]any)
 	secret := volume["secret"].(map[string]any)
 	if secret["secretName"] != "log-auth" {
@@ -52,7 +52,7 @@ func TestWorkerLogReceiverServingOnlyAndSecretReference(t *testing.T) {
 func TestWorkerLogOTLPServingOnly(t *testing.T) {
 	workers := &config.WorkersConfig{
 		WorkerLogOTLPAddress: "vlinsert.example.svc:9428",
-		ArtifactStorage:      config.WorkerArtifactStorageConfig{ConfigBaseURL: "https://artifacts.example.com/config"},
+		ArtifactStorage:      config.WorkerArtifactStorageConfig{},
 	}
 	pool := config.WorkerRuntimePool{ID: "office", RuntimeService: "runtime-office"}
 	for _, validator := range []bool{false, true} {

@@ -304,8 +304,8 @@ func TestPinnedDeploymentRoutesKeepTheirVersion(t *testing.T) {
 		env.Version = newVersion.ID
 		service.Environments["production"] = env
 		st.Workers.Workers["svc-a"] = service
-		projection := workerapp.EdgeConfigFromState(st, server.Config.Workers)
-		for _, route := range projection.Routes {
+		projection := workerapp.RuntimeBindingsFromState(st, server.Config.Workers)
+		for _, route := range projection {
 			if strings.Contains(route.Host, workerapp.DeploymentEnvironment(old.ID)) {
 				oldHost = route.Host
 				if route.Version != active.ID {
@@ -318,8 +318,8 @@ func TestPinnedDeploymentRoutesKeepTheirVersion(t *testing.T) {
 		}
 		delete(service.Environments, "production")
 		st.Workers.Workers["svc-a"] = service
-		projection = workerapp.EdgeConfigFromState(st, server.Config.Workers)
-		for _, route := range projection.Routes {
+		projection = workerapp.RuntimeBindingsFromState(st, server.Config.Workers)
+		for _, route := range projection {
 			if route.Host == oldHost {
 				t.Fatal("deleted target still routable")
 			}

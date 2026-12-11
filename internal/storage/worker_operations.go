@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/krun-dev/krun/internal/domain"
 )
 
 const workerClaimLease = "60 seconds"
@@ -136,7 +135,7 @@ func (s *Store) CommitOperation(ctx context.Context, claim OperationClaim, reten
 	// Steps 0-2 (artifact, candidate, commit) are finished by the time the
 	// version is durable; step 3 waits for the serving confirmation policy.
 	_, err = tx.Exec(ctx, `UPDATE krun_worker_operations
-		SET state='committed', error='', deployment_revision=$2, edge_revision=0, edge_pool='', finished_at=NULL,
+		SET state='committed', error='', deployment_revision=$2, resource_generation=0, resource_pool='', resource_epoch='', finished_at=NULL,
 		    reconcile_after=now()+interval '2 seconds',
 		    steps = (SELECT COALESCE(jsonb_agg(
 		        CASE step->>'name'
@@ -153,9 +152,8 @@ func (s *Store) CommitOperation(ctx context.Context, claim OperationClaim, reten
 	return true, tx.Commit(ctx)
 }
 
-// confirmOperation records convergence once every serving Pod has acked the
-// edge revision. It also appends the version history entry.
-func (s *Store) ConfirmOperation(ctx context.Context, id, pool string, target domain.EdgeConfigCursor, resourceProtocol ...bool) error {
+// ConfirmOperation records convergence after a successful serving probe and appends the version history entry.
+func (s *Store) ConfirmOperation(ctx context.Context, id, pool string, target RuntimeOperationTarget) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -168,25 +166,16 @@ func (s *Store) ConfirmOperation(ctx context.Context, id, pool string, target do
 	if epoch != target.Epoch {
 		return nil
 	}
-	edgeRevision := target.Revision
-	targetCondition := "edge_pool=$2 AND edge_revision=$3 AND edge_revision>0"
-	targetArgs := []any{id, pool, edgeRevision}
-	environmentCondition := "o.edge_pool=$2 AND o.edge_revision=$3 AND o.edge_revision>0"
-	if len(resourceProtocol) > 0 && resourceProtocol[0] {
-		targetCondition = "resource_pool=$2 AND resource_generation=$3 AND resource_generation>0 AND resource_epoch=$4"
-		environmentCondition = "o.resource_pool=$2 AND o.resource_generation=$3 AND o.resource_generation>0 AND o.resource_epoch=$4"
-		targetArgs = append(targetArgs, target.Epoch)
-	}
 	// Acquire the environment row before the committed operation row, matching
 	// the order in which a replacement commit locks these two rows.
 	tag, err := tx.Exec(ctx, `UPDATE krun_worker_environments e
 		SET confirmed_version_id=o.version_id, updated_at=now()
 		FROM krun_worker_operations o
-		WHERE o.operation_id=$1 AND o.state='committed' AND `+environmentCondition+`
+		WHERE o.operation_id=$1 AND o.state='committed' AND o.resource_pool=$2 AND o.resource_generation=$3 AND o.resource_generation>0 AND o.resource_epoch=$4
 			AND e.worker_id=o.worker_id AND e.env_name=o.env_name AND e.enabled
 			AND e.deployment_revision=o.deployment_revision AND e.version_id=o.version_id
 			AND e.candidate_version_id=o.candidate_version_id AND e.candidate_weight=o.candidate_weight
-			AND `+activeOperationPool, targetArgs...)
+			AND `+activeOperationPool, id, pool, target.Generation, target.Epoch)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -202,7 +191,7 @@ func (s *Store) ConfirmOperation(ctx context.Context, id, pool string, target do
 	tag, err = tx.Exec(ctx, `UPDATE krun_worker_operations
 		SET state='available', error='', finished_at=now(),
 		    steps = jsonb_set(steps, '{3,state}', '"done"')
-		WHERE operation_id=$1 AND state='committed' AND `+targetCondition, targetArgs...)
+		WHERE operation_id=$1 AND state='committed' AND resource_pool=$2 AND resource_generation=$3 AND resource_generation>0 AND resource_epoch=$4`, id, pool, target.Generation, target.Epoch)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -229,44 +218,6 @@ const activeOperationPool = `EXISTS (
 	WHERE p.worker_id=o.worker_id AND p.org_id=o.org_id AND p.pool_id=$2 AND p.role='primary' AND p.state='active'
 )`
 
-// PinOperationEdgeRevision reads the head and verifies the worker projection
-// in the same database snapshot. A concurrent publisher can clear the dirty
-// row, so a head obtained before publication is not evidence of convergence.
-// Each serving pool needs its own target because ACKs use the global cursor.
-func (s *Store) PinOperationEdgeRevision(ctx context.Context, id, pool string) (int64, error) {
-	var stored int64
-	err := s.pool.QueryRow(ctx, `UPDATE krun_worker_operations o SET edge_revision=m.value::bigint,edge_pool=$2
-		FROM krun_meta m, krun_worker_environments e
-		WHERE o.operation_id=$1 AND o.state='committed' AND (o.edge_revision=0 OR o.edge_pool<>$2)
-			AND m.key='worker_config_head'
-			AND e.worker_id=o.worker_id AND e.env_name=o.env_name AND e.enabled
-			AND e.deployment_revision=o.deployment_revision AND e.version_id=o.version_id
-			AND e.candidate_version_id=o.candidate_version_id AND e.candidate_weight=o.candidate_weight
-			AND `+activeOperationPool+`
-			AND NOT EXISTS (SELECT 1 FROM worker_config_dirty d WHERE d.worker_id=o.worker_id)
-			AND EXISTS (
-				SELECT 1 FROM worker_config_routes r
-				JOIN worker_config_versions v ON v.version_id=r.version_id AND v.pool=r.pool
-				WHERE r.worker_id=o.worker_id AND r.version_id=o.version_id AND r.pool=$2
-					AND r.candidate_version_id=o.candidate_version_id AND r.candidate_weight=o.candidate_weight
-					AND r.enabled AND r.expires_at IS NULL
-			)
-		RETURNING o.edge_revision`, id, pool).Scan(&stored)
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return stored, err
-	}
-	err = s.pool.QueryRow(ctx, `SELECT o.edge_revision FROM krun_worker_operations o
-		WHERE o.operation_id=$1 AND o.state='committed' AND o.edge_pool=$2
-			AND `+activeOperationPool, id, pool).Scan(&stored)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return stored, nil
-}
-
 func (s *Store) ScheduleCommittedOperation(ctx context.Context, id string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations SET reconcile_after=now()+interval '2 seconds'
 		WHERE operation_id=$1 AND state='committed' AND reconcile_after<=now()`, id)
@@ -274,12 +225,6 @@ func (s *Store) ScheduleCommittedOperation(ctx context.Context, id string) (bool
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
-}
-
-func (s *Store) NoteCommittedOperation(ctx context.Context, id string, edgeRevision int64, message string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations SET error=$2
-		WHERE operation_id=$1 AND state='committed' AND edge_revision=$3`, id, message, edgeRevision)
-	return err
 }
 
 func supersedeEnvironmentOperations(ctx context.Context, tx pgx.Tx, worker, environment, message string) error {
@@ -311,7 +256,7 @@ func (s *Store) FailClaimedOperation(ctx context.Context, claim OperationClaim, 
 
 // CommitVersionURL publishes only the validated immutable upload. It doesn't
 // update the deployment revision, traffic weights, or environment bindings.
-func (s *Store) CommitVersionURL(ctx context.Context, claim OperationClaim, prepareServing ...bool) (bool, error) {
+func (s *Store) CommitVersionURL(ctx context.Context, claim OperationClaim) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -359,16 +304,13 @@ func (s *Store) CommitVersionURL(ctx context.Context, claim OperationClaim, prep
 		_ = tx.Rollback(ctx)
 		return false, s.FailClaimedOperation(ctx, claim, "Version or environment unavailable")
 	}
-	preparing := len(prepareServing) > 0 && prepareServing[0]
-	if _, err = tx.Exec(ctx, `UPDATE krun_worker_operations SET state=CASE WHEN $2 THEN 'committed' ELSE 'available' END,
-        finished_at=CASE WHEN $2 THEN NULL ELSE now() END,error='',
-		steps=(SELECT jsonb_agg(jsonb_set(step, '{state}',CASE WHEN $2 AND step->>'name'='synchronize' THEN '"running"'::jsonb ELSE '"done"'::jsonb END)) FROM jsonb_array_elements(steps) AS step)
-		WHERE operation_id=$1`, claim.id, preparing); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE krun_worker_operations SET state='committed',finished_at=NULL,error='',
+		steps=(SELECT jsonb_agg(jsonb_set(step, '{state}',CASE WHEN step->>'name'='synchronize' THEN '"running"'::jsonb ELSE '"done"'::jsonb END)) FROM jsonb_array_elements(steps) AS step)
+		WHERE operation_id=$1`, claim.id); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	s.SignalConfig()
 	return true, nil
 }

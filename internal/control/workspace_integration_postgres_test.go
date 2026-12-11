@@ -332,8 +332,8 @@ func TestWorkspaceMoveKeepsPublishedWorkerAndFencesOldWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := workerapp.EdgeConfigFromState(snapshot, s.Config.Workers)
-		if len(result.Routes) == 0 || result.Versions[version.ID].ID != version.ID {
+		result := workerapp.RuntimeBindingsFromState(snapshot, s.Config.Workers)
+		if len(result) == 0 {
 			t.Fatalf("missing live Worker projection: %+v", result)
 		}
 		current, stored, err := store.RuntimeVersion(ctx, version.ID, pool)

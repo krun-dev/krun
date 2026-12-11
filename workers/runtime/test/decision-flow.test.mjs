@@ -1,3 +1,4 @@
+import { configHead, configBundle } from "./config-coordinator-fixture.mjs";
 import { fixtureRead, readObjectURL } from "./read-grant.mjs";
 // Executes the real workers/runtime/entry.js decision flow in Node with stubbed
 // bindings (PLATFORM, LOADER, fetch). Not a substitute for kind e2e, but it runs
@@ -106,18 +107,9 @@ const config = {
   html_handling: "auto-trailing-slash",
 };
 const downloads = [];
-const configObjects = new Map();
 const artifactObjects = new Map();
 globalThis.fetch = async (url) => {
   const raw = readObjectURL(url instanceof Request ? url.url : String(url)).href;
-  if (raw.startsWith("http://config.test/")) {
-    const key = raw.replace("http://config.test/", "");
-    downloads.push("config:" + key);
-    if (!configObjects.has(key)) {
-      return new Response("missing", { status: 404 });
-    }
-    return new Response(configObjects.get(key), { status: 200 });
-  }
   if (raw.startsWith("http://artifacts.test/")) {
     const key = raw.replace("http://artifacts.test/", "");
     if (!artifactObjects.has(key)) {
@@ -140,8 +132,7 @@ globalThis.fetch = async (url) => {
   });
 };
 function platformFor(manifestConfig, fileList, rel, options = {}) {
-  const changes = options.changes || [];
-  let route = {
+  const route = {
     host: "w-test.workers.test",
     path: "/",
     enabled: true,
@@ -149,57 +140,47 @@ function platformFor(manifestConfig, fileList, rel, options = {}) {
     ...(options.expires ? { expires_at: options.expires } : {}),
     ...options.route,
   };
-  let revision = options.revision || 1;
   const versions = new Map([[rel.id, rel], ...Object.entries(options.versions || {})]);
+  const coordinator = {
+    async fetch(url, init) {
+      const path = new URL(url).pathname;
+      if (path === "/config/head") {
+        return Response.json(configHead());
+      }
+      const host = init.headers["x-krun-host"] ?? route.host;
+      const requestPath = init.headers["x-krun-path"] ?? "/";
+      const override = path === "/config/resolve" ? options.routeLookup?.() : null;
+      const candidate = path === "/config/resolve" ? options.currentRoute?.() : null;
+      let selected = override?.route ?? candidate ?? route;
+      if (options.managedRoutes) {
+        if (/%(?:2f|5c)/i.test(requestPath)) return new Response(null, { status: 400 });
+        selected =
+          options.managedRoutes.find(
+            (item) => item.match === "exact" && item.path === requestPath,
+          ) ??
+          options.managedRoutes
+            .filter(
+              (item) =>
+                item.match === "prefix" &&
+                (item.path === "/" ||
+                  requestPath === item.path ||
+                  requestPath.startsWith(item.path + "/")),
+            )
+            .sort((a, b) => b.path.length - a.path.length)[0];
+        if (!selected) return new Response(null, { status: 404 });
+      }
+      return Response.json(
+        configBundle({ ...selected, host }, override?.versions ?? Object.fromEntries(versions)),
+      );
+    },
+  };
   return {
+    coordinator,
     async fetch(request) {
       const url = new URL(request.url);
       const path = url.pathname.replace("/api/internal/workers", "");
-      if (path === "/config/snapshot") {
-        return Response.json({
-          pool: "default",
-          config_epoch: fixtureConfigEpoch,
-          config_revision: revision,
-          lazy_routes: true,
-          routes: [],
-          versions: {},
-        });
-      }
-      if (path.startsWith("/config/routes/")) {
-        const override = options.routeLookup?.();
-        return Response.json({
-          pool: "default",
-          config_epoch: fixtureConfigEpoch,
-          config_revision: revision,
-          routes: options.managedRoutes ? [] : [override?.route ?? route],
-          managed_routes: options.managedRoutes,
-          versions: override?.versions ?? Object.fromEntries(versions),
-        });
-      }
-      if (path.startsWith("/config/changes")) {
-        if (changes.length) {
-          const batch = changes.shift();
-          revision = batch.to;
-          for (const op of batch.ops) {
-            if (op.type === "version_put") {
-              versions.set(op.version.id, op.version);
-            }
-            if (op.type === "route_upsert") {
-              route = op.route;
-            }
-          }
-          return Response.json({ ...batch, config_epoch: fixtureConfigEpoch });
-        }
-        return new Response(null, {
-          status: 204,
-          headers: { "x-krun-config-epoch": fixtureConfigEpoch },
-        });
-      }
       if (path === "/version-overrides/authorize") {
         return options.authorizeOverride(await request.json());
-      }
-      if (path === "/ack") {
-        return Response.json({ ok: true });
       }
       if (path === "/versions/" + rel.id + "/hyperdrive-direct" && options.hyperdrive) {
         return Response.json(options.hyperdrive);
@@ -237,6 +218,7 @@ function makeEnv(manifestConfig, fileList, relId = version.id, options = {}) {
     ASSETS_CACHE_MAX: "1048576",
     PLATFORM: platformFor(manifestConfig, fileList, rel, options),
   };
+  env.POOL_COORDINATOR = env.PLATFORM.coordinator;
   let loaded;
   env.LOADER = {
     get(key, factory) {
@@ -723,533 +705,13 @@ await check("non-navigation miss without SPA config goes to the worker", async (
   assert.equal(r.status, 200);
   assert.equal((await r.json()).worker, true);
 });
-await check("incremental op switches the route without a snapshot refetch", async () => {
-  const plain = { ...version, id: "rel_plain" };
-  const changes = [
-    {
-      from: 1,
-      to: 2,
-      ops: [
-        { type: "version_put", version: plain },
-        {
-          type: "route_upsert",
-          host: "w-test.workers.test",
-          route: { host: "w-test.workers.test", path: "/", enabled: true, version: "rel_plain" },
-        },
-      ],
-    },
-  ];
-  const incEnv = makeEnv(null, [], version.id, { changes });
-  const incEntry = await freshEntry();
-  const inc = new incEntry.Private(incEnv, {});
-  let switched = false;
-  for (let i = 0; i < 60; i++) {
-    const r = await call(inc, "/");
-    if (r.headers.get("x-krun-version") === "rel_plain") {
-      assert.equal((await r.json()).worker, true);
-      switched = true;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.ok(switched, "route never switched to rel_plain");
-  const samples = await (await call(new incEntry.Metrics(incEnv, {}), "/metrics")).text();
-  assert.match(
-    samples,
-    /^krun_worker_version_requests_total\{[^}]*version_id="rel_test",outcome="non_5xx"\} [1-9][0-9]*$/m,
-  );
-  assert.match(
-    samples,
-    /^krun_worker_version_requests_total\{[^}]*version_id="rel_plain",outcome="non_5xx"\} 1$/m,
-  );
-});
-await check(
-  "bootstrap reads a compact head without downloading a whole-pool snapshot",
-  async () => {
-    const relId = "rel_oss";
-    configObjects.set(
-      "latest.json",
-      encoder.encode(
-        JSON.stringify({
-          config_epoch: fixtureConfigEpoch,
-          config_revision: 7,
-          lazy_routes: true,
-          snapshot: "",
-          ops_floor: 1,
-        }),
-      ),
-    );
-    const env = makeEnv(null, [], relId);
-    env.CONFIG_BASE = "http://config.test";
-    const module = await freshEntry();
-    const handler = new module.Private(env, {});
-    const response = await call(handler, "/");
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).worker, true);
-    assert.equal(response.headers.get("x-krun-version"), relId);
-    assert(!downloads.includes("config:latest.json"));
-    assert(!downloads.some((key) => key.startsWith("config:snapshots/")));
-  },
-);
-await check("STS checkpoint fallback signs with the pool session", async () => {
-  const env = makeEnv(null, []);
-  const prefix = "objects/private/config/pools/default/epochs/" + fixtureConfigEpoch + "/";
-  env.CONFIG_BASE = "http://config.test/private/config/pools/default";
-  env.CONFIG_STORAGE_STS = "1";
-  const shard = (await digest("w-test.workers.test")).slice(0, 2);
-  const snapshot = "shards/" + shard + "/1.json.gz";
-  const latest = "shards/" + shard + "/latest.json";
-  const raw = gzipSync(
-    JSON.stringify({
-      pool: "default",
-      config_epoch: fixtureConfigEpoch,
-      config_revision: 1,
-      routes: [{ host: "w-test.workers.test", path: "/", enabled: true, version: version.id }],
-      versions: { [version.id]: version },
-    }),
-  );
-  configObjects.set(prefix.slice("objects/".length) + snapshot, raw);
-  configObjects.set(
-    prefix.slice("objects/".length) + latest,
-    JSON.stringify({
-      config_epoch: fixtureConfigEpoch,
-      config_revision: 1,
-      snapshot,
-      sha256: await digest(raw),
-    }),
-  );
-
-  const platformFetch = env.PLATFORM.fetch;
-  env.PLATFORM.fetch = async (request) => {
-    const url = new URL(request.url);
-    if (url.pathname.endsWith("/config/credentials")) {
-      assert.equal(request.method, "POST");
-      assert.equal(url.searchParams.get("epoch"), fixtureConfigEpoch);
-      return Response.json({
-        ...fixtureRead("http://config.test/index.html").storage,
-        prefix,
-      });
-    }
-    if (url.pathname.includes("/config/routes/")) {
-      return new Response(null, { status: 503 });
-    }
-    return platformFetch(request);
-  };
-
-  const originalFetch = globalThis.fetch;
-  const signedReads = [];
-  globalThis.fetch = async (input) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.hostname === "config.test") {
-      assert.equal(url.searchParams.get("X-Amz-Security-Token"), "fixture-session");
-      assert.ok(url.searchParams.has("X-Amz-Signature"));
-      signedReads.push(url.pathname);
-    }
-    return originalFetch(input);
-  };
-  try {
-    const mod = await freshEntry();
-    const response = await call(new mod.Private(env, {}), "/");
-    assert.equal(response.status, 200);
-    assert.deepEqual(signedReads, [
-      "/runtime-fixture/" + prefix + latest,
-      "/runtime-fixture/" + prefix + snapshot,
-    ]);
-  } finally {
-    globalThis.fetch = originalFetch;
-    configObjects.delete(prefix.slice("objects/".length) + latest);
-    configObjects.delete(prefix.slice("objects/".length) + snapshot);
-  }
-});
-for (const pool of [undefined, "internal-a", "office-a", "public-a"]) {
-  await check(`cold bootstrap requires the control plane for ${pool || "default"}`, async () => {
-    configObjects.set(
-      "latest.json",
-      encoder.encode(
-        JSON.stringify({ config_epoch: fixtureConfigEpoch, config_revision: 7, lazy_routes: true }),
-      ),
-    );
-    const env = makeEnv(null, []);
-    env.CONFIG_BASE = "http://config.test";
-    env.RUNTIME_POOL = pool;
-    let snapshotCalls = 0;
-    env.PLATFORM = {
-      async fetch(request) {
-        if (new URL(request.url).pathname.endsWith("/config/snapshot")) {
-          snapshotCalls++;
-        }
-        return new Response("unavailable", { status: 503 });
-      },
-    };
-    const module = await freshEntry();
-    const response = await new module.Management(env, {}).fetch(new Request("http://pod/ready"));
-    assert.equal(response.status, 503);
-    assert.equal(snapshotCalls, 1);
-  });
-}
-await check("configuration metrics distinguish applied revision from accepted ACK", async () => {
-  const env = makeEnv(null, []);
-  const platform = env.PLATFORM.fetch;
-  let nextPoll;
-  let releasePoll;
-  env.PLATFORM.fetch = async (request) => {
-    if (new URL(request.url).pathname.endsWith("/config/changes")) {
-      return new Promise((resolve) => {
-        releasePoll = resolve;
-        nextPoll();
-      });
-    }
-    return platform(request);
-  };
-  const poll = () => new Promise((resolve) => (nextPoll = resolve));
+await check("cold bootstrap requires the configuration agent", async () => {
   const mod = await freshEntry();
-  const metrics = new mod.Metrics(env, {});
-  const read = async () => (await call(metrics, "/metrics")).text();
-  assert.match(await read(), /^krun_runtime_config_converged 0$/m);
+  const env = makeEnv(config, fileList);
+  env.POOL_COORDINATOR.fetch = async () => new Response(null, { status: 503 });
+  assert.equal((await call(new mod.Private(env, {}), "/")).status, 503);
+});
 
-  const firstPoll = poll();
-  assert.equal((await call(new mod.Management(env, {}), "/ready")).status, 200);
-  await firstPoll;
-  const synchronized = await read();
-  assert.match(synchronized, /^krun_runtime_config_ack_current 1$/m);
-  assert.match(synchronized, /^krun_runtime_config_converged 1$/m);
-
-  const secondPoll = poll();
-  releasePoll(
-    Response.json({
-      config_epoch: fixtureConfigEpoch,
-      config_head_revision: 4,
-      from: 1,
-      to: 2,
-      ops: [],
-    }),
-  );
-  await secondPoll;
-  const catchingUp = await read();
-  assert.match(catchingUp, /^krun_runtime_config_fresh 1$/m);
-  assert.match(catchingUp, /^krun_runtime_config_revision_lag 2$/m);
-  assert.match(catchingUp, /^krun_runtime_config_converged 0$/m);
-
-  const thirdPoll = poll();
-  releasePoll(
-    Response.json({
-      config_epoch: fixtureConfigEpoch,
-      config_head_revision: 4,
-      from: 2,
-      to: 4,
-      ops: [],
-    }),
-  );
-  await thirdPoll;
-  const awaitingACK = await read();
-  assert.match(awaitingACK, /^krun_runtime_config_revision_lag 0$/m);
-  assert.match(awaitingACK, /^krun_runtime_config_ack_current 0$/m);
-  assert.match(awaitingACK, /^krun_runtime_config_converged 0$/m);
-});
-await check("warm traffic survives a prolonged outage while config metrics go stale", async () => {
-  const env = makeEnv(null, []);
-  const original = env.PLATFORM.fetch;
-  let connected = true;
-  const binding = { version_id: version.id, binding: "BUCKET", bucket_id: "bucket-test" };
-  const grant = { ...fixtureRead("http://assets.test/index.html").storage, ...binding };
-  env.PLATFORM.fetch = async (request) => {
-    if (!connected) {
-      return new Response("unavailable", { status: 503 });
-    }
-    if (new URL(request.url).pathname.endsWith("/bindings/BUCKET/credentials")) {
-      return Response.json(grant);
-    }
-    return original(request);
-  };
-
-  const mod = await freshEntry();
-  const handler = new mod.Private(env, {});
-  assert.equal((await call(handler, "/")).status, 200);
-  const signer = new mod.VersionStorage(env, {
-    props: { ...binding, config_epoch: fixtureConfigEpoch },
-  });
-  assert.equal((await signer.sign("head", "fixture.txt")).method, "HEAD");
-  connected = false;
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const originalNow = performance.now;
-  const disconnectedAt = performance.now();
-  try {
-    performance.now = () => disconnectedAt + 59000;
-    assert.equal((await call(handler, "/")).status, 200);
-    performance.now = () => disconnectedAt + 3_600_000;
-    assert.equal((await call(handler, "/")).status, 200);
-    const ready = await call(new mod.Management(env, {}), "/ready");
-    assert.equal(ready.status, 200);
-    assert.equal((await ready.json()).config_fresh, false);
-    assert.equal((await signer.sign("head", "fixture.txt")).method, "HEAD");
-    const previousEpochSigner = new mod.VersionStorage(env, {
-      props: { ...binding, config_epoch: "c".repeat(32) },
-    });
-    await assert.rejects(
-      previousEpochSigner.sign("head", "fixture.txt"),
-      /configuration epoch changed/,
-    );
-    const wallClock = Date.now;
-    try {
-      Date.now = () => Date.parse(grant.lease_until) + 1000;
-      await assert.rejects(signer.sign("head", "fixture.txt"), /platform 503/);
-    } finally {
-      Date.now = wallClock;
-    }
-    const metrics = await (await call(new mod.Metrics(env, {}), "/metrics")).text();
-    assert.match(metrics, /^krun_runtime_config_fresh 0$/m);
-    assert.match(metrics, /^krun_runtime_config_converged 0$/m);
-  } finally {
-    performance.now = originalNow;
-  }
-});
-await check("a definitive control-plane denial fences warm routes", async () => {
-  const env = makeEnv(null, []);
-  const mod = await freshEntry();
-  const handler = new mod.Private(env, {});
-  assert.equal((await call(handler, "/")).status, 200);
-  env.PLATFORM.fetch = async () => new Response("forbidden", { status: 403 });
-  assert.equal((await handler.fetch(new Request("http://uncached.workers.test/"))).status, 503);
-  assert.equal((await call(handler, "/")).status, 503);
-  assert.equal((await call(new mod.Management(env, {}), "/ready")).status, 503);
-});
-for (const endpoint of ["/config/changes", "/ack"]) {
-  for (const status of [401, 403]) {
-    await check(`${endpoint} ${status} fences cached traffic without a cold lookup`, async () => {
-      const env = makeEnv(null, []);
-      const platform = env.PLATFORM.fetch;
-      let release;
-      let entered;
-      let denied = false;
-      const pending = new Promise((resolve) => (entered = resolve));
-      env.PLATFORM.fetch = async (request) => {
-        if (denied) {
-          return new Response(null, { status });
-        }
-        if (new URL(request.url).pathname.endsWith(endpoint)) {
-          entered();
-          return new Promise((resolve) => (release = resolve));
-        }
-        return platform(request);
-      };
-      const mod = await freshEntry();
-      const handler = new mod.Private(env, {});
-      assert.equal((await call(handler, "/")).status, 200);
-      await pending;
-      denied = true;
-      release(new Response(null, { status }));
-      let response;
-      for (let i = 0; i < 50; i++) {
-        response = await call(handler, "/");
-        if (response.status === 503) {
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-      assert.equal(response.status, 503);
-      assert.equal((await call(new mod.Management(env, {}), "/ready")).status, 503);
-    });
-  }
-}
-await check("recovery applies a disable and the restriction survives another outage", async () => {
-  const env = makeEnv(null, []);
-  const platform = env.PLATFORM.fetch;
-  let release;
-  let entered;
-  let applied;
-  let polls = 0;
-  const pending = new Promise((resolve) => (entered = resolve));
-  const recovered = new Promise((resolve) => (applied = resolve));
-  env.PLATFORM.fetch = async (request) => {
-    if (new URL(request.url).pathname.endsWith("/config/changes")) {
-      polls++;
-      if (polls === 1) {
-        entered();
-        return new Promise((resolve) => (release = resolve));
-      }
-      applied();
-      return new Promise(() => {});
-    }
-    return platform(request);
-  };
-  const mod = await freshEntry();
-  const handler = new mod.Private(env, {});
-  assert.equal((await call(handler, "/")).status, 200);
-  await pending;
-  const originalNow = performance.now;
-  let now = performance.now() + 3_600_000;
-  try {
-    performance.now = () => now;
-    assert.equal((await call(handler, "/")).status, 200);
-    release(
-      Response.json({
-        config_epoch: fixtureConfigEpoch,
-        config_head_revision: 2,
-        from: 1,
-        to: 2,
-        ops: [
-          {
-            type: "route_upsert",
-            host: "w-test.workers.test",
-            route: { host: "w-test.workers.test", version: version.id, enabled: false },
-          },
-        ],
-      }),
-    );
-    await recovered;
-    assert.equal((await call(handler, "/")).status, 410);
-    now += 3_600_000;
-    assert.equal((await call(handler, "/")).status, 410);
-    const ready = await call(new mod.Management(env, {}), "/ready");
-    assert.equal(ready.status, 200);
-    assert.equal((await ready.json()).config_fresh, false);
-  } finally {
-    performance.now = originalNow;
-  }
-});
-await check("a cached deployment still expires during a control-plane outage", async () => {
-  const expires = new Date(Date.now() + 60_000).toISOString();
-  const env = makeEnv(null, [], version.id, { expires });
-  const mod = await freshEntry();
-  const handler = new mod.Private(env, {});
-  assert.equal((await call(handler, "/")).status, 200);
-  env.PLATFORM.fetch = async () => new Response(null, { status: 503 });
-  const originalNow = Date.now;
-  try {
-    Date.now = () => Date.parse(expires) + 1;
-    assert.equal((await call(handler, "/")).status, 410);
-  } finally {
-    Date.now = originalNow;
-  }
-});
-await check("a route miss in a new epoch fences pending traffic and static grants", async () => {
-  const env = makeEnv(null, []);
-  const platform = env.PLATFORM.fetch;
-  const nextEpoch = "b".repeat(32);
-  env.STATIC_DOMAINS = JSON.stringify({ "static.workers.test": "pub" });
-  let epoch = fixtureConfigEpoch;
-  let enteredManifest;
-  let releaseManifest;
-  const manifestStarted = new Promise((resolve) => (enteredManifest = resolve));
-  const manifestBlocked = new Promise((resolve) => (releaseManifest = resolve));
-  env.PLATFORM.fetch = async (request) => {
-    const { pathname, searchParams } = new URL(request.url);
-    if (pathname.endsWith("/config/snapshot")) {
-      return Response.json({
-        pool: "default",
-        config_epoch: epoch,
-        config_revision: 1,
-        lazy_routes: true,
-      });
-    }
-    if (pathname.endsWith("/config/changes")) {
-      return new Response(null, {
-        status: 204,
-        headers: { "x-krun-config-epoch": searchParams.get("epoch") },
-      });
-    }
-    if (pathname.endsWith("/config/routes/removed.workers.test")) {
-      return new Response(null, {
-        status: 404,
-        headers: { "x-krun-config-epoch": epoch, "x-krun-config-revision": "1" },
-      });
-    }
-    if (pathname.includes("/static-assets/")) {
-      return epoch === fixtureConfigEpoch
-        ? Response.json(fixtureRead("http://assets.test/index.html").storage)
-        : new Response(null, { status: 404 });
-    }
-    if (pathname.endsWith("/assets")) {
-      enteredManifest();
-      await manifestBlocked;
-    }
-    return platform(request);
-  };
-
-  const mod = await freshEntry();
-  const handler = new mod.Private(env, {});
-  const staticURL = "http://static.workers.test/org/svc/" + "a".repeat(64) + "/index.html";
-  const removedURL = "http://removed.workers.test/";
-  assert.equal((await handler.fetch(new Request(staticURL))).status, 200);
-  const pending = call(handler, "/");
-  await manifestStarted;
-  epoch = nextEpoch;
-  try {
-    assert.equal((await handler.fetch(new Request(removedURL))).status, 503);
-    const ready = await call(new mod.Management(env, {}), "/ready");
-    assert.equal((await ready.json()).config_epoch, nextEpoch);
-    assert.equal((await handler.fetch(new Request(removedURL))).status, 404);
-    assert.equal((await handler.fetch(new Request(staticURL))).status, 404);
-  } finally {
-    releaseManifest();
-  }
-  assert.equal((await pending).status, 503);
-  assert.deepEqual(env.__workerResponses, []);
-});
-await check(
-  "non-default pool bootstraps with the control plane when storage is unavailable",
-  async () => {
-    configObjects.delete("latest.json");
-    const env = makeEnv(null, []);
-    env.CONFIG_BASE = "http://config.test";
-    env.RUNTIME_POOL = "internal-a";
-    let snapshotCalls = 0;
-    env.PLATFORM = {
-      async fetch(request) {
-        if (new URL(request.url).pathname.endsWith("/config/snapshot")) {
-          snapshotCalls++;
-          return Response.json({
-            pool: "internal-a",
-            config_epoch: fixtureConfigEpoch,
-            config_revision: 8,
-            lazy_routes: true,
-          });
-        }
-        return new Response("unavailable", { status: 503 });
-      },
-    };
-    const module = await freshEntry();
-    const response = await new module.Management(env, {}).fetch(new Request("http://pod/ready"));
-    assert.equal(response.status, 200);
-    const ready = await response.json();
-    assert.equal(ready.pool, "internal-a");
-    assert.equal(ready.revision, 8);
-    assert.equal(snapshotCalls, 1);
-  },
-);
-await check("readiness starts the follow loop for an idle Pod", async () => {
-  const plain = { ...version, id: "rel_idle" };
-  const changes = [
-    {
-      from: 1,
-      to: 2,
-      ops: [
-        { type: "version_put", version: plain },
-        {
-          type: "route_upsert",
-          host: "w-test.workers.test",
-          route: { host: "w-test.workers.test", path: "/", enabled: true, version: "rel_idle" },
-        },
-      ],
-    },
-  ];
-  const idleEnv = makeEnv(null, [], version.id, { changes });
-  const idleEntry = await freshEntry();
-  const management = new idleEntry.Management(idleEnv, {});
-  const ready = await management.fetch(new Request("http://pod/ready"));
-  assert.equal(ready.status, 200);
-  const priv = new idleEntry.Private(idleEnv, {});
-  let switched = false;
-  for (let i = 0; i < 60; i++) {
-    const r = await call(priv, "/");
-    if (r.headers.get("x-krun-version") === "rel_idle") {
-      switched = true;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.ok(switched, "idle Pod never applied the incremental revision");
-});
 await check("isolated validator readiness does not follow or ack serving config", async () => {
   let platformCalls = 0;
   const validatorEnv = makeEnv(null, [], version.id);
@@ -1853,40 +1315,21 @@ await check("a 50 percent rollout honors both version keys with krun precedence"
   );
 });
 
-await check("a cached route adopts a candidate and promotes it through deltas", async () => {
+await check("a resource update replaces the rollout route", async () => {
   const mod = await freshEntry();
-  const changes = [];
-  const options = { changes };
-  const handler = new mod.Private(makeEnv(null, [], version.id, options), {});
-  const host = "w-test.workers.test";
-  assert.equal((await call(handler, "/api/test")).headers.get("x-krun-version"), version.id);
-  changes.push({
-    from: 1,
-    to: 2,
-    ops: [
-      { type: "version_put", version: candidate },
-      {
-        type: "route_upsert",
-        host,
-        route: {
-          host,
-          enabled: true,
-          version: version.id,
-          candidate_version: candidate.id,
-          candidate_weight: 100000,
-        },
-      },
-    ],
+  let current;
+  const env = makeEnv(config, fileList, version.id, {
+    currentRoute: () => current,
+    versions: { [candidate.id]: candidate },
   });
-  let response;
-  for (let n = 0; n < 100; n++) {
-    response = await call(handler, "/api/test");
-    if (response.headers.get("x-krun-version") === candidate.id) {
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.equal(response.headers.get("x-krun-version"), candidate.id);
+  const handler = new mod.Private(env, {});
+  const original = await call(handler, "/api/version");
+  assert.equal(original.headers.get("x-krun-version"), version.id);
+  await original.body.cancel();
+  current = { host: "w-test.workers.test", enabled: true, version: candidate.id };
+  const promoted = await call(handler, "/api/version");
+  assert.equal(promoted.headers.get("x-krun-version"), candidate.id);
+  await promoted.body.cancel();
 });
 
 await check("production overrides authorize a 0 percent candidate and bypass cache", async () => {
@@ -2029,7 +1472,7 @@ await check("only non-expired immutable historical assets can be recovered", asy
 });
 
 await check(
-  "lagging snapshots resolve new immutable assets without changing selected code",
+  "an older handle can find new immutable assets without changing selected code",
   async () => {
     const mod = await freshEntry();
     const host = "w-test.workers.test";
@@ -2060,7 +1503,10 @@ await check(
       route: { ...route, candidate_version: candidate.id, candidate_weight: 50000 },
       versions: { [version.id]: version, [candidate.id]: candidate },
     };
-    const retained = await call(handler, "/" + hashed.path, { "sec-fetch-mode": "navigate" });
+    const retained = await call(handler, "/" + hashed.path, {
+      "sec-fetch-mode": "navigate",
+      "x-krun-config-handle": "a".repeat(64),
+    });
     assert.equal(await retained.text(), files[hashed.path]);
     assert.equal(retained.headers.get("x-krun-version"), version.id);
     assert.equal(retained.headers.get("x-krun-asset-version"), candidate.id);
@@ -2075,6 +1521,7 @@ await check(
     };
     const expired = await call(handler, "/" + hashed.path, {
       "if-none-match": retained.headers.get("etag"),
+      "x-krun-config-handle": "a".repeat(64),
     });
     assert.equal((await expired.json()).worker, true);
     assert.equal(expired.headers.get("x-krun-asset-version"), null);

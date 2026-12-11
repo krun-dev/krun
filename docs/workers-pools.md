@@ -182,8 +182,8 @@ Rust 在转发前为新流占用额度，结束或断开时释放。进程 CPU �
 现有逻辑。上限 650 是单进程的 Loader 跟踪条目数，配置仍需根据实际制品大小、RSS 和
 延迟调整。
 
-每个 workerd 的 JS 入口执行版本、灰度、静态资源和 bindings 逻辑。默认 v2 由 Rust agent 共享配置连接与资源图，
-热请求携带本地配置 handle，各 workerd 只缓存使用到的不可变描述符；v1 兼容模式保留子进程游标和 Pod ACK。
+每个 workerd 的 JS 入口执行版本、灰度、静态资源和 bindings 逻辑。配置由 Rust agent 共享配置连接与资源图，
+热请求携带本地配置 handle，各 workerd 只缓存使用到的不可变描述符。
 配置同步、冷路由、制品及绑定缺失时继续访问控制面或对象存储。容量指标按
 `workerd_slot` 和 `execution_group` 区分，可在 [Runtime 大盘](../deploy/observability/README.md) 查看。
 合成负载复现命令和历史基线见 [执行池压测](../tests/runtime-load/README.md)。

@@ -110,8 +110,7 @@ await check('kind keeps console login off the Runtime API Service', async () => 
  const runtimeStatus = route => kubectl('-n', 'workers-mvp', 'exec', 'deployment/backend', '-c', 'backend', '--',
   'curl', '-sS', '--max-time', '5', '-o', '/dev/null', '-w', '%{http_code}', 'http://127.0.0.1:9001' + route);
  assert.equal(runtimeStatus('/api/auth/providers'), '404');
- assert.equal(runtimeStatus('/api/internal/workers/config/snapshot'), '403');
- assert.equal(runtimeStatus('/api/internal/workers/config/v2/watch'), '403');
+ assert.equal(runtimeStatus('/api/internal/workers/config/watch'), '403');
  return {servicePorts: ports};
 });
 const auth=await api('/api/auth/csrf','POST',undefined,200,{session:true});csrf=auth.csrf_token;
@@ -200,7 +199,7 @@ const fullstackAssets={
  'assets/styles-a1b2c3d4.css':fullstackFile('frontend/public/assets/styles-a1b2c3d4.css'),
  'assets/krun-a1b2c3d4.svg':fullstackFile('frontend/public/assets/krun-a1b2c3d4.svg'),
 };
-const source=version=>({entrypoint:'src/index.ts',files:{'src/lib.ts':`export const version = ${JSON.stringify(version)};`,'src/index.ts':`import {version} from './lib'; import {connect} from 'cloudflare:sockets'; export default {async fetch(request: Request, env: Record<string,string>) {if(new URL(request.url).pathname==='/probe'){let blocked=false;try{await fetch('http://backend:9001/api/internal/workers/config/snapshot')}catch{blocked=true};let tcpBlocked=false;try{const socket=connect({hostname:'postgres',port:5432});await socket.opened;await socket.close()}catch{tcpBlocked=true};return Response.json({blocked,tcpBlocked,bindings:Object.keys(env)})};return Response.json({version,environment:env.KRUN_ENVIRONMENT,greeting:env.GREETING||'default',url:request.url})}}`}});
+const source=version=>({entrypoint:'src/index.ts',files:{'src/lib.ts':`export const version = ${JSON.stringify(version)};`,'src/index.ts':`import {version} from './lib'; import {connect} from 'cloudflare:sockets'; export default {async fetch(request: Request, env: Record<string,string>) {if(new URL(request.url).pathname==='/probe'){let blocked=false;try{await fetch('http://backend:9001/api/internal/workers/config/watch')}catch{blocked=true};let tcpBlocked=false;try{const socket=connect({hostname:'postgres',port:5432});await socket.opened;await socket.close()}catch{tcpBlocked=true};return Response.json({blocked,tcpBlocked,bindings:Object.keys(env)})};return Response.json({version,environment:env.KRUN_ENVIRONMENT,greeting:env.GREETING||'default',url:request.url})}}`}});
 async function buildAt(workerBase,input,expected='succeeded',options={}){const b=await api(workerBase+'/builds','POST',{environment:'production',...input,idempotency_key:randomUUID()},202,options);return poll(workerBase+'/builds/'+b.id,[expected],150000);}
 async function publishAt(workerBase,buildId,environment,revision){const op=await api(workerBase+'/environments/'+environment+'/deployments','POST',{build_id:buildId,expected_revision:revision,idempotency_key:randomUUID()},202);return poll(workerBase+'/operations/'+op.id,['available'],150000);}
 async function build(input,expected='succeeded',options={}){return buildAt(base,input,expected,options);}
@@ -408,7 +407,6 @@ await check('static domains authorize reads while the artifact bucket stays priv
   const privateObjects = [
     '/pub' + path,
     '/int' + path,
-    '/config/pools/default/epochs/' + sql("SELECT value FROM krun_meta WHERE key='worker_config_epoch'") + '/latest.json',
     '/v1/' + org.id + '/sha256/' + assetArtifact.archive_sha256 + '/bundle.tar.gz',
   ];
   for (const object of privateObjects) {

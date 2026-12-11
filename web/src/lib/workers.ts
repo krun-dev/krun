@@ -124,7 +124,7 @@ export type Operation = {
   created_at: string;
   steps: { name: string; state: string; detail?: string }[];
 };
-export type History = {
+type History = {
   revision: number;
   version_id: string;
   operation_id: string;

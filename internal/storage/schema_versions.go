@@ -5,6 +5,8 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -17,6 +19,7 @@ var migrationFiles embed.FS
 
 var migrationName = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
 var onlineMigrationName = regexp.MustCompile(`^([0-9]{4})_online_from_([0-9]{4})_[a-z0-9_]+\.sql$`)
+var maintenanceMigrationName = regexp.MustCompile(`^[0-9]{4}_maintenance_[a-z0-9_]+\.sql$`)
 var migrationChecksum = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type sqlMigration struct {
@@ -25,33 +28,34 @@ type sqlMigration struct {
 }
 
 func sqlMigrations() ([]sqlMigration, error) {
-	entries, err := migrationFiles.ReadDir("migrations")
+	paths, err := fs.Glob(migrationFiles, "migrations/*.sql")
 	if err != nil {
 		return nil, err
 	}
 	var result []sqlMigration
-	for _, entry := range entries {
-		matches := migrationName.FindStringSubmatch(entry.Name())
-		if entry.IsDir() || matches == nil {
-			return nil, fmt.Errorf("invalid migration filename %q", entry.Name())
+	for _, filename := range paths {
+		name := path.Base(filename)
+		matches := migrationName.FindStringSubmatch(name)
+		if matches == nil {
+			return nil, fmt.Errorf("invalid migration filename %q", name)
 		}
 		version, _ := strconv.Atoi(matches[1])
-		data, err := migrationFiles.ReadFile("migrations/" + entry.Name())
+		data, err := migrationFiles.ReadFile(filename)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, sqlMigration{version, entry.Name(), string(data), bytesDigest(data)})
+		result = append(result, sqlMigration{version, name, string(data), bytesDigest(data)})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].version < result[j].version })
 	for i, m := range result {
 		if m.version != i+1 {
 			return nil, fmt.Errorf("migration versions must be consecutive from 0001: %s", m.name)
 		}
-		// Every incremental migration declares its supported baseline.
-		if m.version > 1 {
+		// Maintenance migrations have no supported older serving binary.
+		if m.version > 1 && !maintenanceMigrationName.MatchString(m.name) {
 			match := onlineMigrationName.FindStringSubmatch(m.name)
 			if match == nil {
-				return nil, fmt.Errorf("migration must declare online compatibility: %s", m.name)
+				return nil, fmt.Errorf("migration must declare online compatibility or require maintenance: %s", m.name)
 			}
 			minimum, _ := strconv.Atoi(match[2])
 			if minimum < 1 || minimum >= m.version {
@@ -106,6 +110,13 @@ func recordMigration(ctx context.Context, tx pgx.Tx, m sqlMigration) error {
 
 // applyPendingMigrations applies and records each step in the caller's transaction.
 func applyPendingMigrations(ctx context.Context, tx pgx.Tx, migrations []sqlMigration) error {
+	for _, m := range migrations {
+		if m.version > 1 {
+			if err := validateMigrationSQL(m.sql); err != nil {
+				return fmt.Errorf("unsafe migration %s: %w", m.name, err)
+			}
+		}
+	}
 	for _, m := range migrations {
 		if _, err := tx.Exec(ctx, m.sql); err != nil {
 			return fmt.Errorf("apply migration %s: %w", m.name, err)
@@ -163,7 +174,7 @@ func checkServingMigrationLedger(ctx context.Context, tx pgx.Tx, migrations []sq
 	return nil
 }
 
-// checkCurrentSchema verifies the SQL history, or the fingerprint of a legacy database.
+// checkCurrentSchema verifies the migration ledger for an existing database.
 func checkCurrentSchema(ctx context.Context, tx pgx.Tx, migrations []sqlMigration) error {
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass(format('%I.krun_schema_migrations', current_schema())) IS NOT NULL`).Scan(&exists); err != nil {

@@ -126,12 +126,12 @@ func TestPostgresOrganizationInvitationRetention(t *testing.T) {
 		if _, err := store.orm.NewInsert().Model(&in).Exec(ctx); err != nil {
 			t.Fatal(err)
 		}
-		redemption := models.OrgInvitationRedemption{InvitationID: entry.id, UserID: "recipient", JoinedAt: in.CreatedAt}
+		redemption := models.OrgInvitationRedemption{InvitationID: entry.id, UserID: "recipient"}
 		if _, err := store.orm.NewInsert().Model(&redemption).Exec(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	orphan := models.OrgInvitationRedemption{InvitationID: "missing", UserID: "recipient", JoinedAt: now()}
+	orphan := models.OrgInvitationRedemption{InvitationID: "missing", UserID: "recipient"}
 	if _, err := store.orm.NewInsert().Model(&orphan).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
