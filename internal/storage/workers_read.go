@@ -21,39 +21,31 @@ func (s *Store) loadWorkers(ctx context.Context, st *domain.State) error {
 	}
 	batch := &pgx.Batch{}
 	queueStateRead(ctx, batch, "krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`)
-	queueStateRead(ctx, batch, "krun_workers", `SELECT worker_id, org_id, network_profile, repository, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`)
+	queueStateRead(ctx, batch, "krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`)
 	queueStateRead(ctx, batch, "krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`)
-	queueStateRead(ctx, batch, "krun_worker_domains", `SELECT worker_id, domain_id FROM krun_worker_domains ORDER BY worker_id, ordinal`)
-	queueStateRead(ctx, batch, "krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`)
+	queueStateRead(ctx, batch, "krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`)
 	queueStateRead(ctx, batch, "krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`)
-	queueStateRead(ctx, batch, "krun_worker_environment_secrets", `SELECT worker_id, env_name, name, secret_version_id FROM krun_worker_environment_secrets`)
 	queueStateRead(ctx, batch, "krun_worker_builds", `SELECT `+workerBuildColumns+` FROM krun_worker_builds`)
 	queueStateRead(ctx, batch, "krun_worker_artifacts", `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts`)
 	queueStateRead(ctx, batch, "krun_worker_versions", `SELECT `+workerVersionColumns+` FROM krun_worker_versions`)
-	queueStateRead(ctx, batch, "krun_worker_version_secrets", `SELECT version_id, name, secret_version_id FROM krun_worker_version_secrets`)
 	queueStateRead(ctx, batch, "krun_worker_deployments", `SELECT deployment_id,org_id,worker_id,env_name,version_id,operation_id,created_at,expires_at,committed_at,candidate_version_id,candidate_weight,message FROM krun_worker_deployments`)
 	queueStateRead(ctx, batch, "krun_worker_operations", `SELECT `+workerOperationColumns+` FROM krun_worker_operations`)
 	queueStateRead(ctx, batch, "krun_worker_history", `SELECT worker_id, env_name, revision, version_id, operation_id, kind, created_at FROM krun_worker_history ORDER BY created_at DESC`)
 	queueStateRead(ctx, batch, "krun_worker_idempotency", `SELECT idem_key, digest, target_id FROM krun_worker_idempotency`)
-	queueStateRead(ctx, batch, "krun_worker_environment_r2", `SELECT worker_id, env_name, name, bucket_id FROM krun_worker_environment_r2`)
-	queueStateRead(ctx, batch, "krun_worker_version_r2", `SELECT version_id, name, bucket_id FROM krun_worker_version_r2`)
 
-	queueStateRead(ctx, batch, "krun_worker_configurations", `SELECT configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings FROM krun_worker_configurations`)
-	queueStateRead(ctx, batch, "krun_worker_configuration_secrets", `SELECT configuration_id,name,secret_version_id FROM krun_worker_configuration_secrets`)
-	queueStateRead(ctx, batch, "krun_worker_configuration_r2", `SELECT configuration_id,name,bucket_id FROM krun_worker_configuration_r2`)
+	queueStateRead(ctx, batch, "krun_worker_configurations", `SELECT configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings,secret_bindings,r2_bindings FROM krun_worker_configurations`)
 
 	results := s.pool.SendBatch(ctx, batch)
 	defer results.Close()
 
 	for _, read := range []func(pgx.BatchResults, *domain.State) error{
 		readWorkerBuckets,
-		readWorkers, readWorkerPlacements, readWorkerDomains, readWorkerEnvironments,
-		readWorkerSecretVersions, readWorkerEnvironmentSecrets,
+		readWorkers, readWorkerPlacements, readWorkerEnvironments,
+		readWorkerSecretVersions,
 		readWorkerBuilds, readWorkerArtifacts,
-		readWorkerVersions, readWorkerVersionSecrets, readWorkerDeployments, readWorkerOperations, readWorkerHistory,
+		readWorkerVersions, readWorkerDeployments, readWorkerOperations, readWorkerHistory,
 		readWorkerIdempotency,
-		readWorkerEnvironmentR2, readWorkerVersionR2,
-		readWorkerConfigurations, readWorkerConfigurationSecrets, readWorkerConfigurationR2,
+		readWorkerConfigurations,
 	} {
 		if err := read(results, st); err != nil {
 			return err
@@ -71,17 +63,26 @@ func readWorkers(results pgx.BatchResults, st *domain.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var id, org, profile, locator string
-		var repository []byte
+		var repository, domainsRaw []byte
 		var repositoryRevision, domainsRevision, previewRevision int
 		var workersDevDisabled, previewURLsDisabled bool
-		if err = rows.Scan(&id, &org, &profile, &repository, &repositoryRevision, &domainsRevision, &previewRevision, &workersDevDisabled, &previewURLsDisabled, &locator); err != nil {
+		if err = rows.Scan(&id, &org, &profile, &repository, &domainsRaw, &repositoryRevision, &domainsRevision, &previewRevision, &workersDevDisabled, &previewURLsDisabled, &locator); err != nil {
 			return err
+		}
+		domains := []string{}
+		if len(domainsRaw) > 0 {
+			if err = json.Unmarshal(domainsRaw, &domains); err != nil {
+				return err
+			}
+			if domains == nil {
+				domains = []string{}
+			}
 		}
 		svc := domain.Worker{
 			Worker: id, Organization: org, AddressName: locator, NetworkProfile: profile, RepositoryRevision: repositoryRevision,
 			DomainsRevision: domainsRevision, PreviewRevision: previewRevision,
 			WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled,
-			Domains: []string{}, Environments: map[string]domain.WorkerEnvironment{},
+			Domains: domains, Environments: map[string]domain.WorkerEnvironment{},
 		}
 		if len(repository) > 0 {
 			var src domain.WorkerRepositorySource
@@ -112,25 +113,6 @@ func readWorkerPlacements(results pgx.BatchResults, st *domain.State) error {
 	return rows.Err()
 }
 
-func readWorkerDomains(results pgx.BatchResults, st *domain.State) error {
-	ws := st.Workers
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var worker, domain string
-		if err = rows.Scan(&worker, &domain); err != nil {
-			return err
-		}
-		svc := ws.Workers[worker]
-		svc.Domains = append(svc.Domains, domain)
-		ws.Workers[worker] = svc
-	}
-	return rows.Err()
-}
-
 func readWorkerEnvironments(results pgx.BatchResults, st *domain.State) error {
 	ws := st.Workers
 	rows, err := results.Query()
@@ -141,17 +123,25 @@ func readWorkerEnvironments(results pgx.BatchResults, st *domain.State) error {
 	for rows.Next() {
 		var worker, name string
 		var env domain.WorkerEnvironment
-		var variables []byte
-		if err = rows.Scan(&worker, &name, &env.Enabled, &env.ConfigRevision, &variables, &env.Revision, &env.Version, &env.Confirmed, &env.VersionMetadata, &env.AssetsBinding, &env.HyperdriveBindings, &env.Candidate, &env.CandidateWeight, &env.ServiceBindings, &env.AssetRetentionSeconds); err != nil {
+		var variables, secretBindings, r2Bindings []byte
+		if err = rows.Scan(&worker, &name, &env.Enabled, &env.ConfigRevision, &variables, &env.Revision, &env.Version, &env.Confirmed, &env.VersionMetadata, &env.AssetsBinding, &env.HyperdriveBindings, &secretBindings, &r2Bindings, &env.Candidate, &env.CandidateWeight, &env.ServiceBindings, &env.AssetRetentionSeconds); err != nil {
 			return err
 		}
 		env.Name = name
 		env.Variables = map[string]any{}
-		env.SecretVersions = map[string]string{}
 		if len(variables) > 0 {
 			if err = json.Unmarshal(variables, &env.Variables); err != nil {
 				return err
 			}
+		}
+		env.SecretVersions, err = unmarshalSecretBindings(secretBindings)
+		if err != nil {
+			return err
+		}
+		env.SecretNames = domain.WorkerSecretNames(env.SecretVersions)
+		env.R2Bindings, err = unmarshalR2Bindings(r2Bindings, ws.Buckets)
+		if err != nil {
+			return err
 		}
 		svc := ws.Workers[worker]
 		if svc.Environments == nil {
@@ -180,44 +170,6 @@ func readWorkerSecretVersions(results pgx.BatchResults, st *domain.State) error 
 			return err
 		}
 		st.Workers.SecretVersions[version.ID] = version
-	}
-	return rows.Err()
-}
-
-func readWorkerEnvironmentSecrets(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var worker, environment, name, version string
-		if err = rows.Scan(&worker, &environment, &name, &version); err != nil {
-			return err
-		}
-		item, ok := st.Workers.Workers[worker]
-		if !ok {
-			continue
-		}
-		env, ok := item.Environments[environment]
-		if environment == domain.PreviewBaseName && item.PreviewBase != nil {
-			env = *item.PreviewBase
-			ok = true
-		}
-		if !ok {
-			continue
-		}
-		if env.SecretVersions == nil {
-			env.SecretVersions = map[string]string{}
-		}
-		env.SecretVersions[name] = version
-		env.SecretNames = domain.WorkerSecretNames(env.SecretVersions)
-		if environment == domain.PreviewBaseName {
-			item.PreviewBase = &env
-		} else {
-			item.Environments[environment] = env
-		}
-		st.Workers.Workers[worker] = item
 	}
 	return rows.Err()
 }
@@ -268,31 +220,11 @@ func readWorkerVersions(results pgx.BatchResults, st *domain.State) error {
 		if e != nil {
 			return e
 		}
+		for name, binding := range version.R2Bindings {
+			b := ws.Buckets[binding.BucketID]
+			version.R2Bindings[name] = domain.WorkerR2Binding{StoreID: b.Store, BucketID: binding.BucketID, BucketName: b.Name}
+		}
 		ws.Versions[version.ID] = version
-	}
-	return rows.Err()
-}
-
-func readWorkerVersionSecrets(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var version, name, secretVersion string
-		if err = rows.Scan(&version, &name, &secretVersion); err != nil {
-			return err
-		}
-		item, ok := st.Workers.Versions[version]
-		if !ok {
-			continue
-		}
-		if item.SecretVersions == nil {
-			item.SecretVersions = map[string]string{}
-		}
-		item.SecretVersions[name] = secretVersion
-		st.Workers.Versions[version] = item
 	}
 	return rows.Err()
 }

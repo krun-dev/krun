@@ -67,20 +67,15 @@ type User struct {
 
 type Organization struct {
 	bun.BaseModel        `bun:"table:krun_organizations,alias:krun_organizations"`
-	RequireOrgMembership bool      `bun:"require_org_membership"`
-	DisablePersonalKeys  bool      `bun:"disable_personal_keys"`
-	DisableMachineKeys   bool      `bun:"disable_machine_keys"`
-	OrgID                string    `bun:"org_id,pk"`
-	ShortName            string    `bun:"short_name"`
-	Name                 string    `bun:"name"`
-	Revision             int       `bun:"revision"`
-	CreatedAt            time.Time `bun:"created_at"`
-}
-
-type OrgSource struct {
-	bun.BaseModel `bun:"table:krun_org_sources,alias:krun_org_sources"`
-	OrgID         string `bun:"org_id,pk"`
-	Source        string `bun:"source,pk"`
+	RequireOrgMembership bool            `bun:"require_org_membership"`
+	DisablePersonalKeys  bool            `bun:"disable_personal_keys"`
+	DisableMachineKeys   bool            `bun:"disable_machine_keys"`
+	OrgID                string          `bun:"org_id,pk"`
+	ShortName            string          `bun:"short_name"`
+	Name                 string          `bun:"name"`
+	Sources              json.RawMessage `bun:"sources,type:jsonb"`
+	Revision             int             `bun:"revision"`
+	CreatedAt            time.Time       `bun:"created_at"`
 }
 
 type Member struct {
@@ -211,11 +206,13 @@ type OrgInvitationRedemption struct {
 	UserID        string `bun:"user_id,pk"`
 }
 
-type EmailSendLock struct {
-	bun.BaseModel `bun:"table:krun_email_send_locks,alias:krun_email_send_locks"`
-	Scope         string    `bun:"scope,pk"`
-	KeyHash       string    `bun:"key_hash,pk"`
-	TouchedAt     time.Time `bun:"touched_at"`
+type AuthState struct {
+	bun.BaseModel `bun:"table:krun_auth_states,alias:krun_auth_states"`
+	StateHash     string          `bun:"state_hash,pk"`
+	Kind          string          `bun:"kind"`
+	Payload       json.RawMessage `bun:"payload,type:jsonb"`
+	ExpiresAt     time.Time       `bun:"expires_at"`
+	Consumed      bool            `bun:"consumed"`
 }
 
 type OauthAuthorization struct {

@@ -32,9 +32,6 @@ func (s *Store) persistWorkers(ctx context.Context, before, after *domain.State,
 	if err = writeWorkersDiff(ctx, tx, before, after); err != nil {
 		return err
 	}
-	if err = s.writeWorkerR2Bindings(ctx, tx, before.Workers, after.Workers); err != nil {
-		return err
-	}
 	if err = s.writeWorkerConfigurations(ctx, tx, before, after); err != nil {
 		return err
 	}
@@ -104,16 +101,21 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				}
 				repository = raw
 			}
+			domains := svc.Domains
+			if domains == nil {
+				domains = []string{}
+			}
+			domainsJSON, err := json.Marshal(domains)
+			if err != nil {
+				return err
+			}
 			if !existed {
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_workers
-					(worker_id, org_id, network_profile, repository, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
-					svc.NetworkProfile, repository, svc.RepositoryRevision, svc.DomainsRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled)
+					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
+					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled)
 				if err != nil {
 					return err
-				}
-				if tag.RowsAffected() == 1 {
-					domainsChanged = true
 				}
 				// A default row may be materialised by two otherwise independent
 				// requests (for example, the first two builds). That insert is
@@ -141,9 +143,17 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			if svc.DomainsRevision != old.DomainsRevision+1 {
 				return domain.Conflict("REVISION_CONFLICT", "Domain configuration changed")
 			}
+			domains := svc.Domains
+			if domains == nil {
+				domains = []string{}
+			}
+			domainsJSON, err := json.Marshal(domains)
+			if err != nil {
+				return err
+			}
 			tag, err := tx.Exec(ctx, `UPDATE krun_workers
-				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, updated_at=now()
-				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled)
+				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, domains=$7, updated_at=now()
+				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, domainsJSON)
 			if err != nil {
 				return err
 			}
@@ -159,11 +169,6 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			}
 			if tag.RowsAffected() != 1 {
 				return domain.Conflict("REVISION_CONFLICT", "Runtime placement changed")
-			}
-		}
-		if domainsChanged {
-			if err := replaceWorkerDomains(ctx, tx, id, svc.Domains); err != nil {
-				return err
 			}
 		}
 		if existed && previewSetChanged {
@@ -189,6 +194,14 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			if err != nil {
 				return err
 			}
+			secretBindings, err := validateAndMarshalSecretBindings(ctx, tx, id, name, env.SecretVersions, "Worker environment secret version is unavailable")
+			if err != nil {
+				return err
+			}
+			r2Bindings, err := validateAndMarshalR2Bindings(ctx, tx, svc.Organization, env.R2Bindings)
+			if err != nil {
+				return err
+			}
 			if !ok {
 				if name != "production" && name != domain.PreviewBaseName {
 					var locator string
@@ -200,9 +213,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					}
 				}
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_environments
-					(worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, service_bindings, gradual_asset_retention_seconds)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::jsonb,'{}'::jsonb),COALESCE(NULLIF($12::jsonb,'null'::jsonb),'{}'::jsonb),$13) ON CONFLICT (worker_id, env_name) DO NOTHING`,
-					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, env.ServiceBindings, env.AssetRetentionSeconds)
+					(worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, service_bindings, gradual_asset_retention_seconds)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::jsonb,'{}'::jsonb),$12,$13,COALESCE(NULLIF($14::jsonb,'null'::jsonb),'{}'::jsonb),$15) ON CONFLICT (worker_id, env_name) DO NOTHING`,
+					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds)
 				if err != nil {
 					return err
 				}
@@ -212,11 +225,11 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			} else {
 				tag, err := tx.Exec(ctx, `UPDATE krun_worker_environments
 					SET enabled=$3, config_revision=$4, variables=$5, deployment_revision=$6,
-					    version_id=$7, confirmed_version_id=$8, version_metadata=$13, assets_binding=$14, hyperdrive_bindings=COALESCE($15::jsonb,'{}'::jsonb), service_bindings=COALESCE(NULLIF($16::jsonb,'null'::jsonb),'{}'::jsonb), gradual_asset_retention_seconds=$17, updated_at=now()
+					    version_id=$7, confirmed_version_id=$8, version_metadata=$13, assets_binding=$14, hyperdrive_bindings=COALESCE($15::jsonb,'{}'::jsonb), secret_bindings=$16, r2_bindings=$17, service_bindings=COALESCE(NULLIF($18::jsonb,'null'::jsonb),'{}'::jsonb), gradual_asset_retention_seconds=$19, updated_at=now()
 					WHERE worker_id=$1 AND env_name=$2 AND config_revision=$9
 					  AND deployment_revision=$10 AND version_id=$11 AND confirmed_version_id=$12`,
 					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed,
-					oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, env.ServiceBindings, env.AssetRetentionSeconds)
+					oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds)
 				if err != nil {
 					return err
 				}
@@ -229,16 +242,10 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					}
 				}
 			}
-			if err := replaceWorkerEnvironmentSecrets(ctx, tx, id, name, env.SecretVersions); err != nil {
-				return err
-			}
 		}
 		for name, oldEnv := range domain.StorageWorkerEnvironments(old) {
 			if _, ok := domain.StorageWorkerEnvironments(svc)[name]; !ok {
 				if err := releaseWorkerAddress(ctx, tx, "preview", id+"/"+name); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_environment_secrets WHERE worker_id=$1 AND env_name=$2`, id, name); err != nil {
 					return err
 				}
 				tag, err := tx.Exec(ctx, `DELETE FROM krun_worker_environments
@@ -268,14 +275,8 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			WHERE owner_kind='preview' AND left(owner_id,length($1)+1)=$1||'/' AND expires_at IS NULL`, id); err != nil {
 			return err
 		}
-		for _, statement := range []string{
-			`DELETE FROM krun_worker_environment_secrets WHERE worker_id=$1`,
-			`DELETE FROM krun_worker_domains WHERE worker_id=$1`,
-			`DELETE FROM krun_worker_environments WHERE worker_id=$1`,
-		} {
-			if _, err := tx.Exec(ctx, statement, id); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_environments WHERE worker_id=$1`, id); err != nil {
+			return err
 		}
 		if err := supersedeEnvironmentOperations(ctx, tx, id, "", "Worker deleted"); err != nil {
 			return err
@@ -372,18 +373,6 @@ func samePreviewSet(a, b map[string]domain.WorkerEnvironment) bool {
 		}
 	}
 	return true
-}
-
-func replaceWorkerDomains(ctx context.Context, tx pgx.Tx, worker string, domains []string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_domains WHERE worker_id=$1`, worker); err != nil {
-		return err
-	}
-	for i, domain := range domains {
-		if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_domains (worker_id, domain_id, ordinal) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, worker, domain, i); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func sameEnvironment(a, b domain.WorkerEnvironment) bool {
@@ -676,28 +665,30 @@ func writeVersions(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) e
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_versions (version_id, org_id, worker_id, env_name, artifact_id, profile, archive_digest, module_digest, compatibility_date, compatibility_flags, config_revision, variables, secret_digest, created_at, version_metadata, assets_binding, tag, message, created_by, created_by_name, configuration_id, hyperdrive_bindings, service_bindings)
-				SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),COALESCE(NULLIF($23::jsonb,'null'::jsonb),'{}'::jsonb)
+		secretBindings, err := validateAndMarshalSecretBindings(ctx, tx, r.Worker, r.Environment, r.SecretVersions, "Worker version secret version is unavailable")
+		if err != nil {
+			return err
+		}
+		r2Bindings, err := validateAndMarshalR2Bindings(ctx, tx, r.Organization, r.R2Bindings)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_versions (version_id, org_id, worker_id, env_name, artifact_id, profile, archive_digest, module_digest, compatibility_date, compatibility_flags, config_revision, variables, secret_digest, created_at, version_metadata, assets_binding, tag, message, created_by, created_by_name, configuration_id, hyperdrive_bindings, service_bindings, secret_bindings, r2_bindings)
+				SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),COALESCE(NULLIF($23::jsonb,'null'::jsonb),'{}'::jsonb),$24,$25
 				WHERE EXISTS (SELECT 1 FROM krun_worker_artifacts
 					WHERE artifact_id=$5 AND state='finalized' AND org_id=$2
 					  AND profile=$6 AND archive_digest=$7 AND module_digest=$8
 					  AND compatibility_date=$9 AND compatibility_flags=$10)
-				ON CONFLICT (version_id) DO UPDATE SET version_id=excluded.version_id`, id, r.Organization, r.Worker, r.Environment, r.Artifact, r.Profile, r.ArchiveDigest, r.ModuleDigest, r.CompatibilityDate, flags, r.ConfigRevision, variables, r.SecretDigest, r.Created, r.VersionMetadata, r.AssetsBinding, r.Tag, r.Message, r.CreatedBy, r.CreatedByName, r.Configuration, r.HyperdriveBindings, r.ServiceBindings)
+				ON CONFLICT (version_id) DO UPDATE SET version_id=excluded.version_id`, id, r.Organization, r.Worker, r.Environment, r.Artifact, r.Profile, r.ArchiveDigest, r.ModuleDigest, r.CompatibilityDate, flags, r.ConfigRevision, variables, r.SecretDigest, r.Created, r.VersionMetadata, r.AssetsBinding, r.Tag, r.Message, r.CreatedBy, r.CreatedByName, r.Configuration, r.HyperdriveBindings, r.ServiceBindings, secretBindings, r2Bindings)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact is no longer available")
 		}
-		if err := replaceWorkerVersionSecrets(ctx, tx, id, r.Worker, r.Environment, r.SecretVersions); err != nil {
-			return err
-		}
 	}
 	for id := range bw.Versions {
 		if _, ok := aw.Versions[id]; !ok {
-			if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_version_secrets WHERE version_id=$1`, id); err != nil {
-				return err
-			}
 			if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_versions WHERE version_id=$1`, id); err != nil {
 				return err
 			}

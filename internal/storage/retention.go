@@ -75,10 +75,8 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		{`DELETE FROM krun_audits WHERE time < $1`, []any{at.Add(-AuditRetention)}},
 		{`DELETE FROM krun_sessions WHERE absolute_at <= $1 OR (oauth_grant_id='' AND seen_at <= $2)`, []any{at, sessionCutoff}},
 		{`DELETE FROM krun_browsers WHERE expires_at <= $1`, []any{at}},
-		{`DELETE FROM krun_login_states WHERE expires_at <= $1`, []any{at}},
+		{`DELETE FROM krun_auth_states WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_email_logins WHERE expires_at <= $1`, []any{at}},
-		{`DELETE FROM krun_email_send_locks WHERE touched_at < $1`, []any{at.Add(-24 * time.Hour)}},
-		{`DELETE FROM krun_repository_connect_states WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_invitations WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_worker_idempotency WHERE created_at <= $1`, []any{at.Add(-workerIdempotencyRetain)}},
 		{`DELETE FROM krun_worker_operations WHERE state IN ('succeeded','failed','available','superseded') AND created_at <= $1`, []any{at.Add(-workerOperationRetain)}},
@@ -92,12 +90,12 @@ func (s *Store) RetainExpired(ctx context.Context) error {
  AND NOT EXISTS(SELECT 1 FROM krun_worker_versions src CROSS JOIN LATERAL jsonb_each(src.service_bindings) b WHERE b.value->>'version_id'=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_environments src CROSS JOIN LATERAL jsonb_each(src.service_bindings) b WHERE b.value->>'version_id'=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_operations o WHERE rel.version_id IN (o.version_id,o.candidate_version_id))
- ORDER BY rel.created_at LIMIT 1000), bindings AS(DELETE FROM krun_worker_version_secrets WHERE version_id IN(SELECT version_id FROM victims)), r2 AS(DELETE FROM krun_worker_version_r2 WHERE version_id IN(SELECT version_id FROM victims))
+ ORDER BY rel.created_at LIMIT 1000)
  DELETE FROM krun_worker_versions WHERE version_id IN(SELECT version_id FROM victims)`, []any{at.Add(-WorkerArtifactRetain)}},
 		{`DELETE FROM krun_worker_secret_versions WHERE secret_version_id IN (SELECT secret.secret_version_id FROM krun_worker_secret_versions secret WHERE secret.created_at<=$1
- AND NOT EXISTS(SELECT 1 FROM krun_worker_environment_secrets b WHERE b.secret_version_id=secret.secret_version_id)
- AND NOT EXISTS(SELECT 1 FROM krun_worker_version_secrets b WHERE b.secret_version_id=secret.secret_version_id)
- AND NOT EXISTS(SELECT 1 FROM krun_worker_configuration_secrets b WHERE b.secret_version_id=secret.secret_version_id) ORDER BY secret.created_at LIMIT 1000)`, []any{at.Add(-WorkerArtifactRetain)}},
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE krun_jsonb_values(e.secret_bindings) @> ARRAY[secret.secret_version_id])
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_versions v WHERE krun_jsonb_values(v.secret_bindings) @> ARRAY[secret.secret_version_id])
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_configurations c WHERE krun_jsonb_values(c.secret_bindings) @> ARRAY[secret.secret_version_id]) ORDER BY secret.created_at LIMIT 1000)`, []any{at.Add(-WorkerArtifactRetain)}},
 	}
 	for _, statement := range statements {
 		if _, err := s.pool.Exec(ctx, boundedRetentionDelete(statement.sql), statement.args...); err != nil {

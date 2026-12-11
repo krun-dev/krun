@@ -180,9 +180,9 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	execSQL("ALTER TABLE krun_worker_version_r2 RENAME TO unavailable_worker_version_r2")
+	execSQL("ALTER TABLE krun_worker_buckets RENAME TO unavailable_worker_buckets")
 	checkDSN("fixture-origin-password")
-	execSQL("ALTER TABLE unavailable_worker_version_r2 RENAME TO krun_worker_version_r2")
+	execSQL("ALTER TABLE unavailable_worker_buckets RENAME TO krun_worker_buckets")
 
 	unboundPath := strings.Replace(path, version.ID, unbound.ID, 1)
 	if out := call(unboundPath, pool.RuntimeToken, pool.ID); out.Code != http.StatusOK || strings.TrimSpace(out.Body.String()) != "{}" {

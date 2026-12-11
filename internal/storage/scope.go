@@ -69,18 +69,6 @@ func scopePredicate(table string, scope ReadScope) string {
 	switch table {
 	case "krun_worker_buckets":
 		pred = `org_id=COALESCE(NULLIF($9,''),$2)`
-	case "krun_worker_environment_r2":
-		if !scope.Summary {
-			pred = workers
-		}
-	case "krun_worker_configuration_r2", "krun_worker_configuration_secrets":
-		if !scope.Summary {
-			pred = `configuration_id IN (SELECT configuration_id FROM krun_worker_configurations WHERE ` + workers + `)`
-		}
-	case "krun_worker_version_r2":
-		if !scope.Summary {
-			pred = `version_id IN (SELECT version_id FROM krun_worker_versions WHERE ` + workers + `)`
-		}
 	case "krun_workspaces":
 		pred = `org_id=$2 AND workspace_id=$9`
 	case "krun_workspace_members":
@@ -98,7 +86,7 @@ func scopePredicate(table string, scope ReadScope) string {
 			pred += ` OR user_id IN (SELECT user_id FROM krun_workspace_members WHERE workspace_id=$9)
 				OR user_id IN (SELECT user_id FROM krun_workspace_invitations WHERE workspace_id=$9 AND expires_at > now())`
 		}
-	case "krun_organizations", "krun_org_sources":
+	case "krun_organizations":
 		pred = `org_id=$2`
 	case "krun_members":
 		pred = `user_id=$1 AND org_id=$2`
@@ -114,19 +102,15 @@ func scopePredicate(table string, scope ReadScope) string {
 		pred = `key_id=$4 OR ($9<>'' AND workspace_id=$9)`
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		pred = `true`
-	case "krun_workers", "krun_worker_placements", "krun_worker_domains", "krun_worker_environments":
+	case "krun_workers", "krun_worker_placements", "krun_worker_environments":
 		pred = workers
-	case "krun_worker_configurations", "krun_worker_deployments", "krun_worker_builds", "krun_worker_versions", "krun_worker_operations", "krun_worker_history", "krun_worker_secret_versions", "krun_worker_environment_secrets":
+	case "krun_worker_configurations", "krun_worker_deployments", "krun_worker_builds", "krun_worker_versions", "krun_worker_operations", "krun_worker_history", "krun_worker_secret_versions":
 		if !scope.Summary {
 			pred = workers
 		}
 	case "krun_worker_artifacts":
 		if !scope.Summary {
 			pred = `artifact_id IN (SELECT artifact_id FROM krun_worker_builds WHERE ` + workers + ` UNION SELECT artifact_id FROM krun_worker_versions WHERE ` + workers + `)`
-		}
-	case "krun_worker_version_secrets":
-		if !scope.Summary {
-			pred = `version_id IN (SELECT version_id FROM krun_worker_versions WHERE ` + workers + `)`
 		}
 	case "krun_worker_idempotency":
 		if !scope.Summary {
@@ -151,7 +135,7 @@ func scopePredicate(table string, scope ReadScope) string {
 			return `workspace_id IN (` + visible + `)`
 		case "krun_workspace_members":
 			return `user_id=$1`
-		case "krun_organizations", "krun_org_sources":
+		case "krun_organizations":
 			return `(org_id IN(SELECT org_id FROM krun_workspaces WHERE workspace_id IN (` + visible + `))
 				OR org_id IN (SELECT org_id FROM krun_members WHERE user_id=$1)
 				OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
@@ -177,7 +161,7 @@ func scopePredicate(table string, scope ReadScope) string {
 		if !scope.AllOrganizations {
 			pred += ` AND org_id=$2`
 		}
-	case "krun_organizations", "krun_org_sources":
+	case "krun_organizations":
 		if scope.AllOrganizations {
 			pred = `(org_id IN(SELECT org_id FROM krun_members WHERE user_id=$1) OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
 		}
@@ -195,7 +179,7 @@ func organizationWidePredicate(table string) string {
 	switch table {
 	case "krun_users":
 		return `user_id=$1 OR user_id IN (SELECT user_id FROM krun_members WHERE org_id=$2)`
-	case "krun_organizations", "krun_org_sources":
+	case "krun_organizations":
 		return `org_id=$2 OR org_id IN (` + actorOrgs + `)`
 	case "krun_members":
 		return `org_id=$2 OR user_id=$1`
@@ -266,7 +250,7 @@ func directoryLoginPredicate(table string) string {
 		return `namespace=$3`
 	case "krun_directory_grants", "krun_access_blocks":
 		return `user_id IN (SELECT user_id FROM krun_users WHERE source=$1 AND subject=$2)`
-	case "krun_organizations", "krun_org_sources":
+	case "krun_organizations":
 		return `org_id=$4 OR org_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='organization') OR org_id IN (SELECT org_id FROM krun_workspaces WHERE workspace_id=$5 OR workspace_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='workspace'))`
 	case "krun_workspaces":
 		return `workspace_id=$5 OR workspace_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='workspace')`

@@ -84,7 +84,7 @@ func TestPostgresConfigurationSnapshotsRoundTripCASAndRetention(t *testing.T) {
 	if err := s.RetainExpired(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"krun_worker_configurations", "krun_worker_configuration_secrets", "krun_worker_configuration_r2"} {
+	for _, table := range []string{"krun_worker_configurations"} {
 		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE configuration_id='config-expired'`).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("expired snapshot/binding retained in %s: %d %v", table, n, err)
 		}

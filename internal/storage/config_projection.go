@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,7 +36,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.preview_urls_disabled
+	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.preview_urls_disabled, s.domains
 		FROM krun_workers s
 		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
 		JOIN krun_organizations o ON o.org_id=r.org_id
@@ -47,13 +48,24 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	for rows.Next() {
 		var worker, namespace, organization, profile, locator, workspace string
 		var workersDevDisabled, previewURLsDisabled bool
-		if err = rows.Scan(&worker, &namespace, &organization, &profile, &locator, &workspace, &workersDevDisabled, &previewURLsDisabled); err != nil {
+		var domainsRaw []byte
+		if err = rows.Scan(&worker, &namespace, &organization, &profile, &locator, &workspace, &workersDevDisabled, &previewURLsDisabled, &domainsRaw); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		domains := []string{}
+		if len(domainsRaw) > 0 {
+			if err = json.Unmarshal(domainsRaw, &domains); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if domains == nil {
+				domains = []string{}
+			}
+		}
 		st.Organizations[organization] = domain.Organization{ID: organization}
 		st.Resources[worker] = domain.Resource{ID: worker, Kind: "worker", Organization: organization, Workspace: workspace, Locator: locator}
-		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: namespace, NetworkProfile: profile, WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
+		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: namespace, NetworkProfile: profile, Domains: domains, WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
@@ -80,34 +92,6 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 			return nil, err
 		}
 		st.Workers.Placements[domain.WorkerPlacementKey(placement.Worker, placement.Pool)] = placement
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-
-	rows, err = tx.Query(ctx, `SELECT d.worker_id, d.domain_id
-		FROM krun_worker_domains d
-		JOIN krun_workers s ON s.worker_id=d.worker_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
-		JOIN krun_organizations o ON o.org_id=r.org_id
-		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
-		ORDER BY d.worker_id, d.ordinal`, targetIDs)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var worker, domain string
-		if err = rows.Scan(&worker, &domain); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		item, ok := st.Workers.Workers[worker]
-		if ok {
-			item.Domains = append(item.Domains, domain)
-			st.Workers.Workers[worker] = item
-		}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()

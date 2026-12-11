@@ -2,8 +2,9 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"reflect"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
@@ -66,64 +67,43 @@ func (s *Store) writeWorkerBuckets(ctx context.Context, tx pgx.Tx, before, after
 	return nil
 }
 
-func (s *Store) writeWorkerR2Bindings(ctx context.Context, tx pgx.Tx, before, after *domain.WorkerState) error {
-	for id, worker := range after.Workers {
-		old := domain.StorageWorkerEnvironments(before.Workers[id])
-		for env, desired := range domain.StorageWorkerEnvironments(worker) {
-			if reflect.DeepEqual(old[env].R2Bindings, desired.R2Bindings) {
-				continue
-			}
-			if err := storageMutation(ctx, tx, s.orm.NewDelete().Model((*models.EnvironmentR2)(nil)).Where("worker_id = ? AND env_name = ?", id, env), false); err != nil {
-				return err
-			}
-			for name, binding := range desired.R2Bindings {
-				if err := checkR2Bucket(ctx, tx, binding.BucketID, worker.Organization); err != nil {
-					return err
-				}
-				row := models.EnvironmentR2{WorkerID: id, EnvName: env, Name: name, BucketID: binding.BucketID}
-				if err := storageMutation(ctx, tx, s.orm.NewInsert().Model(&row).Returning("NULL"), true); err != nil {
-					return err
-				}
-			}
-		}
+func validateAndMarshalR2Bindings(ctx context.Context, tx pgx.Tx, organization string, bindings map[string]domain.WorkerR2Binding) ([]byte, error) {
+	if len(bindings) == 0 {
+		return []byte("{}"), nil
 	}
-	for id, version := range after.Versions {
-		if old, exists := before.Versions[id]; exists {
-			if !reflect.DeepEqual(old.R2Bindings, version.R2Bindings) {
-				return errors.New("version storage bindings are immutable")
-			}
-			continue
-		}
-		for name, binding := range version.R2Bindings {
-			if err := checkR2Bucket(ctx, tx, binding.BucketID, version.Organization); err != nil {
-				return err
-			}
-			row := models.VersionR2{VersionID: id, Name: name, BucketID: binding.BucketID}
-			if err := storageMutation(ctx, tx, s.orm.NewInsert().Model(&row).Returning("NULL"), true); err != nil {
-				return err
-			}
-		}
+	names := make([]string, 0, len(bindings))
+	for name := range bindings {
+		names = append(names, name)
 	}
-	// Explicit deletion also catches removed environments and versions. Runtime
-	// grant reads require the owning rows, so an orphan can never authorize I/O.
-	for id, worker := range before.Workers {
-		current := domain.StorageWorkerEnvironments(after.Workers[id])
-		for env := range domain.StorageWorkerEnvironments(worker) {
-			if _, exists := current[env]; !exists {
-				if err := storageMutation(ctx, tx, s.orm.NewDelete().Model((*models.EnvironmentR2)(nil)).Where("worker_id = ? AND env_name = ?", id, env), false); err != nil {
-					return err
-				}
-			}
+	sort.Strings(names)
+	rawMap := make(map[string]string, len(bindings))
+	for _, name := range names {
+		bucketID := bindings[name].BucketID
+		if err := checkR2Bucket(ctx, tx, bucketID, organization); err != nil {
+			return nil, err
 		}
+		rawMap[name] = bucketID
 	}
-	for id := range before.Versions {
-		if _, exists := after.Versions[id]; !exists {
-			if err := storageMutation(ctx, tx, s.orm.NewDelete().Model((*models.VersionR2)(nil)).Where("version_id = ?", id), false); err != nil {
-				return err
-			}
-		}
+	return json.Marshal(rawMap)
+}
+
+func unmarshalR2Bindings(raw []byte, buckets map[string]domain.WorkerBucket) (map[string]domain.WorkerR2Binding, error) {
+	if len(raw) == 0 {
+		return nil, nil
 	}
-	return nil
+	var ids map[string]string
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]domain.WorkerR2Binding, len(ids))
+	for name, bucketID := range ids {
+		b := buckets[bucketID]
+		out[name] = domain.WorkerR2Binding{StoreID: b.Store, BucketID: bucketID, BucketName: b.Name}
+	}
+	return out, nil
 }
 
 func checkR2Bucket(ctx context.Context, tx pgx.Tx, bucket, organization string) error {
@@ -154,63 +134,6 @@ func readWorkerBuckets(results pgx.BatchResults, st *domain.State) error {
 	return rows.Err()
 }
 
-func readWorkerEnvironmentR2(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var workerID, env, name, bucketID string
-		if err := rows.Scan(&workerID, &env, &name, &bucketID); err != nil {
-			return err
-		}
-		worker, exists := st.Workers.Workers[workerID]
-		if !exists {
-			continue
-		}
-		current, exists := domain.StorageWorkerEnvironments(worker)[env]
-		if !exists {
-			continue
-		}
-		if current.R2Bindings == nil {
-			current.R2Bindings = map[string]domain.WorkerR2Binding{}
-		}
-		current.R2Bindings[name] = domain.WorkerR2Binding{StoreID: st.Workers.Buckets[bucketID].Store, BucketID: bucketID, BucketName: st.Workers.Buckets[bucketID].Name}
-		if env == domain.PreviewBaseName {
-			worker.PreviewBase = &current
-		} else {
-			worker.Environments[env] = current
-		}
-		st.Workers.Workers[workerID] = worker
-	}
-	return rows.Err()
-}
-
-func readWorkerVersionR2(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var versionID, name, bucketID string
-		if err := rows.Scan(&versionID, &name, &bucketID); err != nil {
-			return err
-		}
-		version, exists := st.Workers.Versions[versionID]
-		if !exists {
-			continue
-		}
-		if version.R2Bindings == nil {
-			version.R2Bindings = map[string]domain.WorkerR2Binding{}
-		}
-		version.R2Bindings[name] = domain.WorkerR2Binding{StoreID: st.Workers.Buckets[bucketID].Store, BucketID: bucketID, BucketName: st.Workers.Buckets[bucketID].Name}
-		st.Workers.Versions[versionID] = version
-	}
-	return rows.Err()
-}
-
 type storageReader interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
@@ -223,7 +146,11 @@ func loadVersionStorage(ctx context.Context, reader storageReader, versions map[
 	for id := range versions {
 		ids = append(ids, id)
 	}
-	rows, err := reader.Query(ctx, `SELECT b.version_id,b.name,b.bucket_id,k.name,k.store_id FROM krun_worker_version_r2 b JOIN krun_worker_buckets k ON k.bucket_id=b.bucket_id JOIN krun_worker_versions v ON v.version_id=b.version_id AND v.org_id=k.org_id WHERE b.version_id=ANY($1)`, ids)
+	rows, err := reader.Query(ctx, `SELECT v.version_id, b.name, b.bucket_id, k.name, k.store_id
+		FROM krun_worker_versions v
+		CROSS JOIN LATERAL jsonb_each_text(v.r2_bindings) AS b(name, bucket_id)
+		JOIN krun_worker_buckets k ON k.bucket_id=b.bucket_id AND k.org_id=v.org_id
+		WHERE v.version_id=ANY($1)`, ids)
 	if err != nil {
 		return err
 	}

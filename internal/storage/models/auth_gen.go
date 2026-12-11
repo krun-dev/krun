@@ -29,20 +29,6 @@ type Browser struct {
 	ExpiresAt     time.Time `bun:"expires_at"`
 }
 
-type LoginState struct {
-	bun.BaseModel `bun:"table:krun_login_states,alias:krun_login_states"`
-	StateHash     string    `bun:"state_hash,pk"`
-	Provider      string    `bun:"provider"`
-	BrowserHash   string    `bun:"browser_hash"`
-	Fingerprint   string    `bun:"fingerprint"`
-	Verifier      string    `bun:"verifier"`
-	Nonce         string    `bun:"nonce"`
-	ReturnTo      string    `bun:"return_to"`
-	Generation    int       `bun:"generation"`
-	ExpiresAt     time.Time `bun:"expires_at"`
-	Consumed      bool      `bun:"consumed"`
-}
-
 type EmailLogin struct {
 	bun.BaseModel `bun:"table:krun_email_logins,alias:krun_email_logins"`
 	ChallengeHash string    `bun:"challenge_hash,pk"`

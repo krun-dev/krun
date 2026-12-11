@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
+
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage/models"
 )
@@ -12,24 +14,21 @@ func writeOrganizations(ctx context.Context, tx ormTransaction, before, after ma
 		if existed && previous.Name == organization.Name && previous.Revision == organization.Revision && previous.Admission == organization.Admission && sameStrings(previous.Sources, organization.Sources) {
 			continue
 		}
-		row := models.Organization{OrgID: id, ShortName: organization.ShortName, Name: organization.Name, Revision: organization.Revision, RequireOrgMembership: organization.Admission.RequireOrgMembership, DisablePersonalKeys: organization.Admission.DisablePersonalKeys, DisableMachineKeys: organization.Admission.DisableMachineKeys}
-		if !existed {
-			if err := insertLocator(ctx, "Organization short name already exists", tx.orm.NewInsert().Model(&row).Column("org_id", "short_name", "name", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
-				return err
-			}
-		} else if err := ormCAS(ctx, "Organization changed", tx.orm.NewUpdate().Model(&row).Column("name", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").WherePK().Where("revision = ?", previous.Revision)); err != nil {
+		sources := organization.Sources
+		if sources == nil {
+			sources = []string{}
+		}
+		sourcesJSON, err := json.Marshal(sources)
+		if err != nil {
 			return err
 		}
-		if !existed || !sameStrings(previous.Sources, organization.Sources) {
-			if _, err := tx.orm.NewDelete().Model((*models.OrgSource)(nil)).Where("org_id = ?", id).Exec(ctx); err != nil {
+		row := models.Organization{OrgID: id, ShortName: organization.ShortName, Name: organization.Name, Sources: sourcesJSON, Revision: organization.Revision, RequireOrgMembership: organization.Admission.RequireOrgMembership, DisablePersonalKeys: organization.Admission.DisablePersonalKeys, DisableMachineKeys: organization.Admission.DisableMachineKeys}
+		if !existed {
+			if err := insertLocator(ctx, "Organization short name already exists", tx.orm.NewInsert().Model(&row).Column("org_id", "short_name", "name", "sources", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
 				return err
 			}
-			for _, source := range organization.Sources {
-				row := models.OrgSource{OrgID: id, Source: source}
-				if _, err := tx.orm.NewInsert().Model(&row).On("CONFLICT DO NOTHING").Returning("NULL").Exec(ctx); err != nil {
-					return err
-				}
-			}
+		} else if err := ormCAS(ctx, "Organization changed", tx.orm.NewUpdate().Model(&row).Column("name", "sources", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").WherePK().Where("revision = ?", previous.Revision)); err != nil {
+			return err
 		}
 	}
 	for id, previous := range before {
@@ -44,9 +43,6 @@ func writeOrganizations(ctx context.Context, tx ormTransaction, before, after ma
 			return err
 		}
 		if err := ormCAS(ctx, "Organization changed", tx.orm.NewDelete().Model(&row).WherePK().Where("revision = ?", previous.Revision)); err != nil {
-			return err
-		}
-		if _, err := tx.orm.NewDelete().Model((*models.OrgSource)(nil)).Where("org_id = ?", id).Exec(ctx); err != nil {
 			return err
 		}
 	}

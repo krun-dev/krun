@@ -1,4 +1,8 @@
 
+CREATE OR REPLACE FUNCTION krun_jsonb_values(data jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE STRICT AS $$
+	SELECT COALESCE(array_agg(value), '{}'::text[]) FROM jsonb_each_text(data);
+$$;
+
 CREATE TABLE IF NOT EXISTS krun_meta (
 	key   text PRIMARY KEY,
 	value text NOT NULL
@@ -67,19 +71,14 @@ CREATE TABLE IF NOT EXISTS krun_organizations (
 	disable_personal_keys boolean NOT NULL DEFAULT false,
 	disable_machine_keys boolean NOT NULL DEFAULT false,
 	org_id     text PRIMARY KEY,
- short_name text NOT NULL DEFAULT '',
+	short_name text NOT NULL DEFAULT '',
 	name       text NOT NULL,
+	sources    jsonb NOT NULL DEFAULT '[]'::jsonb,
 	revision   integer NOT NULL DEFAULT 1,
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS krun_organizations_short_name ON krun_organizations(short_name) WHERE short_name <> '';
-
-CREATE TABLE IF NOT EXISTS krun_org_sources (
-	org_id text NOT NULL,
-	source text NOT NULL,
-	PRIMARY KEY (org_id, source)
-);
 
 CREATE TABLE IF NOT EXISTS krun_members (
 	org_id     text NOT NULL,
@@ -261,19 +260,14 @@ CREATE TABLE IF NOT EXISTS krun_browsers (
 );
 CREATE INDEX IF NOT EXISTS krun_browsers_expiry ON krun_browsers (expires_at);
 
-CREATE TABLE IF NOT EXISTS krun_login_states (
-	state_hash   text PRIMARY KEY,
-	provider     text NOT NULL,
-	browser_hash text NOT NULL,
-	fingerprint  text NOT NULL,
-	verifier     text NOT NULL,
-	nonce        text NOT NULL,
-	return_to    text NOT NULL,
-	generation   integer NOT NULL,
-	expires_at   timestamptz NOT NULL,
-	consumed     boolean NOT NULL DEFAULT false
+CREATE TABLE IF NOT EXISTS krun_auth_states (
+	state_hash text PRIMARY KEY,
+	kind       text NOT NULL CHECK (kind IN ('login', 'repository_connect')),
+	payload    jsonb NOT NULL,
+	expires_at timestamptz NOT NULL,
+	consumed   boolean NOT NULL DEFAULT false
 );
-CREATE INDEX IF NOT EXISTS krun_login_states_expiry ON krun_login_states (expires_at);
+CREATE INDEX IF NOT EXISTS krun_auth_states_expiry ON krun_auth_states (expires_at);
 
 CREATE TABLE IF NOT EXISTS krun_email_logins (
 	challenge_hash text PRIMARY KEY,
@@ -292,14 +286,6 @@ CREATE TABLE IF NOT EXISTS krun_email_logins (
 );
 CREATE INDEX IF NOT EXISTS krun_email_logins_ip ON krun_email_logins (ip, sent_at DESC);
 CREATE INDEX IF NOT EXISTS krun_email_logins_expiry ON krun_email_logins (expires_at);
-
-CREATE TABLE IF NOT EXISTS krun_email_send_locks (
-	scope      text NOT NULL,
-	key_hash   text NOT NULL,
-	touched_at timestamptz NOT NULL,
-	PRIMARY KEY (scope, key_hash)
-);
-CREATE INDEX IF NOT EXISTS krun_email_send_locks_age ON krun_email_send_locks (touched_at);
 
 CREATE TABLE IF NOT EXISTS krun_rate_limits (
 	scope        text NOT NULL,
@@ -328,21 +314,12 @@ CREATE TABLE IF NOT EXISTS krun_repository_connections (
 	PRIMARY KEY (user_id, provider_id)
 );
 
-CREATE TABLE IF NOT EXISTS krun_repository_connect_states (
-	state        text PRIMARY KEY,
-	user_id      text NOT NULL,
-	provider_id  text NOT NULL,
-	org_id       text NOT NULL DEFAULT '',
-	browser_hash text NOT NULL,
-	expires_at   timestamptz NOT NULL
-);
-CREATE INDEX IF NOT EXISTS krun_repository_connect_states_expiry ON krun_repository_connect_states (expires_at);
-
 CREATE TABLE IF NOT EXISTS krun_workers (
 	worker_id          text PRIMARY KEY,
 	org_id              text NOT NULL,
 	network_profile     text NOT NULL DEFAULT 'default',
 	repository          jsonb,
+	domains             jsonb NOT NULL DEFAULT '[]'::jsonb,
 	repository_revision integer NOT NULL DEFAULT 0,
 	domains_revision    integer NOT NULL DEFAULT 0,
 	preview_revision    integer NOT NULL DEFAULT 0,
@@ -371,13 +348,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS krun_worker_placements_primary
 CREATE INDEX IF NOT EXISTS krun_worker_placements_pool
 	ON krun_worker_placements (pool_id, state);
 
-CREATE TABLE IF NOT EXISTS krun_worker_domains (
-	worker_id text NOT NULL,
-	domain_id  text NOT NULL,
-	ordinal    integer NOT NULL DEFAULT 0,
-	PRIMARY KEY (worker_id, domain_id)
-);
-
 CREATE TABLE IF NOT EXISTS krun_worker_hyperdrive_configs (
  config_id text PRIMARY KEY,
  org_id text NOT NULL,
@@ -397,13 +367,15 @@ CREATE TABLE IF NOT EXISTS krun_worker_hyperdrive_configs (
 );
 
 CREATE TABLE IF NOT EXISTS krun_worker_environments (
- gradual_asset_retention_seconds integer CHECK (gradual_asset_retention_seconds BETWEEN 0 AND 7776000),
- service_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
- candidate_version_id text NOT NULL DEFAULT '',
- candidate_weight integer NOT NULL DEFAULT 0 CHECK (candidate_weight BETWEEN 0 AND 100000),
- hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
- version_metadata text NOT NULL DEFAULT '',
- assets_binding text NOT NULL DEFAULT '',
+	gradual_asset_retention_seconds integer CHECK (gradual_asset_retention_seconds BETWEEN 0 AND 7776000),
+	service_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	candidate_version_id text NOT NULL DEFAULT '',
+	candidate_weight integer NOT NULL DEFAULT 0 CHECK (candidate_weight BETWEEN 0 AND 100000),
+	hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	secret_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	r2_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	version_metadata text NOT NULL DEFAULT '',
+	assets_binding text NOT NULL DEFAULT '',
 	worker_id           text NOT NULL,
 	env_name             text NOT NULL,
 	enabled              boolean NOT NULL DEFAULT true,
@@ -415,6 +387,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_environments (
 	updated_at           timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (worker_id, env_name)
 );
+CREATE INDEX IF NOT EXISTS krun_worker_environments_secret_bindings ON krun_worker_environments USING gin (krun_jsonb_values(secret_bindings));
 
 -- CF asset sessions expire after one hour. Each file is an individual row;
 -- staging objects use the existing 24-hour source-upload GC inventory.
@@ -457,14 +430,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_secret_versions (
 );
 CREATE INDEX IF NOT EXISTS krun_worker_secret_versions_scope
 	ON krun_worker_secret_versions (worker_id, env_name, name, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS krun_worker_environment_secrets (
-	worker_id       text NOT NULL,
-	env_name         text NOT NULL,
-	name             text NOT NULL,
-	secret_version_id text NOT NULL,
-	PRIMARY KEY (worker_id, env_name, name)
-);
 
 CREATE TABLE IF NOT EXISTS krun_worker_builds (
 	build_id      text PRIMARY KEY,
@@ -536,47 +501,37 @@ CREATE TABLE IF NOT EXISTS krun_worker_artifacts (
 CREATE INDEX IF NOT EXISTS krun_worker_artifacts_created ON krun_worker_artifacts (created_at);
 
 CREATE TABLE IF NOT EXISTS krun_worker_configurations (
- configuration_id text PRIMARY KEY,
- org_id text NOT NULL,
- worker_id text NOT NULL,
- env_name text NOT NULL,
- name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 100),
- message text NOT NULL DEFAULT '' CHECK (octet_length(message) <= 1000),
- variables jsonb NOT NULL DEFAULT '{}'::jsonb,
- hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
- version_metadata text NOT NULL DEFAULT '',
- assets_binding text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now()
+	configuration_id text PRIMARY KEY,
+	org_id text NOT NULL,
+	worker_id text NOT NULL,
+	env_name text NOT NULL,
+	name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 100),
+	message text NOT NULL DEFAULT '' CHECK (octet_length(message) <= 1000),
+	variables jsonb NOT NULL DEFAULT '{}'::jsonb,
+	hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	secret_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	r2_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	version_metadata text NOT NULL DEFAULT '',
+	assets_binding text NOT NULL DEFAULT '',
+	created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS krun_worker_configurations_scope ON krun_worker_configurations(worker_id,env_name,created_at DESC);
 CREATE INDEX IF NOT EXISTS krun_worker_configurations_age ON krun_worker_configurations(created_at);
-
-CREATE TABLE IF NOT EXISTS krun_worker_configuration_secrets (
- configuration_id text NOT NULL,
- name text NOT NULL,
- secret_version_id text NOT NULL,
- PRIMARY KEY(configuration_id,name)
-);
-CREATE INDEX IF NOT EXISTS krun_worker_configuration_secrets_version ON krun_worker_configuration_secrets(secret_version_id);
-
-CREATE TABLE IF NOT EXISTS krun_worker_configuration_r2 (
- configuration_id text NOT NULL,
- name text NOT NULL,
- bucket_id text NOT NULL,
- PRIMARY KEY(configuration_id,name)
-);
+CREATE INDEX IF NOT EXISTS krun_worker_configurations_secret_bindings ON krun_worker_configurations USING gin (krun_jsonb_values(secret_bindings));
 
 CREATE TABLE IF NOT EXISTS krun_worker_versions (
- version_url boolean NOT NULL DEFAULT false,
- service_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
- configuration_id text NOT NULL DEFAULT '',
- created_by text NOT NULL DEFAULT '',
- created_by_name text NOT NULL DEFAULT '',
- hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
- version_metadata text NOT NULL DEFAULT '',
- assets_binding text NOT NULL DEFAULT '',
- tag text NOT NULL DEFAULT '',
- message text NOT NULL DEFAULT '',
+	version_url boolean NOT NULL DEFAULT false,
+	service_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	configuration_id text NOT NULL DEFAULT '',
+	created_by text NOT NULL DEFAULT '',
+	created_by_name text NOT NULL DEFAULT '',
+	hyperdrive_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	secret_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	r2_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
+	version_metadata text NOT NULL DEFAULT '',
+	assets_binding text NOT NULL DEFAULT '',
+	tag text NOT NULL DEFAULT '',
+	message text NOT NULL DEFAULT '',
 	version_id      text PRIMARY KEY,
 	org_id          text NOT NULL,
 	worker_id      text NOT NULL,
@@ -595,13 +550,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS krun_worker_versions_url_prefix ON krun_worker_versions(worker_id, left(version_id, 8)) WHERE version_url;
 CREATE INDEX IF NOT EXISTS krun_worker_versions_configuration ON krun_worker_versions(configuration_id) WHERE configuration_id<>'';
 CREATE INDEX IF NOT EXISTS krun_worker_versions_worker ON krun_worker_versions (worker_id, env_name, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS krun_worker_version_secrets (
-	version_id        text NOT NULL,
-	name              text NOT NULL,
-	secret_version_id text NOT NULL,
-	PRIMARY KEY (version_id, name)
-);
+CREATE INDEX IF NOT EXISTS krun_worker_versions_secret_bindings ON krun_worker_versions USING gin (krun_jsonb_values(secret_bindings));
 
 CREATE TABLE IF NOT EXISTS krun_worker_deployments (
  message text NOT NULL DEFAULT '',
@@ -712,7 +661,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_hostname_routes (
 CREATE INDEX IF NOT EXISTS krun_worker_hostname_routes_worker ON krun_worker_hostname_routes(worker_id, host);
 
 CREATE INDEX IF NOT EXISTS krun_worker_versions_artifact ON krun_worker_versions(artifact_id,worker_id);
-CREATE INDEX IF NOT EXISTS krun_resources_page ON krun_resources(org_id,kind,resource_id);
 CREATE INDEX IF NOT EXISTS krun_worker_idempotency_prefix ON krun_worker_idempotency(idem_key text_pattern_ops);
 CREATE INDEX IF NOT EXISTS krun_worker_builds_schedulable ON krun_worker_builds(reconcile_after,created_at) WHERE state NOT IN ('succeeded','failed');
 CREATE INDEX IF NOT EXISTS krun_worker_operations_schedulable ON krun_worker_operations(reconcile_after,created_at) WHERE state NOT IN ('succeeded','failed','available','superseded');
@@ -739,8 +687,6 @@ CREATE INDEX IF NOT EXISTS krun_worker_environments_confirmed ON krun_worker_env
 CREATE INDEX IF NOT EXISTS krun_worker_history_version ON krun_worker_history(version_id);
 CREATE INDEX IF NOT EXISTS krun_worker_operations_version ON krun_worker_operations(version_id);
 CREATE INDEX IF NOT EXISTS krun_worker_builds_artifact ON krun_worker_builds(artifact_id);
-CREATE INDEX IF NOT EXISTS krun_worker_environment_secrets_version ON krun_worker_environment_secrets(secret_version_id);
-CREATE INDEX IF NOT EXISTS krun_worker_version_secrets_version ON krun_worker_version_secrets(secret_version_id);
 CREATE OR REPLACE FUNCTION krun_mark_resource_retention() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF OLD.kind='worker' THEN
@@ -807,21 +753,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_buckets (
  UNIQUE (org_id, name)
 );
 CREATE INDEX IF NOT EXISTS krun_worker_buckets_org ON krun_worker_buckets(org_id, bucket_id);
-CREATE TABLE IF NOT EXISTS krun_worker_environment_r2 (
- worker_id text NOT NULL,
- env_name text NOT NULL,
- name text NOT NULL,
- bucket_id text NOT NULL,
- PRIMARY KEY (worker_id, env_name, name)
-);
-CREATE INDEX IF NOT EXISTS krun_worker_environment_r2_bucket ON krun_worker_environment_r2(bucket_id);
-CREATE TABLE IF NOT EXISTS krun_worker_version_r2 (
- version_id text NOT NULL,
- name text NOT NULL,
- bucket_id text NOT NULL,
- PRIMARY KEY (version_id, name)
-);
-CREATE INDEX IF NOT EXISTS krun_worker_version_r2_bucket ON krun_worker_version_r2(bucket_id);
 
 CREATE TABLE IF NOT EXISTS krun_worker_cleanup (
  worker_id text PRIMARY KEY,
@@ -961,7 +892,6 @@ CREATE OR REPLACE TRIGGER runtime_orgs AFTER INSERT OR DELETE ON krun_organizati
 CREATE OR REPLACE TRIGGER runtime_environments AFTER INSERT OR DELETE OR UPDATE OF enabled,version_id,candidate_version_id,candidate_weight ON krun_worker_environments FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();
 CREATE OR REPLACE TRIGGER runtime_retained AFTER INSERT OR UPDATE OR DELETE ON krun_worker_retained_assets FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();
 CREATE OR REPLACE TRIGGER runtime_placements AFTER INSERT OR UPDATE OR DELETE ON krun_worker_placements FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();
-CREATE OR REPLACE TRIGGER runtime_domains AFTER INSERT OR UPDATE OR DELETE ON krun_worker_domains FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();
 CREATE OR REPLACE TRIGGER runtime_deployments AFTER INSERT OR UPDATE OR DELETE ON krun_worker_deployments FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();
 CREATE OR REPLACE TRIGGER runtime_version_urls AFTER UPDATE OF version_url ON krun_worker_versions FOR EACH ROW WHEN(OLD.version_url IS DISTINCT FROM NEW.version_url) EXECUTE FUNCTION krun_runtime_source_changed();
 CREATE OR REPLACE TRIGGER runtime_version_deletes AFTER INSERT OR DELETE ON krun_worker_versions FOR EACH ROW EXECUTE FUNCTION krun_runtime_source_changed();

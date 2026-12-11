@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	sql "database/sql"
 	"errors"
 	"sort"
@@ -12,6 +13,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
 )
+
+type loginStatePayload struct {
+	Provider    string `json:"provider"`
+	Browser     string `json:"browser_hash"`
+	Fingerprint string `json:"fingerprint"`
+	Verifier    string `json:"verifier"`
+	Nonce       string `json:"nonce"`
+	ReturnTo    string `json:"return_to"`
+	Generation  int    `json:"generation"`
+}
 
 // beginLoginState advances one browser generation and inserts the OAuth state
 // in the same transaction. Concurrent starts cannot create two valid states at
@@ -33,10 +44,21 @@ func (s *Store) BeginLoginState(ctx context.Context, browserHash string, expecte
 		return domain.Login{}, err
 	}
 	login.Generation = generation
-	if _, err = tx.Exec(ctx, `INSERT INTO krun_login_states
-		(state_hash, provider, browser_hash, fingerprint, verifier, nonce, return_to, generation, expires_at, consumed)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, stateHash, login.Provider, login.Browser,
-		login.Fingerprint, login.Verifier, login.Nonce, login.ReturnTo, login.Generation, login.Expires, login.Consumed); err != nil {
+	payload, err := json.Marshal(loginStatePayload{
+		Provider:    login.Provider,
+		Browser:     login.Browser,
+		Fingerprint: login.Fingerprint,
+		Verifier:    login.Verifier,
+		Nonce:       login.Nonce,
+		ReturnTo:    login.ReturnTo,
+		Generation:  login.Generation,
+	})
+	if err != nil {
+		return domain.Login{}, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO krun_auth_states
+		(state_hash, kind, payload, expires_at, consumed)
+		VALUES ($1,'login',$2,$3,$4)`, stateHash, payload, login.Expires, login.Consumed); err != nil {
 		return domain.Login{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -69,8 +91,7 @@ func (s *Store) BeginEmailLogin(ctx context.Context, browserHash string, expecte
 		return locks[i].scope < locks[j].scope
 	})
 	for _, lock := range locks {
-		if _, err = tx.Exec(ctx, `INSERT INTO krun_email_send_locks (scope, key_hash, touched_at)
-			VALUES ($1,$2,now()) ON CONFLICT (scope,key_hash) DO UPDATE SET touched_at=excluded.touched_at`, lock.scope, lock.hash); err != nil {
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lock.scope+":"+lock.hash); err != nil {
 			return domain.EmailLogin{}, err
 		}
 	}
@@ -116,21 +137,25 @@ func (s *Store) BeginEmailLogin(ctx context.Context, browserHash string, expecte
 }
 
 func (s *Store) LoginState(ctx context.Context, hash string) (domain.Login, bool, error) {
-	var row models.LoginState
-	err := s.orm.NewSelect().Model(&row).Where("state_hash = ?", hash).Scan(ctx)
+	var row models.AuthState
+	err := s.orm.NewSelect().Model(&row).Where("state_hash = ?", hash).Where("kind = ?", "login").Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Login{}, false, nil
 	}
 	if err != nil {
 		return domain.Login{}, false, err
 	}
-	return domain.Login{Provider: row.Provider, Browser: row.BrowserHash, Fingerprint: row.Fingerprint, Verifier: row.Verifier, Nonce: row.Nonce, ReturnTo: row.ReturnTo, Generation: row.Generation, Expires: row.ExpiresAt, Consumed: row.Consumed}, true, nil
+	var payload loginStatePayload
+	if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		return domain.Login{}, false, err
+	}
+	return domain.Login{Provider: payload.Provider, Browser: payload.Browser, Fingerprint: payload.Fingerprint, Verifier: payload.Verifier, Nonce: payload.Nonce, ReturnTo: payload.ReturnTo, Generation: payload.Generation, Expires: row.ExpiresAt, Consumed: row.Consumed}, true, nil
 }
 
 // consumeLoginState marks a login transaction used. The conditional update is
 // what makes a replayed callback lose: rows affected is 0 when it was taken.
 func (s *Store) ConsumeLoginState(ctx context.Context, hash string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_login_states SET consumed=true WHERE state_hash=$1 AND consumed=false`, hash)
+	tag, err := s.pool.Exec(ctx, `UPDATE krun_auth_states SET consumed=true WHERE state_hash=$1 AND kind='login' AND consumed=false`, hash)
 	if err != nil {
 		return false, err
 	}

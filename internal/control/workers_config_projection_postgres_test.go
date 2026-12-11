@@ -42,7 +42,7 @@ func TestPostgresDirtyQueueCoversProjectionChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	changes := []string{
-		`INSERT INTO krun_worker_domains(worker_id,domain_id) VALUES('site-000002','internal')`,
+		`UPDATE krun_workers SET domains='["internal"]'::jsonb WHERE worker_id='site-000002'`,
 		`UPDATE krun_worker_placements SET state='draining' WHERE worker_id='site-000002'`,
 		`DELETE FROM krun_resources WHERE resource_id='site-000002'`,
 	}

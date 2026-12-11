@@ -39,7 +39,7 @@ func queueInvitationRead(ctx context.Context, batch *pgx.Batch, table, query str
 	switch table {
 	case "krun_users":
 		predicate = `user_id=ANY($2::text[])`
-	case "krun_organizations", "krun_org_sources":
+	case "krun_organizations":
 		predicate = `org_id=$1`
 	case "krun_members":
 		predicate = `org_id=$1 AND user_id=ANY($2::text[])`

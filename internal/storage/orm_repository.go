@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/krun-dev/krun/internal/domain"
@@ -9,9 +10,25 @@ import (
 	"github.com/uptrace/bun"
 )
 
-func repositoryConnectUpsert(db bun.IDB, state string, pending domain.WorkerRepositoryConnectState) *bun.InsertQuery {
-	row := models.RepositoryConnectState{State: state, UserID: pending.User, ProviderID: pending.Provider, OrgID: pending.Organization, BrowserHash: pending.Browser, ExpiresAt: pending.Expires}
-	return db.NewInsert().Model(&row).On("CONFLICT (state) DO UPDATE").Set("user_id = EXCLUDED.user_id").Set("provider_id = EXCLUDED.provider_id").Set("org_id = EXCLUDED.org_id").Set("browser_hash = EXCLUDED.browser_hash").Set("expires_at = EXCLUDED.expires_at").Returning("NULL")
+type repositoryConnectStatePayload struct {
+	User         string `json:"user_id"`
+	Provider     string `json:"provider_id"`
+	Organization string `json:"org_id"`
+	Browser      string `json:"browser_hash"`
+}
+
+func repositoryConnectUpsert(db bun.IDB, state string, pending domain.WorkerRepositoryConnectState) (*bun.InsertQuery, error) {
+	payload, err := json.Marshal(repositoryConnectStatePayload{
+		User:         pending.User,
+		Provider:     pending.Provider,
+		Organization: pending.Organization,
+		Browser:      pending.Browser,
+	})
+	if err != nil {
+		return nil, err
+	}
+	row := models.AuthState{StateHash: state, Kind: "repository_connect", Payload: payload, ExpiresAt: pending.Expires}
+	return db.NewInsert().Model(&row).On("CONFLICT (state_hash) DO UPDATE").Set("kind = EXCLUDED.kind").Set("payload = EXCLUDED.payload").Set("expires_at = EXCLUDED.expires_at").Set("consumed = false").Returning("NULL"), nil
 }
 func (s *Store) repositoryConnectionUpsert(ctx context.Context, db bun.IDB, connection domain.WorkerRepositoryConnection) error {
 	access, refresh, err := s.repositoryTokenKeys.seal(connection)
