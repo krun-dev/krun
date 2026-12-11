@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-//go:embed migrations
+//go:embed migrations/*.sql
 var migrationFiles embed.FS
 
 var migrationName = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
@@ -28,13 +28,9 @@ type sqlMigration struct {
 }
 
 func sqlMigrations() ([]sqlMigration, error) {
-	var paths []string
-	for _, pattern := range []string{"migrations/history/*.sql", "migrations/*.sql"} {
-		matches, err := fs.Glob(migrationFiles, pattern)
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, matches...)
+	paths, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		return nil, err
 	}
 	var result []sqlMigration
 	for _, filename := range paths {
@@ -114,6 +110,13 @@ func recordMigration(ctx context.Context, tx pgx.Tx, m sqlMigration) error {
 
 // applyPendingMigrations applies and records each step in the caller's transaction.
 func applyPendingMigrations(ctx context.Context, tx pgx.Tx, migrations []sqlMigration) error {
+	for _, m := range migrations {
+		if m.version > 1 {
+			if err := validateMigrationSQL(m.sql); err != nil {
+				return fmt.Errorf("unsafe migration %s: %w", m.name, err)
+			}
+		}
+	}
 	for _, m := range migrations {
 		if _, err := tx.Exec(ctx, m.sql); err != nil {
 			return fmt.Errorf("apply migration %s: %w", m.name, err)

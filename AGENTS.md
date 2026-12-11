@@ -108,9 +108,10 @@
 
 ## 6. 当前基线
 
-数据库以 `internal/storage/migrations/base/` 内的版本化完整 SQL 初始化空库，以不可变的有序 SQL 升级已有库。
+数据库以 `internal/storage/migrations/0001_initial.sql` 初始化空库，以之后不可变的有序 SQL 升级已有库。
 `internal/storage/schema.sql` 是最新结构快照和模型生成输入。已有库启动时校验迁移历史。
 新增在线迁移须以 `NNNN_online_from_MMMM_描述.sql` 声明最低兼容基线，审核后可由发布流程自动执行。
+迁移 SQL 禁止删表、删列、清空表或删除记录。删除由数据库操作人员单独执行。
 修改表结构时追加 SQL、同步更新快照及模型，
 验证并发读写、旧数据保留和失败回滚。启动过程禁止自动升级已有库、删库、删表或重写旧数据。
 

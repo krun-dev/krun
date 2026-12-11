@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// MigrateSchema applies pending SQL migrations explicitly and reports changes.
+// MigrateSchema applies pending non-destructive SQL migrations and reports changes.
 // Migrations named _maintenance_ require all running control planes to stop first.
 func MigrateSchema(ctx context.Context, dsn string) (bool, error) {
 	return migrateSchema(ctx, dsn, false)

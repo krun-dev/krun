@@ -179,7 +179,7 @@ go run ./cmd/krun-server rotate-runtime-config-epoch --config "$KRUN_CONFIG"
 
 将[自动在线迁移](../../docs/storage.md#发布时自动执行在线迁移)接到发布流程的控制面启动之前。
 使用待发布的 `krun-server` 和主配置，命令成功后再滚动发布。执行前确认迁移兼容所有可能运行或重启的版本。
-空库由控制面直接初始化到基线 0013。
+空库由控制面直接初始化到当前基线。此前的开发库应切换到新的空 schema。删表、删列和删除记录由数据库操作人员单独执行。
 
 文件名带 `_maintenance_` 的迁移按[维护窗口迁移流程](../../docs/storage.md#在维护窗口执行迁移)执行。
 

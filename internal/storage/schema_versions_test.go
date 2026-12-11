@@ -15,7 +15,7 @@ func TestInitialSQLMigrationIsImmutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrations[0].checksum != "c1e65e3bcc0c5e35326319c43ae534e63b18fd0f74e91aefafdeba73118af78f" {
+	if migrations[0].checksum != "f19c6d98bb2010823d40cfcd18c492e81d8173e4f3919dd0772e963e06505552" {
 		t.Fatal("initial migration was modified")
 	}
 }
@@ -25,15 +25,37 @@ func TestBaseSchemaMatchesCurrentSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) > baseSchemaVersion {
-		return
-	}
-	base, err := migrationFiles.ReadFile(fmt.Sprintf("migrations/base/%04d.sql", baseSchemaVersion))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(base) != schemaSQL {
+	if len(migrations) == 1 && migrations[0].sql != schemaSQL {
 		t.Fatal("schema snapshot and base SQL differ at the same version")
+	}
+}
+
+func TestValidateMigrationSQL(t *testing.T) {
+	allowed := []string{
+		`-- DROP TABLE example
+		ALTER TABLE example ADD COLUMN "delete" text DEFAULT 'do not DELETE; it''s a label';`,
+		`/* old /* DROP TABLE example; */ note */ CREATE UNIQUE INDEX example_id ON example(id);`,
+		`INSERT INTO example VALUES (1, 'TRUNCATE'); UPDATE example SET "delete" = 'drop';`,
+	}
+	for _, sql := range allowed {
+		if err := validateMigrationSQL(sql); err != nil {
+			t.Errorf("rejected %q: %v", sql, err)
+		}
+	}
+	rejected := []string{
+		`DrOp TABLE example`,
+		`ALTER TABLE example ADD COLUMN code text, DROP /* column */ COLUMN title`,
+		`TRUNCATE TABLE example`,
+		`CREATE TABLE extra (id int); DELETE FROM example`,
+		`WITH removed AS (DELETE FROM example RETURNING id) INSERT INTO extra SELECT id FROM removed`,
+		`DO $$ BEGIN EXECUTE 'DROP TABLE example'; END $$`,
+		`CREATE FUNCTION cleanup() RETURNS void LANGUAGE sql AS 'DELETE FROM example'`,
+		`/* unterminated DROP TABLE example`,
+	}
+	for _, sql := range rejected {
+		if err := validateMigrationSQL(sql); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
 	}
 }
 
@@ -54,7 +76,7 @@ func TestPostgresMigrationHistoryAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = applyPendingMigrations(ctx, tx, []sqlMigration{second, {version: len(migrations) + 2, name: "bad.sql", sql: `INVALID SQL`, checksum: "bad"}}); err == nil {
+	if err = applyPendingMigrations(ctx, tx, []sqlMigration{second, {version: len(migrations) + 2, name: "bad.sql", sql: `CREATE TABLE invalid (`, checksum: "bad"}}); err == nil {
 		t.Fatal("invalid SQL succeeded")
 	}
 	_ = tx.Rollback(ctx)
@@ -182,161 +204,6 @@ func TestPostgresMigrationLockDoesNotBlockMetadataWrites(t *testing.T) {
 	}
 }
 
-func TestPostgresRemoveUnusedColumns(t *testing.T) {
-	ctx := t.Context()
-	schema := testpgx.NewSchema(t, "krun_unused_columns")
-	pool, err := openPostgresPool(ctx, schema.DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	migrations, err := sqlMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := migrations[:10]
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if err := createMigrationLedger(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := applyPendingMigrations(ctx, tx, before); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO krun_users(user_id, source, subject, name) VALUES ('user', 'local', 'subject', 'Saved user');
-		INSERT INTO krun_members(org_id, user_id) VALUES ('org', 'user');
-		INSERT INTO krun_org_invitation_redemptions(invitation_id, user_id, joined_at) VALUES ('invite', 'user', now());
-		INSERT INTO worker_asset_objects(object_key, artifact_id) VALUES ('asset', 'artifact');
-		SELECT krun_runtime_touch('version', 'saved-version');
-		CREATE VIEW generation_timestamp AS SELECT changed_at FROM worker_runtime_generations;
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{}); err == nil {
-		store.Close()
-		t.Fatal("opened a database with pending maintenance")
-	}
-	if applied, err := MigrateSchemaOnline(ctx, schema.DSN); applied || err == nil || !strings.Contains(err.Error(), "requires a maintenance window") {
-		t.Fatalf("automatic migration must stop for pending maintenance: applied=%v err=%v", applied, err)
-	}
-	if applied, err := MigrateSchema(ctx, schema.DSN); err == nil || applied {
-		t.Fatalf("migration removed a column required by a view: applied=%v err=%v", applied, err)
-	}
-	var stamp time.Time
-	if err := pool.QueryRow(ctx, `SELECT updated_at FROM krun_users WHERE user_id='user'`).Scan(&stamp); err != nil || stamp.IsZero() {
-		t.Fatalf("failed migration altered user metadata: timestamp=%v err=%v", stamp, err)
-	}
-	if _, err := pool.Exec(ctx, `DROP VIEW generation_timestamp`); err != nil {
-		t.Fatal(err)
-	}
-	if applied, err := MigrateSchema(ctx, schema.DSN); err != nil || !applied {
-		t.Fatalf("migration: applied=%v err=%v", applied, err)
-	}
-
-	store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	if _, err := pool.Exec(ctx, `SELECT krun_runtime_touch('version', 'saved-version')`); err != nil {
-		t.Fatal(err)
-	}
-	var name, member, redemption, artifact string
-	var generation int
-	err = pool.QueryRow(ctx, `
-		SELECT u.name, m.user_id, r.invitation_id, a.artifact_id, g.generation
-		FROM krun_users u
-		JOIN krun_members m ON m.user_id=u.user_id AND m.org_id='org'
-		JOIN krun_org_invitation_redemptions r ON r.user_id=u.user_id
-		JOIN worker_asset_objects a ON a.object_key='asset'
-		JOIN worker_runtime_generations g ON g.kind='version' AND g.resource_id='saved-version'
-		WHERE u.user_id='user'`).Scan(&name, &member, &redemption, &artifact, &generation)
-	if err != nil || name != "Saved user" || member != "user" || redemption != "invite" || artifact != "artifact" || generation != 3 {
-		t.Fatalf("stored data after migration: user=%q member=%q invitation=%q artifact=%q generation=%d err=%v",
-			name, member, redemption, artifact, generation, err)
-	}
-	tx, err = pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if err := checkServingMigrationLedger(ctx, tx, before); err == nil {
-		t.Fatal("maintenance migration accepted by the previous schema baseline")
-	}
-}
-
-func TestPostgresMergeAPIKeyCredentials(t *testing.T) {
-	ctx := t.Context()
-	schema := testpgx.NewSchema(t, "krun_merge_key_credentials")
-	pool, err := openPostgresPool(ctx, schema.DSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	migrations, err := sqlMigrations()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if err := createMigrationLedger(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := applyPendingMigrations(ctx, tx, migrations[:12]); err != nil {
-		t.Fatal(err)
-	}
-	until := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
-	if _, err := tx.Exec(ctx, `INSERT INTO krun_api_keys(key_id,owner_user_id,scope_kind,name,prefix,policy,revision)
-		VALUES ('key','user','personal','fixture','prefix','{}',7);
-		INSERT INTO krun_api_key_hashes(key_id,hash) VALUES ('key','current');
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO krun_previous_key_credentials(key_id,hash,expires_at)
-		VALUES ('key','previous',$1), ('key','current',$1), ('key','expired',now()-interval '1 hour')`, until); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if applied, err := MigrateSchema(ctx, schema.DSN); err != nil || !applied {
-		t.Fatalf("migration: applied=%v err=%v", applied, err)
-	}
-
-	store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	for _, hash := range []string{"current", "previous"} {
-		id, revision, found, err := store.APIKeyCredential(ctx, hash)
-		if err != nil || !found || id != "key" || revision != 7 {
-			t.Fatalf("%s lookup: key=%q revision=%d found=%v err=%v", hash, id, revision, found, err)
-		}
-	}
-	if _, _, found, err := store.APIKeyCredential(ctx, "expired"); err != nil || found {
-		t.Fatalf("expired lookup: found=%v err=%v", found, err)
-	}
-	var current, historical int
-	var expiry time.Time
-	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expires_at IS NULL),
-		count(*) FILTER (WHERE expires_at IS NOT NULL), max(expires_at) FILTER (WHERE hash='previous')
-		FROM krun_api_key_credentials WHERE key_id='key'`).Scan(&current, &historical, &expiry); err != nil ||
-		current != 1 || historical != 2 || !expiry.Equal(until) {
-		t.Fatalf("credential migration: current=%d history=%d expiry=%v err=%v", current, historical, expiry, err)
-	}
-}
-
 func TestPostgresMigrateCurrentOrMissingLedger(t *testing.T) {
 	ctx := context.Background()
 	schema := testpgx.NewSchema(t, "krun_migration_explicit")
@@ -387,6 +254,20 @@ func TestPostgresAutomaticOnlineMigration(t *testing.T) {
 	defer tx.Rollback(ctx)
 	if applied, err := migratePendingSchema(ctx, tx, append(migrations, next, later), true); applied || err == nil || !strings.Contains(err.Error(), "before continuing") {
 		t.Fatalf("automatic migration must reject skipping a required release: applied=%v err=%v", applied, err)
+	}
+	later.name = fmt.Sprintf("%04d_maintenance_change_example.sql", later.version)
+	if applied, err := migratePendingSchema(ctx, tx, append(migrations, next, later), true); applied || err == nil || !strings.Contains(err.Error(), "requires a maintenance window") {
+		t.Fatalf("automatic migration must reject the entire batch before pending maintenance: applied=%v err=%v", applied, err)
+	}
+	for _, onlineOnly := range []bool{true, false} {
+		destructive := later
+		if onlineOnly {
+			destructive.name = fmt.Sprintf("%04d_online_from_%04d_drop_example.sql", later.version, current)
+		}
+		destructive.sql = "DROP TABLE krun_meta"
+		if applied, err := migratePendingSchema(ctx, tx, append(migrations, next, destructive), onlineOnly); applied || err == nil || !strings.Contains(err.Error(), "executed separately") {
+			t.Fatalf("unsafe batch was not rejected (online-only=%v): applied=%v err=%v", onlineOnly, applied, err)
+		}
 	}
 	var created bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('online_migration_example') IS NOT NULL`).Scan(&created); err != nil || created {

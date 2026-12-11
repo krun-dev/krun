@@ -5,7 +5,8 @@ krun 是一个自托管应用平台，目标是提供类似 Cloudflare Workers�
 本目录仅记录已实现行为、运行契约与复现方式。主配置以
 [config/example.yaml](../config/example.yaml) 为准，数据库以
 [internal/storage/migrations/](../internal/storage/migrations/) 保存建库基线和升级链，`schema.sql` 为最新结构快照。
-空库直接初始化到基线 0013。已有库按迁移账本保留数据并增量升级。
+空库直接从最新结构建立初始基线。此前的开发库需切换到新的空 schema。
+从此基线初始化的数据库按迁移账本增量升级，删除操作由数据库操作人员单独执行。
 
 面向用户的文档使用 Starlight，源码位于 [`user-docs/src/content/docs/`](../user-docs/src/content/docs/)。
 `npm run build` 将文档静态构建并合并到控制台产物；`npm run docs:dev` 可单独预览
@@ -66,6 +67,5 @@ KRUN_INTERNAL_DOCS_DIR=../docs-internal npm run docs:dev
 | 自动化验证 | [验证](verification.md) |
 | 规模边界与压测复现 | [规模](performance-scaling.md) |
 
-现有库迁移历史不匹配或存在待执行迁移时会拒绝启动。受支持的旧库可按
-[数据库升级与恢复](../deploy/production/README.md#更新与恢复)在维护窗升级。仅对可丢弃的
-开发或测试库执行显式重建。
+现有库迁移历史不匹配或存在待执行迁移时会拒绝启动。已经使用当前基线的数据库可按
+[数据库升级与恢复](../deploy/production/README.md#更新与恢复)执行后续迁移。

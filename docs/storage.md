@@ -43,7 +43,7 @@ IAM 与 Workers 是两套独立分区，**不共享事务**：
 
 构建日志正文仅存于对象存储；`krun_worker_build_private` 只保留 `log_key` 引用，不含日志正文列。
 
-`internal/storage/schema.sql` 是当前结构快照和模型生成输入。新库直接执行 `migrations/base/0013.sql`，再应用更高版本的迁移。已有库按迁移记录增量升级。
+`internal/storage/schema.sql` 是当前结构快照和模型生成输入。空库直接执行 `migrations/0001_initial.sql`，之后按迁移记录增量升级。
 
 ## 读路径
 
@@ -119,10 +119,12 @@ CF 资产临时对象在写入前登记 `krun_worker_source_uploads`，由现有
 
 ## Schema 基线
 
-`OpenStore` 在空 schema 执行完整基线 `internal/storage/migrations/base/0013.sql`，登记基线覆盖的
-迁移版本、文件名和 SHA-256，再执行基线之后的迁移。旧增量 SQL 移至 `migrations/history/`，
-历史文件的名称和内容保持不变，已有库继续按同一份账本校验和升级。
-已有库启动时要求该版本所需的迁移已经执行。发布流程须先完成迁移，再运行 `serve`。
+`OpenStore` 在空 schema 执行完整基线 `internal/storage/migrations/0001_initial.sql`，登记迁移
+版本、文件名和 SHA-256，再执行后续迁移。此前的开发库需使用新的空 schema，现有数据由操作人员处理。
+从当前基线初始化的数据库启动时要求该版本所需的迁移已经执行。发布流程须先完成迁移，再运行 `serve`。
+两个迁移命令都会拒绝包含 `DROP`、`DELETE` 或 `TRUNCATE` 的增量 SQL，包括 `ALTER TABLE … DROP COLUMN`。
+增量 SQL 支持常用建表、改表、索引和数据回填语句，过程定义和动态 SQL 需单独处理。
+删表、删列、清空表和删除记录由数据库操作人员在迁移流程之外执行。
 新版迁移可声明兼容的最低 schema 版本，例如 `0002_online_from_0001_add_example.sql` 表示
 从基线 0001 开始的控制面可与此迁移后的库并行运行。支持此协议的旧版本启动时会校验自己的完整
 历史，以及后续迁移的连续版本、名称和校验和格式；未标记或最低兼容版本过高时拒绝启动。未知迁移
@@ -143,20 +145,15 @@ krun-server migrate --online-only --config "$KRUN_CONFIG"
 
 ### 手动执行在线迁移
 
-适用于已经完成上述兼容协议过渡、且迁移经过在线兼容验证的已有数据库。需要 Python 3、`psql`，
-PostgreSQL service 文件中配置目标库、凭据和应用 schema 的 `search_path`。以下以未来迁移为例，
-将 `MIGRATION` 替换为目标版本实际包含的文件名；按版本顺序逐个运行：
+需要人工触发在线迁移时，使用待发布的二进制和目标环境的主配置：
 
 ```sh
-MIGRATION=0002_online_from_0001_add_example.sql
-python3 scripts/render-online-migration.py "$MIGRATION" > /tmp/krun-online-migration.sql
-# 审核生成的 SQL、目标数据库和 schema 后执行：
-psql 'service=krun_production' -v ON_ERROR_STOP=1 -f /tmp/krun-online-migration.sql
+KRUN_CONFIG=/path/to/main.yaml
+krun-server migrate --online-only --config "$KRUN_CONFIG"
 ```
 
-生成脚本在事务内核验此前每条迁移的版本、文件名和 SHA-256，执行 SQL 并登记本次迁移；
-任何一步失败都回滚，记录已存在或历史不符时拒绝执行。核对 PostgreSQL service 的库和 schema
-与应用配置相同。迁移成功后滚动部署新版本，确认旧、新 Pod 同时健康及读写正常，再完成发布。
+命令在事务内校验迁移账本、执行 SQL 并登记版本，失败时整批回滚。迁移成功后滚动部署新版本，
+确认旧、新 Pod 同时健康及读写正常，再完成发布。
 如执行结果因连接中断不明，先核对迁移记录与数据库状态，不要直接重复或手工修改记录。
 
 文件名的 `online_from_NNNN` 标记必须对应已发布的最低兼容 schema。在线迁移仅做兼容性扩展。
@@ -176,15 +173,6 @@ krun-server migrate --config "$KRUN_CONFIG"
 
 升级成功后启动新版本。较旧控制面会在启动时拒绝通过此迁移的数据库。迁移失败会回滚；
 若迁移已经成功、仍需切回旧版本，则从迁移前的备份恢复。
-
-升级到 `0011_maintenance_drop_unused_columns.sql` 时，主配置中应删掉已经失效的
-`workers.gateways[].base`。该迁移会移除几个无读取路径的时间戳，保留账号、成员、邀请核销、
-资产对象索引和 Runtime 代次的记录与主键。
-
-`0012_maintenance_remove_legacy_runtime_config.sql` 移除旧配置分发表，并为现有 Worker 排队重建路由投影。
-迁移前停掉控制面与 serving Runtime，迁移后启动使用 `/api/internal/workers/config/watch` 的新版本。
-
-`0013_maintenance_merge_api_key_credentials.sql` 合并当前和历史 API Key 凭据，保留凭据摘要及历史凭据的到期时间。
 
 新增迁移时，追加连续编号的迁移文件，保持已发布文件不变。同步更新 `schema.sql`、生成模型和数据库测试，确保新库和升级库结构一致。备份、历史版本升级与恢复步骤见[生产部署](../deploy/production/README.md#更新与恢复)。
 

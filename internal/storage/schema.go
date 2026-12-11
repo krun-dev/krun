@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,8 +18,6 @@ import (
 //
 //go:embed schema.sql
 var schemaSQL string
-
-const baseSchemaVersion = 13
 
 // Existing databases must have the complete expected migration history before serving.
 func initializeStoreSchema(ctx context.Context, pool *pgxpool.Pool) error {
@@ -50,25 +47,10 @@ func initializeStoreSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	if err = requireEmptySchema(ctx, tx); err != nil {
 		return err
 	}
-	if len(migrations) < baseSchemaVersion {
-		return errors.New("schema base version exceeds known migration history")
-	}
-	base, err := migrationFiles.ReadFile(fmt.Sprintf("migrations/base/%04d.sql", baseSchemaVersion))
-	if err != nil {
-		return err
-	}
-	if _, err = tx.Exec(ctx, string(base)); err != nil {
-		return err
-	}
 	if err = createMigrationLedger(ctx, tx); err != nil {
 		return err
 	}
-	for _, migration := range migrations[:baseSchemaVersion] {
-		if err = recordMigration(ctx, tx, migration); err != nil {
-			return err
-		}
-	}
-	if err = applyPendingMigrations(ctx, tx, migrations[baseSchemaVersion:]); err != nil {
+	if err = applyPendingMigrations(ctx, tx, migrations); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
