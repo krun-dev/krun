@@ -20,6 +20,9 @@ const (
 	scopeActorAudit
 	// scopeOrganization bounds workers and IAM rows to one organization.
 	scopeOrganization
+	// scopeWorkspaceDiscovery loads only Workspaces the actor may discover.
+	scopeWorkspaceDiscovery
+	scopeWorkspaceDirectory
 	// scopeOrganizationWide loads every user, group and grant in one
 	// organization for its administration lists.
 	scopeOrganizationWide

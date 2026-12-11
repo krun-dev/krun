@@ -33,7 +33,7 @@ func (s *Service) PreviewBase(ctx context.Context, st *domain.State, p authoriza
 	if in.Variables != nil {
 		base.Variables = domain.CloneWorkerVariables(in.Variables)
 	}
-	if err := s.applyWorkerEnvironmentBindings(ctx, st, ref.Organization, &base, *in); err != nil {
+	if err := s.applyWorkerEnvironmentBindings(ctx, st, ref.RuntimeNamespace(), &base, *in); err != nil {
 		return nil, Read, err
 	}
 	base.ConfigRevision++

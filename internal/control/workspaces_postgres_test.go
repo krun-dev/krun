@@ -1,0 +1,144 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/krun-dev/krun/internal/domain"
+)
+
+func TestWorkspaceGuestSessionAndPersonalKeyIsolation(t *testing.T) {
+	s, store, _ := cfTestServer(t)
+	if err := store.Update(context.Background(), PartitionIAM, func(st *State) error {
+		st.Users["guest"] = User{ID: "guest", Source: "local", Subject: "guest", Status: "active", AuthVersion: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	insertTestSession(t, store, "workspace-browser-session", Session{User: "guest", CSRF: "workspace-csrf"})
+
+	run := func(method, path, credential, body string, status int, out any) {
+		t.Helper()
+		var response *httptest.ResponseRecorder
+		if credential == "browser" {
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", "http://127.0.0.1:8080")
+			req.Header.Set("X-CSRF-Token", "workspace-csrf")
+			req.AddCookie(&http.Cookie{Name: s.cookieName("session"), Value: "workspace-browser-session"})
+			response = httptest.NewRecorder()
+			s.ServeHTTP(response, req)
+		} else {
+			response = request(s, method, path, credential, body)
+		}
+		if response.Code != status {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, path, response.Code, status, response.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(response.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	const admin = "krun_cli_admin"
+	const collection = "/api/v1/orgs/org-a/workspaces"
+	var first, second domain.Workspace
+	run("POST", collection, admin, `{"name":"Orders"}`, 201, &first)
+	run("POST", collection, admin, `{"name":"Platform"}`, 201, &second)
+	firstPath, secondPath := collection+"/"+first.ID, collection+"/"+second.ID
+
+	var resourceA, resourceB Resource
+	run("POST", firstPath+"/models", admin, `{"name":"Catalog"}`, 201, &resourceA)
+	run("POST", secondPath+"/models", admin, `{"name":"Catalog"}`, 201, &resourceB)
+	if resourceA.Workspace != first.ID || resourceB.Workspace != second.ID || resourceA.ID == resourceB.ID {
+		t.Fatalf("incorrect resource ownership: %+v, %+v", resourceA, resourceB)
+	}
+	var worker Resource
+	run("POST", firstPath+"/workers", admin, `{"name":"orders-guest-test"}`, 201, &worker)
+	run("POST", secondPath+"/workers", admin, `{"name":"platform-guest-test"}`, 201, nil)
+
+	var personal struct {
+		Key string `json:"key"`
+	}
+	run("POST", "/api/v1/me/api-keys", "browser", `{"name":"CLI","expires_in":3600}`, 201, &personal)
+	if personal.Key == "" {
+		t.Fatal("missing personal Key secret")
+	}
+	var invite domain.WorkspaceInvitation
+	run("POST", firstPath+"/invitations", admin, `{"user_id":"guest","role":"viewer"}`, 201, &invite)
+	run("GET", firstPath+"/invitations", admin, "", 200, nil)
+	run("GET", cfPrefix+"/accounts/"+first.ID+"/members/"+invite.ID, admin, "", 200, nil)
+	run("POST", firstPath+"/invitations", admin, `{"user_id":"guest","role":"developer"}`, 409, nil)
+	accept := firstPath + "/invitations/" + invite.ID + "/accept"
+	run("GET", firstPath, personal.Key, "", 404, nil)
+	run("POST", accept, personal.Key, "", 403, nil)
+	run("POST", accept, "krun_cli_viewer", "", 404, nil)
+	run("POST", accept, "browser", "", 201, nil)
+	run("POST", accept, "browser", "", 404, nil)
+	run("GET", firstPath+"/members", admin, "", 200, nil)
+	run("GET", cfPrefix+"/accounts/"+first.ID+"/members/guest", admin, "", 200, nil)
+	run("GET", cfPrefix+"/accounts/"+first.ID+"/members", "browser", "", 403, nil)
+
+	for _, credential := range []string{"browser", personal.Key} {
+		var list struct {
+			Items []domain.Workspace `json:"items"`
+		}
+		run("GET", "/api/v1/me/workspaces", credential, "", 200, &list)
+		if len(list.Items) != 1 || list.Items[0].ID != first.ID {
+			t.Fatalf("wrong discovery result: %+v", list.Items)
+		}
+		var models struct {
+			Items []Resource `json:"items"`
+		}
+		run("GET", firstPath+"/models", credential, "", 200, &models)
+		if len(models.Items) != 1 || models.Items[0].ID != resourceA.ID {
+			t.Fatalf("wrong resource list: %+v", models.Items)
+		}
+		run("GET", firstPath+"/models/"+resourceA.ID, credential, "", 200, nil)
+		run("GET", firstPath+"/workers/"+worker.ID, credential, "", 200, nil)
+		run("GET", firstPath+"/workers/"+worker.Locator, credential, "", 200, nil)
+		var workerList struct{ Items []Resource }
+		run("GET", firstPath+"/workers?worker="+worker.Locator, credential, "", 200, &workerList)
+		if len(workerList.Items) != 1 || workerList.Items[0].ID != worker.ID {
+			t.Fatalf("workspace Worker selector returned: %+v", workerList)
+		}
+		run("GET", firstPath+"/workers?worker=platform-guest-test", credential, "", 200, &workerList)
+		if len(workerList.Items) != 0 {
+			t.Fatalf("sibling Worker leaked into Workspace list: %+v", workerList)
+		}
+		run("GET", firstPath+"/permissions", credential, "", 200, nil)
+		run("GET", secondPath+"/permissions", credential, "", 404, nil)
+		var accounts struct{ Result []struct{ ID string } }
+		run("GET", cfPrefix+"/accounts", credential, "", 200, &accounts)
+		if len(accounts.Result) != 1 || accounts.Result[0].ID != first.ID {
+			t.Fatalf("wrong Cloudflare account discovery: %+v", accounts)
+		}
+		run("GET", cfPrefix+"/accounts/"+first.ID+"/workers/scripts/"+worker.Locator+"/versions", credential, "", 200, nil)
+		var parents struct{ Result []struct{ ID string } }
+		run("GET", cfPrefix+"/accounts/"+first.ID+"/organizations", credential, "", 200, &parents)
+		if len(parents.Result) != 1 || parents.Result[0].ID != first.Organization {
+			t.Fatalf("wrong Workspace parent organization: %+v", parents)
+		}
+		run("GET", cfPrefix+"/organizations/"+first.Organization, credential, "", 404, nil)
+		run("GET", cfPrefix+"/accounts/"+second.ID, credential, "", 404, nil)
+		run("GET", secondPath+"/models", credential, "", 404, nil)
+		run("GET", secondPath+"/models/"+resourceB.ID, credential, "", 404, nil)
+		run("GET", firstPath+"/models/"+resourceB.ID, credential, "", 404, nil)
+		run("GET", "/api/v1/orgs/org-b/workspaces/"+first.ID, credential, "", 404, nil)
+		run("GET", "/api/v1/orgs/org-a/models/"+resourceA.ID, credential, "", 404, nil)
+		run("GET", "/api/v1/orgs/org-a/workers/"+worker.ID, credential, "", 404, nil)
+		run("GET", "/api/v1/orgs/org-a/members", credential, "", 403, nil)
+		run("PATCH", firstPath+"/models/"+resourceA.ID, credential, `{"name":"Denied","expected_revision":1}`, 403, nil)
+	}
+	run("GET", firstPath+"/models/"+resourceA.ID, "krun_cli_viewer", "", 404, nil)
+	run("DELETE", firstPath+"/members/guest", admin, "", 204, nil)
+	run("POST", accept, "browser", "", 404, nil)
+	run("GET", firstPath+"/models/"+resourceA.ID, "browser", "", 404, nil)
+	run("GET", firstPath+"/models/"+resourceA.ID, personal.Key, "", 404, nil)
+	run("GET", cfPrefix+"/accounts/"+first.ID, personal.Key, "", 404, nil)
+}

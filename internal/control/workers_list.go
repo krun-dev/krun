@@ -55,9 +55,10 @@ func workerPage(st *State, r *http.Request, summaries []workerapp.WorkerSummary)
 		return nil, 0, err
 	}
 	workerID := workerFilter(r)
+	workspace := r.PathValue("workspace")
 	ids := []string{}
 	for _, resource := range st.Resources {
-		if resource.Kind != "worker" || resource.Organization != r.PathValue("org") {
+		if resource.Kind != "worker" || resource.Organization != r.PathValue("org") || (workspace != "" && resource.Workspace != workspace) {
 			continue
 		}
 		if workerID != "" {

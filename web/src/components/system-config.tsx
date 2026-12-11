@@ -2,8 +2,9 @@ import { useTranslation } from "react-i18next";
 import { t } from "@/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, Loading, PageHeader } from "./common";
+import { Loading, PageHeader } from "./common";
 import { DataTable, ErrorState, useData } from "./management";
+import { OIDCDirectorySettings } from "./oidc-directory-settings";
 import { RuntimePoolManifests } from "./runtime-pool-manifests";
 
 type RuntimePool = {
@@ -163,8 +164,9 @@ export default function SystemConfigPage({ refresh }: { refresh: number }) {
     <>
       <PageHeader
         title={t("系统配置")}
-        description={t("查看 Workers 的资源池和网络配置。")}
+        description={t("管理 OIDC 目录同步，查看 Workers 的资源池和网络配置。")}
       />
+      <OIDCDirectorySettings refresh={refresh} />
       {loading ? (
         <Loading />
       ) : error ? (
@@ -174,9 +176,7 @@ export default function SystemConfigPage({ refresh }: { refresh: number }) {
           workers={data.workers}
           deployment={data.deployment}
         />
-      ) : (
-        <Empty title={t("Workers 未配置")} />
-      )}
+      ) : null}
     </>
   );
 }

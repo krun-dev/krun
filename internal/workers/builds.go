@@ -78,7 +78,7 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 	compatibilityFlags := in.CompatibilityFlags
 	switch in.SourceType {
 	case "local-project":
-		if local == nil || local.ConfigPath == "" || !ValidWorkerSourceUpload(t.Organization, in.SourceUpload) {
+		if local == nil || local.ConfigPath == "" || !ValidWorkerSourceUpload(workerAccount(t), in.SourceUpload) {
 			return nil, Read, domain.Invalid("WORKER_BUILD_INVALID", "Use the local upload endpoint for project builds")
 		}
 	case "repository":
@@ -121,7 +121,7 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 		if in.SourceUpload != "" {
 			// Assets (up to 20 MiB) cannot travel through the JSON request body,
 			// so clients upload one source bundle and reference it here.
-			if !ValidWorkerSourceUpload(t.Organization, in.SourceUpload) {
+			if !ValidWorkerSourceUpload(workerAccount(t), in.SourceUpload) {
 				return nil, Read, domain.Invalid("WORKER_BUILD_INVALID", "source_upload must reference an uploaded source bundle")
 			}
 			if len(in.Files) != 0 || in.Entrypoint == "" {
@@ -163,7 +163,7 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 		}
 		job = prefix + securetoken.Digest(id)[:24]
 	}
-	b := domain.WorkerBuild{ID: id, Organization: t.Organization, Worker: t.ID, Environment: in.Environment, State: "queued", Entrypoint: in.Entrypoint, SourceDigest: workerartifact.BytesDigest(raw), Profile: workerartifact.WorkerProfile, CompatibilityDate: compatibilityDate, CompatibilityFlags: compatibilityFlags, Job: job, Assets: in.Assets, Created: time.Now().UTC()}
+	b := domain.WorkerBuild{ID: id, Organization: workerAccount(t), Worker: t.ID, Environment: in.Environment, State: "queued", Entrypoint: in.Entrypoint, SourceDigest: workerartifact.BytesDigest(raw), Profile: workerartifact.WorkerProfile, CompatibilityDate: compatibilityDate, CompatibilityFlags: compatibilityFlags, Job: job, Assets: in.Assets, Created: time.Now().UTC()}
 	if in.SourceUpload != "" {
 		b.SourceDigest = ""
 	}
@@ -188,7 +188,7 @@ func (s *Service) WorkerSourceUploadCreate(ctx context.Context, st *domain.State
 	if e != nil {
 		return nil, Read, e
 	}
-	key, url, e := s.Controller.SourceUploadURL(ctx, t.Organization)
+	key, url, e := s.Controller.SourceUploadURL(ctx, workerAccount(t))
 	if e != nil {
 		return nil, Read, domain.Unavailable("SOURCE_UPLOAD_UNAVAILABLE", "Source storage unavailable")
 	}
@@ -204,7 +204,7 @@ func (s *Service) WorkerBuildList(ctx context.Context, st *domain.State, p autho
 	out := []domain.WorkerBuild{}
 	for _, b := range st.Workers.Builds {
 		if b.Worker == t.ID {
-			d, e := authorization.Authorize(st, p, "worker.version.read", authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Environment: b.Environment})
+			d, e := authorization.Authorize(st, p, "worker.version.read", authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Workspace: t.Workspace, Environment: b.Environment})
 			if e != nil {
 				return nil, Read, e
 			}
@@ -220,7 +220,7 @@ func (s *Service) WorkerBuildList(ctx context.Context, st *domain.State, p autho
 
 func (s *Service) WorkerGetBuild(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (domain.WorkerBuild, error) {
 	b, ok := st.Workers.Builds[ref.Item]
-	if !ok || b.Worker != ref.Worker || b.Organization != ref.Organization {
+	if !ok || b.Worker != ref.Worker || b.Organization != ref.RuntimeNamespace() {
 		return b, domain.NotFound()
 	}
 	_, e := s.WorkerTarget(st, ref, b.Environment, action, p)

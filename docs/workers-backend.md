@@ -2,7 +2,7 @@
 
 业务实现在 `internal/workers`，HTTP 入口在 `internal/control/workers_*.go`，构建器和运行时分别在 `workers/builder`、`workers/runtime`。复用现有 Go 控制服务的登录、API Key、Cedar 权限和 PostgreSQL 状态存储。界面集成在 React 控制台，体验入口与验证见 [Workers 控制台](workers-console.md)。kind 部署与验收入口见 [部署说明](../deploy/workers-kind/README.md)。
 
-Workers 与认证配置在同一个 YAML 文件，完整示例见 [config/example.yaml](../config/example.yaml) 的 `workers:` 段。配置该段即启用 Workers；省略时控制面仍正常启动，所有 Workers 接口返回 `503 WORKERS_NOT_CONFIGURED`，`/api/auth/me` 的 `workers_configured` 为 `false`，控制台显示“Workers 未配置”。
+Workers 和认证使用同一份 YAML。控制面启动需要配置 Workers、内部监听地址和加密密钥。密钥同时用于加密 Worker Secret 与 Hyperdrive 数据库凭据。生产设置见 [config/example.yaml](../config/example.yaml)，本地环境可通过 [一键启动](local-dev.md) 生成这些依赖。
 
 控制面、builder 和 runtime 可以使用不同的 S3 endpoint，但必须指向同一个桶和
 前缀。配置与访问模式见 [对象存储](object-storage.md)，开发拓扑见

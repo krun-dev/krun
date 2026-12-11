@@ -22,7 +22,7 @@ type Principal struct {
 	SessionHash  string
 	cache        *requestCache
 }
-type Target struct{ Kind, ID, Organization, Owner, Environment string }
+type Target struct{ Kind, ID, Organization, Workspace, Owner, Environment string }
 type Decision struct {
 	Allowed     bool   `json:"allowed"`
 	UserAllowed bool   `json:"user_allowed"`
@@ -39,6 +39,8 @@ func entityType(kind string) string {
 		return "System"
 	case "organization":
 		return "Organization"
+	case "workspace":
+		return "Workspace"
 	case "worker":
 		return "Worker"
 	case "model":
@@ -142,6 +144,11 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 		if len(a.Conditions.Environments) > 0 {
 			condition = stringSet(a.Conditions.Environments) + ".contains(context.environment)"
 		}
+		// Existing organization roles govern the organization and its original
+		// resources. Only administrators inherit access to distinct Workspaces.
+		if a.Role != "system_admin" && a.Role != "org_admin" {
+			condition += ` && context.workspace == ""`
+		}
 		for _, action := range list {
 			actionResource := resource
 			if (a.ScopeKind == "worker" || a.ScopeKind == "model") && (action == a.ScopeKind+".list" || action == "organization.read") {
@@ -153,6 +160,42 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 			}
 		}
 	}
+	members := make(map[string]domain.WorkspaceMember)
+	for key, member := range st.WorkspaceMembers {
+		members[key] = member
+	}
+	for _, grant := range st.DirectoryGrants {
+		if !activeDirectoryGrant(st, grant, u) {
+			continue
+		}
+		if grant.Kind == "organization" {
+			body := fmt.Sprintf(`permit (%s, action == Action::"organization.read", resource == %s);`, principal, uid("organization", grant.TargetID))
+			if err := addPolicy(ps, "directory-"+grant.Namespace+"-"+grant.TargetID, body); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		key := domain.MemberKey(grant.TargetID, u.ID)
+		if _, ok := members[key]; !ok {
+			members[key] = domain.WorkspaceMember{Workspace: grant.TargetID, User: u.ID, Role: grant.Role}
+		}
+	}
+	for _, member := range members {
+		if member.User != u.ID {
+			continue
+		}
+		workspace, ok := st.Workspaces[member.Workspace]
+		if !ok || !SourceAllowed(st, u, workspace.Organization) {
+			continue
+		}
+		for _, action := range workspaceRoleActions(member.Role) {
+			body := fmt.Sprintf("permit (%s, action == Action::%q, resource) when { context.workspace == %q };", principal, action, member.Workspace)
+			if err := addPolicy(ps, "workspace-"+member.Workspace+"-"+action, body); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	// Every user can manage personal cross-workspace credentials. These grants do
 	// not confer access to other users' keys or to any organization resource.
 	if e := addPolicy(ps, "personal-create", fmt.Sprintf("permit (%s, action == Action::\"apiKey.create\", resource == %s);", principal, uid("system", "system"))); e != nil {
@@ -219,7 +262,10 @@ func compileKey(k domain.APIKey) (*cedar.PolicySet, error) {
 			if selector.Organization != "" {
 				parts = append(parts, "resource.organization == "+strconv.Quote(selector.Organization))
 			}
-			if !selector.All {
+			if selector.Workspace != "" {
+				parts = append(parts, "context.workspace == "+strconv.Quote(selector.Workspace))
+			}
+			if !selector.All && !selector.AllWorkspace {
 				ids := []string{}
 				for _, id := range selector.IDs {
 					ids = append(ids, uid(selector.Kind, id))
@@ -254,7 +300,7 @@ func evaluate(ps *cedar.PolicySet, kind, id, action string, t Target) (bool, err
 		return false, e
 	}
 	req := cedar.Request{Principal: cedar.NewEntityUID(cedar.EntityType(kind), cedar.String(id)), Action: cedar.NewEntityUID("Action", cedar.String(action)), Resource: cedar.NewEntityUID(cedar.EntityType(entityType(t.Kind)), cedar.String(t.ID))}
-	raw, _ = json.Marshal(map[string]string{"environment": t.Environment})
+	raw, _ = json.Marshal(map[string]string{"environment": t.Environment, "workspace": t.Workspace})
 	if e := json.Unmarshal(raw, &req.Context); e != nil {
 		return false, e
 	}
@@ -270,11 +316,24 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 	if cache != nil && (cache.state != st || cache.revision != st.Revision) {
 		cache = nil
 	}
-	if p.OAuthActions != nil && !slices.Contains(p.OAuthActions, action) {
+	if p.OAuthActions != nil && !slices.Contains(p.OAuthActions, action) &&
+		!(action == "workspace.read" && slices.Contains(p.OAuthActions, "organization.read")) {
 		return Decision{Revision: st.Revision, Reason: "OAUTH_SCOPE"}, nil
 	}
 	d := Decision{Revision: st.Revision, KeyAllowed: p.Key == nil, Reason: "PERMISSION_DENIED"}
-	if !slices.Contains(actions[action], t.Kind) || !EnvironmentValid(t.Environment) || p.User.Status != "active" || !SourceAllowed(st, p.User, t.Organization) {
+	if !slices.Contains(actions[action], t.Kind) || !EnvironmentValid(t.Environment) {
+		return d, nil
+	}
+	if p.Key != nil && p.Key.ScopeKind == "workspace" {
+		return authorizeWorkspaceKey(st, p, action, t, d)
+	}
+	if t.Workspace != "" && !WorkspaceUserAllowed(st, p.User, t.Organization, t.Workspace) {
+		return d, nil
+	}
+	if p.Key != nil && p.Key.ScopeKind == "personal" && WorkspaceAdmission(st, t.Organization, t.Workspace).DisablePersonalKeys {
+		return d, nil
+	}
+	if p.User.Status != "active" || !SourceAllowed(st, p.User, t.Organization) || AccessBlocked(st, p.User.ID, t.Organization, t.Workspace) {
 		return d, nil
 	}
 	var ps *cedar.PolicySet
@@ -295,7 +354,23 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 	if e != nil {
 		return d, e
 	}
-	if p.Key != nil {
+	if p.Key != nil && p.Key.ScopeKind == "personal" {
+		d.KeyAllowed = personalKeyActionAllowed(action)
+		if d.KeyAllowed && len(p.Key.Policy.Statements) != 0 {
+			ps, err := compileKey(*p.Key)
+			if err != nil {
+				return d, err
+			}
+			d.KeyAllowed, err = evaluate(ps, "ApiKey", p.Key.ID, action, t)
+			if err != nil {
+				return d, err
+			}
+		}
+	} else if p.Key != nil {
+		// Old organization policies have no Workspace selector.
+		if t.Workspace != "" {
+			return d, nil
+		}
 		if p.Key.ScopeKind == "organization" && p.Key.Organization != t.Organization {
 			return d, nil
 		}
@@ -338,12 +413,26 @@ func Resolve(st *domain.State, kind, id, env string) (Target, error) {
 			return t, domain.NotFound()
 		}
 		t.Organization = id
+	case "workspace":
+		w, ok := st.Workspaces[id]
+		if !ok || st.Organizations[w.Organization].ID == "" {
+			return t, domain.NotFound()
+		}
+		t.Organization = w.Organization
+		t.Workspace = w.ID
 	case "worker", "model":
 		r, ok := st.Resources[id]
 		if !ok || r.Kind != kind {
 			return t, domain.NotFound()
 		}
 		t.Organization = r.Organization
+		if r.Workspace != "" {
+			w, ok := st.Workspaces[r.Workspace]
+			if !ok || w.Organization != r.Organization || st.Organizations[w.Organization].ID == "" {
+				return t, domain.NotFound()
+			}
+			t.Workspace = w.ID
+		}
 	case "api_key":
 		k, ok := st.Keys[id]
 		if !ok {
@@ -351,6 +440,13 @@ func Resolve(st *domain.State, kind, id, env string) (Target, error) {
 		}
 		t.Organization = k.Organization
 		t.Owner = k.Owner
+		if k.Workspace != "" {
+			w, ok := st.Workspaces[k.Workspace]
+			if !ok {
+				return t, domain.NotFound()
+			}
+			t.Workspace, t.Organization = w.ID, w.Organization
+		}
 	default:
 		return t, domain.NotFound()
 	}

@@ -332,7 +332,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return c.system(ctx, rest)
 	case "org":
 		return c.organization(ctx, rest)
-	case "members", "groups", "roles", "keys", "models":
+	case "members", "groups", "roles", "keys", "models", "workspace", "workspace-workers", "personal-keys", "workspace-keys", "workspace-transfers", "directory-mappings", "oidc-providers":
 		return c.manage(ctx, command, rest)
 	case "build":
 		return c.build(ctx, rest)
@@ -545,6 +545,14 @@ Organizations and access
     update: same grant options + --id ID --revision N
     revoke: --id ID
     System groups/roles: replace --org ID with --system
+  krun workspace list | create | get | update | members | invitations | invite | accept | remove | block | unblock
+  krun workspace-workers list | create | get | update | delete --org ID --workspace ID
+  krun models list --org ID --workspace ID
+  krun personal-keys list | create | get | update | rotate | revoke
+  krun workspace-keys list | create | get | update | rotate | replace-policy | revoke --org ID --workspace ID
+  krun workspace-transfers plan | get | approve | execute
+  krun directory-mappings list | bind | batch
+  krun oidc-providers list | update-directory --id PROVIDER --file FILE
   krun keys list --org ID
   krun keys create --org ID --name NAME --policy FILE [--expires 24h|never]
   krun keys show | revoke --id ID

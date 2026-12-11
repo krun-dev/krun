@@ -29,6 +29,7 @@ import { BucketObjects } from "@/components/bucket-objects";
 
 export function BucketsPage({
   base,
+  creation,
   detail,
   canCreate,
   canUpdate,
@@ -37,6 +38,7 @@ export function BucketsPage({
   notify,
 }: {
   base: string;
+  creation?: { workspaceName: string; close: () => void };
   detail?: { id: string; back: () => void };
   canCreate: boolean;
   canUpdate: boolean;
@@ -48,7 +50,7 @@ export function BucketsPage({
   const [opened, setOpened] = useState<WorkerBucket | null>(null);
   const [formError, setFormError] = useState("");
   const [name, setName] = useState("");
-  const [create, setCreate] = useState(false);
+  const [create, setCreate] = useState(Boolean(creation));
   const [target, setTarget] = useState<WorkerBucket | null>(null);
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -108,6 +110,7 @@ export function BucketsPage({
       setName("");
       reload();
       notify(t("桶已创建，可在 Worker 环境中添加对象存储绑定。"));
+      creation?.close();
     } catch (cause) {
       setFormError(errorMessage(cause));
     } finally {
@@ -336,10 +339,11 @@ export function BucketsPage({
       ) : null}
       <CollectionPagination page={collection} />
       <Dialog
-        open={create}
+        open={create && canCreate}
         onOpenChange={(open) => {
           if (!busy) {
             setCreate(open);
+            if (!open) creation?.close();
           }
         }}
       >
@@ -347,7 +351,9 @@ export function BucketsPage({
           <DialogHeader>
             <DialogTitle>{t("创建桶")}</DialogTitle>
             <DialogDescription>
-              {t("桶在本组织内共享。名称会转换为 3–63 位小写字母、数字或连字符。")}
+              {creation
+                ? t("所属工作空间：{{workspace}}", { workspace: creation.workspaceName })
+                : t("桶在本组织内共享。名称会转换为 3–63 位小写字母、数字或连字符。")}
             </DialogDescription>
           </DialogHeader>
           <form

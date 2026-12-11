@@ -16,7 +16,7 @@ func (s *Store) RuntimeVersion(ctx context.Context, id, pool string) (domain.Wor
 
 	rows, err := s.pool.Query(ctx, `SELECT `+workerVersionColumns+`
  FROM krun_worker_versions rel WHERE version_id=$1 AND EXISTS (
- SELECT 1 FROM krun_worker_placements p JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND r.org_id=p.org_id
+ SELECT 1 FROM krun_worker_placements p JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=p.org_id
  WHERE p.worker_id=rel.worker_id AND p.org_id=rel.org_id AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, id, pool)
 	if err != nil {
 		return domain.WorkerVersion{}, domain.WorkerArtifact{}, err
@@ -43,7 +43,7 @@ func (s *Store) RuntimeArtifact(ctx context.Context, id, pool string) (domain.Wo
 	rows, err := s.pool.Query(ctx, `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts a
  WHERE artifact_id=$1 AND state='finalized' AND EXISTS (
  SELECT 1 FROM krun_worker_versions rel JOIN krun_worker_placements p ON p.worker_id=rel.worker_id AND p.org_id=rel.org_id
- JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND r.org_id=p.org_id
+ JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=p.org_id
  WHERE rel.artifact_id=a.artifact_id AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, id, pool)
 	if err != nil {
 		return domain.WorkerArtifact{}, err
@@ -64,7 +64,7 @@ func (s *Store) RuntimeArtifact(ctx context.Context, id, pool string) (domain.Wo
 func (s *Store) ActorScope(ctx context.Context, actor domain.WorkerActor, worker string) (context.Context, error) {
 	var resource models.Resource
 	err := s.orm.NewSelect().Model(&resource).
-		Column("org_id").
+		Column("org_id", "workspace_id").
 		Where("resource_id = ? AND kind = 'worker'", worker).
 		Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -73,5 +73,9 @@ func (s *Store) ActorScope(ctx context.Context, actor domain.WorkerActor, worker
 	if err != nil {
 		return ctx, err
 	}
-	return WithReadScope(ctx, ReadScope{User: actor.User, Key: actor.Key, Organization: resource.OrgID, Worker: worker, Kind: "worker", Limit: 1}), nil
+	scope := ReadScope{User: actor.User, Key: actor.Key, Organization: resource.OrgID, Worker: worker, Kind: "worker", Limit: 1}
+	if resource.WorkspaceID != nil {
+		scope.Workspace = *resource.WorkspaceID
+	}
+	return WithReadScope(ctx, scope), nil
 }

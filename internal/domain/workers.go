@@ -153,6 +153,7 @@ type WorkerPlacement struct {
 const WorkerVersionURLOperation = "version-url"
 
 type WorkerVersion struct {
+	Workspace          string                          `json:"workspace_id,omitempty"`
 	PreviewHosts       []string                        `json:"preview_hosts,omitempty"`
 	VersionURL         bool                            `json:"-"`
 	ServiceBindings    map[string]WorkerServiceBinding `json:"service_bindings,omitempty"`

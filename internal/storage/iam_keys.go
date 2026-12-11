@@ -19,12 +19,12 @@ func writeAPIKeys(ctx context.Context, tx ormTransaction, before, after *domain.
 		if err != nil {
 			return err
 		}
-		row := models.APIKey{KeyID: id, OwnerUserID: key.Owner, OrgID: key.Organization, ScopeKind: key.ScopeKind, Name: key.Name, Prefix: key.Prefix, Policy: policy, ExpiresAt: key.Expires, Revoked: key.Revoked, Revision: key.Revision}
+		row := models.APIKey{KeyID: id, OwnerUserID: key.Owner, WorkspaceID: key.Workspace, CreatedBy: key.CreatedBy, OrgID: key.Organization, ScopeKind: key.ScopeKind, Name: key.Name, Prefix: key.Prefix, Policy: policy, ExpiresAt: key.Expires, Revoked: key.Revoked, Revision: key.Revision}
 		if !existed {
-			if err := ormCAS(ctx, "Key changed", tx.orm.NewInsert().Model(&row).Column("key_id", "owner_user_id", "org_id", "scope_kind", "name", "prefix", "policy", "expires_at", "revoked", "revision").On("CONFLICT (key_id) DO NOTHING").Returning("NULL")); err != nil {
+			if err := ormCAS(ctx, "Key changed", tx.orm.NewInsert().Model(&row).Column("key_id", "owner_user_id", "workspace_id", "created_by", "org_id", "scope_kind", "name", "prefix", "policy", "expires_at", "revoked", "revision").On("CONFLICT (key_id) DO NOTHING").Returning("NULL")); err != nil {
 				return err
 			}
-		} else if err := ormCAS(ctx, "Key changed", tx.orm.NewUpdate().Model(&row).Column("owner_user_id", "org_id", "scope_kind", "name", "prefix", "policy", "expires_at", "revoked", "revision").WherePK().Where("revision = ?", previous.Revision)); err != nil {
+		} else if err := ormCAS(ctx, "Key changed", tx.orm.NewUpdate().Model(&row).Column("owner_user_id", "workspace_id", "created_by", "org_id", "scope_kind", "name", "prefix", "policy", "expires_at", "revoked", "revision").WherePK().Where("revision = ?", previous.Revision)); err != nil {
 			return err
 		}
 	}
@@ -39,6 +39,16 @@ func writeAPIKeys(ctx context.Context, tx ormTransaction, before, after *domain.
 		hash := models.APIKeyHash{KeyID: id}
 		if _, err := tx.orm.NewDelete().Model(&hash).WherePK().Exec(ctx); err != nil {
 			return err
+		}
+	}
+	for id, until := range after.PendingKeyRotation {
+		if _, err := tx.Exec(ctx, `DELETE FROM krun_previous_key_credentials WHERE key_id=$1`, id); err != nil {
+			return err
+		}
+		if !until.IsZero() {
+			if _, err := tx.Exec(ctx, `INSERT INTO krun_previous_key_credentials(hash,key_id,expires_at) SELECT hash,key_id,$2 FROM krun_api_key_hashes WHERE key_id=$1`, id, until); err != nil {
+				return err
+			}
 		}
 	}
 	for id, hash := range after.KeyHashes {

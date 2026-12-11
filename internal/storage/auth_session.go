@@ -4,6 +4,7 @@ import (
 	"context"
 	sql "database/sql"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"time"
 
 	models "github.com/krun-dev/krun/internal/storage/models"
@@ -17,16 +18,28 @@ const seenThrottle = 30 * time.Second
 // loaded into the general IAM snapshot, which keeps every authenticated read
 // from materializing all long-lived secrets in the process.
 func (s *Store) APIKeyIDByHash(ctx context.Context, hash string) (string, bool, error) {
-	if hash == "" {
-		return "", false, nil
-	}
+	id, _, ok, err := s.APIKeyCredential(ctx, hash)
+	return id, ok, err
+}
 
-	var row models.APIKeyHash
-	err := s.orm.NewSelect().Model(&row).Column("key_id").Where("hash = ?", hash).Limit(1).Scan(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+// The revision binds the resolved hash to the policy seen by Authenticate.
+// A request authenticated with a superseded secret must not acquire a policy
+// that was committed after the credential lookup.
+func (s *Store) APIKeyCredential(ctx context.Context, hash string) (string, int, bool, error) {
+	if hash == "" {
+		return "", 0, false, nil
 	}
-	return row.KeyID, err == nil, err
+	var id string
+	var revision int
+	err := s.pool.QueryRow(ctx, `SELECT k.key_id,k.revision FROM krun_api_keys k JOIN (
+		SELECT key_id FROM krun_api_key_hashes WHERE hash=$1
+		UNION ALL
+		SELECT key_id FROM krun_previous_key_credentials WHERE hash=$1 AND expires_at>now()
+	) c USING(key_id) LIMIT 1`, hash).Scan(&id, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, false, nil
+	}
+	return id, revision, err == nil, err
 }
 
 func (s *Store) SessionByHash(ctx context.Context, hash string) (domain.Session, bool, error) {

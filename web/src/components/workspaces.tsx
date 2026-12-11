@@ -1,0 +1,304 @@
+import { useEffect, useState } from "react";
+import { ArrowRight, Boxes } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Field, Loading, PageHeader } from "@/components/common";
+import { api, type List, type Organization } from "@/lib/api";
+import { errorMessage, t } from "@/lib/i18n";
+import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-resources";
+
+export default function WorkspacesPage({
+  organizationID,
+  organizationName,
+  organizationReference,
+  organizations,
+  account,
+  canCreate,
+}: {
+  organizationID?: string;
+  organizationName?: string;
+  organizationReference: string;
+  organizations: Organization[];
+  account: string;
+  canCreate: boolean;
+}) {
+  useTranslation();
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [name, setName] = useState("");
+  const [recipient, setRecipient] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const workspace = workspaces.find((entry) => entry.workspace_id === account);
+  const creationPath =
+    !account && canCreate && organizationID
+      ? `/api/v1/orgs/${encodeURIComponent(organizationID)}/workspaces`
+      : "";
+  const root = workspace ? workspaceBase(workspace) : "";
+  const openWorkspace = (id: string) => {
+    location.assign(workspaceHref(organizationReference, undefined, { account: id }));
+  };
+  const currentOrganization = organizationID
+    ? workspaces.filter((entry) => entry.organization_id === organizationID)
+    : workspaces;
+  const otherWorkspaces = organizationID
+    ? workspaces.filter((entry) => !organizations.some(({ id }) => id === entry.organization_id))
+    : [];
+  const invitationParams = new URLSearchParams(location.search);
+  const invitation = invitationParams.get("invitation");
+  const inviteOrg = invitationParams.get("invite_org");
+  const inviteWorkspace = invitationParams.get("invite_workspace");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<List<Workspace>>("/api/v1/me/workspaces", "GET", undefined, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setWorkspaces(result.items);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) setError(errorMessage(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCatalogLoaded(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  async function run(operation: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await operation();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {!account && (
+        <PageHeader
+          title={t("工作空间")}
+          description={t(
+            "工作空间是组织内的资源容器。Worker、存储桶、Hyperdrive 配置和应用域名归属各自的工作空间，访问权限可以按工作空间授予。",
+          )}
+        />
+      )}
+      {workspace && (
+        <PageHeader
+          title={workspace.name}
+          description={`${workspace.organization_name || workspace.organization_id} · ${t("工作空间 ID")} ${workspace.workspace_id}`}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button
+                asChild
+                variant="outline"
+              >
+                <a href={workspaceHref(organizationReference)}>{t("返回工作空间列表")}</a>
+              </Button>
+              <Button asChild>
+                <a
+                  href={workspaceHref(organizationReference, "workers", {
+                    workspace_filter: workspace.workspace_id,
+                  })}
+                >
+                  {t("查看工作空间资源")}
+                </a>
+              </Button>
+            </div>
+          }
+        />
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="mb-4 text-sm text-destructive"
+        >
+          {error}
+        </p>
+      )}
+      {!catalogLoaded && <Loading />}
+      {catalogLoaded && account && !workspace && !error && (
+        <p
+          role="alert"
+          className="text-sm text-muted-foreground"
+        >
+          {t("工作空间不存在或无权访问。")}
+        </p>
+      )}
+      {invitation && inviteOrg && inviteWorkspace && (
+        <Button
+          className="mb-4"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api(
+                `/api/v1/orgs/${encodeURIComponent(inviteOrg)}/workspaces/${encodeURIComponent(inviteWorkspace)}/invitations/${encodeURIComponent(invitation)}/accept`,
+                "POST",
+              );
+              location.replace("/?page=workspaces&account=" + encodeURIComponent(inviteWorkspace));
+            })
+          }
+        >
+          {t("接受工作空间邀请")}
+        </Button>
+      )}
+      {!account && catalogLoaded && (
+        <div
+          className={
+            creationPath
+              ? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,320px)]"
+              : "grid gap-5"
+          }
+        >
+          <div className="min-w-0 space-y-5">
+            <WorkspaceList
+              entries={currentOrganization}
+              onSelect={openWorkspace}
+            />
+            {!!otherWorkspaces.length && (
+              <section
+                aria-label={t("其他可访问的工作空间")}
+                className="space-y-2"
+              >
+                <h2 className="text-sm font-medium">{t("其他可访问的工作空间")}</h2>
+                <WorkspaceList
+                  entries={otherWorkspaces}
+                  onSelect={openWorkspace}
+                />
+              </section>
+            )}
+          </div>
+          {creationPath && (
+            <form
+              className="space-y-3 rounded-lg border bg-card p-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  const created = await api<Workspace>(creationPath, "POST", { name });
+                  openWorkspace(created.workspace_id);
+                });
+              }}
+            >
+              <p className="text-sm font-medium">
+                {t("在 {{organization}} 创建工作空间", {
+                  organization: organizationName || organizationID,
+                })}
+              </p>
+              <Field label={t("工作空间名称")}>
+                <Input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </Field>
+              <Button disabled={busy}>{t("创建工作空间")}</Button>
+            </form>
+          )}
+        </div>
+      )}
+      {workspace?.manage_members && (
+        <details className="mb-4 rounded-md border bg-card px-3 py-2.5">
+          <summary className="cursor-pointer text-sm font-medium">{t("工作空间协作者")}</summary>
+          <form
+            className="mt-3 max-w-md space-y-3 pb-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => {
+                const created = await api<{ invitation_id: string }>(
+                  root + "/invitations",
+                  "POST",
+                  { user_id: recipient, role: "viewer" },
+                );
+                const params = new URLSearchParams({
+                  page: "workspaces",
+                  invitation: created.invitation_id,
+                  invite_org: workspace.organization_id,
+                  invite_workspace: workspace.workspace_id,
+                });
+                setInviteLink(location.origin + "/?" + params);
+              });
+            }}
+          >
+            <p className="text-sm font-medium">
+              {t("邀请协作者加入 {{workspace}}", { workspace: workspace.name })}
+            </p>
+            <p className="text-xs text-muted-foreground">{t("邀请仅授予此工作空间的访问权限。")}</p>
+            <Field label={t("用户 ID")}>
+              <Input
+                value={recipient}
+                onChange={(event) => setRecipient(event.target.value)}
+                required
+              />
+            </Field>
+            <Button
+              disabled={busy}
+              variant="outline"
+            >
+              {t("邀请协作者")}
+            </Button>
+            {inviteLink && (
+              <Input
+                aria-label={t("邀请链接")}
+                value={inviteLink}
+                readOnly
+                onFocus={(event) => event.target.select()}
+              />
+            )}
+          </form>
+        </details>
+      )}
+    </>
+  );
+}
+
+function WorkspaceList({
+  entries,
+  onSelect,
+}: {
+  entries: Workspace[];
+  onSelect: (account: string) => void;
+}) {
+  if (!entries.length) {
+    return (
+      <p className="rounded-md border bg-card p-4 text-sm text-muted-foreground">
+        {t("暂无可访问的工作空间")}
+      </p>
+    );
+  }
+  return (
+    <ul className="divide-y rounded-md border bg-card">
+      {entries.map((entry) => (
+        <li key={entry.workspace_id}>
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 rounded-md px-4 py-3 text-left hover:bg-secondary/60"
+            onClick={() => onSelect(entry.workspace_id)}
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded border bg-background">
+              <Boxes
+                size={17}
+                aria-hidden="true"
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block break-words text-sm font-medium">{entry.name}</span>
+              <span className="block break-words text-xs text-muted-foreground">
+                {entry.organization_name || entry.organization_id}
+              </span>
+            </span>
+            <ArrowRight
+              size={16}
+              className="shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}

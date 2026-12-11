@@ -28,7 +28,7 @@ func (s *Service) ReadWorkerLogHistory(ctx context.Context, target authorization
 		return WorkerLogHistory{Entries: []workerlog.Entry{}}, nil
 	}
 	entries, err := workerlog.Read(ctx, base, workerlog.Query{
-		Organization: target.Organization,
+		Organization: workerAccount(target),
 		Worker:       target.ID,
 		Environment:  target.Environment,
 		From:         opts.From,

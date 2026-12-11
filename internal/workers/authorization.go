@@ -10,7 +10,7 @@ import (
 
 func (s *Service) WorkerTarget(st *domain.State, ref WorkerRef, env, action string, p authorization.Principal) (authorization.Target, error) {
 	t, e := authorization.Resolve(st, "worker", ref.Worker, env)
-	if e != nil || t.Organization != ref.Organization {
+	if e != nil || t.Organization != ref.Organization || t.Workspace != ref.Workspace {
 		return t, domain.NotFound()
 	}
 	return t, s.require(st, p, action, t)
@@ -19,7 +19,7 @@ func (s *Service) WorkerTarget(st *domain.State, ref WorkerRef, env, action stri
 // Collection APIs use the union of visible environments, rather than requiring global permission.
 func (s *Service) WorkerCollectionTarget(st *domain.State, ref WorkerRef, action string, p authorization.Principal) (authorization.Target, error) {
 	t, e := authorization.Resolve(st, "worker", ref.Worker, "global")
-	if e != nil || t.Organization != ref.Organization {
+	if e != nil || t.Organization != ref.Organization || t.Workspace != ref.Workspace {
 		return t, domain.NotFound()
 	}
 	for _, env := range workerEnvironmentNames(st.Workers.Workers[t.ID].Environments) {
@@ -38,6 +38,17 @@ func (s *Service) WorkerCollectionTarget(st *domain.State, ref WorkerRef, action
 
 // Reauthorize durable operations with current user/Key state before each privileged transition.
 func (s *Service) WorkerAuthorizeActor(st *domain.State, a domain.WorkerActor, worker, env, action string) error {
+	if a.User == "" && a.Key != "" {
+		key, ok := st.Keys[a.Key]
+		if !ok || key.ScopeKind != "workspace" || !key.Active() {
+			return domain.Forbidden()
+		}
+		t, err := authorization.Resolve(st, "worker", worker, env)
+		if err != nil {
+			return err
+		}
+		return s.require(st, authorization.Principal{Kind: "api_key", Key: &key}, action, t)
+	}
 	user, ok := st.Users[a.User]
 	if !ok || user.Status != "active" || user.AuthVersion != a.AuthVersion || !s.sourceEnabled(user.Source) {
 		return domain.Forbidden()

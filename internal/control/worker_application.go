@@ -23,7 +23,7 @@ func (s *Server) workerApplication(r *http.Request) *workerapp.Service {
 	return service
 }
 func workerRef(r *http.Request) workerapp.WorkerRef {
-	ref := workerapp.WorkerRef{Organization: r.PathValue("org"), Worker: r.PathValue("resource"), Environment: r.PathValue("environment")}
+	ref := workerapp.WorkerRef{Organization: r.PathValue("org"), Workspace: r.PathValue("workspace"), Worker: r.PathValue("resource"), Environment: r.PathValue("environment")}
 	for _, name := range []string{"build", "operation", "artifact", "version", "secret"} {
 		if id := r.PathValue(name); id != "" {
 			ref.Item = id

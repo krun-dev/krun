@@ -13,7 +13,11 @@ import (
 
 func (w *Controller) PrepareRepositoryBuild(ctx context.Context, build domain.WorkerBuild, private domain.WorkerBuildPrivate) (domain.WorkerBuild, domain.WorkerBuildPrivate, error) {
 	source := *build.Repository
-	provider, err := w.Service.Repository.ValidateRepositorySource(&source.WorkerRepositorySource, build.Organization)
+	org, err := w.Service.Store.WorkerOrganization(ctx, build.Worker)
+	if err != nil {
+		return build, private, err
+	}
+	provider, err := w.Service.Repository.ValidateRepositorySource(&source.WorkerRepositorySource, org)
 	if err != nil {
 		return build, private, fmt.Errorf("Repository provider or repository is no longer enabled for this build")
 	}

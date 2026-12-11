@@ -17,7 +17,7 @@ func (s *Service) BucketList(st *domain.State, p authorization.Principal, organi
 	if err != nil {
 		return nil, err
 	}
-	if err := s.require(st, p, "organization.read", target); err != nil {
+	if err := s.require(st, p, target.Kind+".read", target); err != nil {
 		return nil, err
 	}
 	out := []domain.WorkerBucket{}
@@ -35,7 +35,7 @@ func (s *Service) BucketGet(st *domain.State, p authorization.Principal, organiz
 	if err != nil {
 		return domain.WorkerBucket{}, err
 	}
-	if err := s.require(st, p, "organization.read", target); err != nil {
+	if err := s.require(st, p, target.Kind+".read", target); err != nil {
 		return domain.WorkerBucket{}, err
 	}
 	bucket, exists := findBucket(st, organization, id, false)

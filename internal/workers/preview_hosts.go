@@ -36,7 +36,11 @@ func customPreviewHost(base, name, deployment string) string {
 }
 
 func (s *Service) CustomPreviewDomains(ctx context.Context, worker domain.Worker) ([]string, error) {
-	bindings, err := s.Store.WorkerManagedHostnames(ctx, worker.Organization, worker.Worker)
+	account, err := s.Store.WorkerAccountID(ctx, worker.Worker)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := s.Store.WorkerManagedHostnames(ctx, account, worker.Worker)
 	if err != nil {
 		return nil, err
 	}

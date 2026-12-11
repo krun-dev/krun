@@ -90,7 +90,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 				weight = domain.WorkerFullWeight - weight
 			}
 			target, found := st.Workers.Versions[candidate]
-			if !found || target.Worker != t.ID || target.Organization != t.Organization || target.Environment != env {
+			if !found || target.Worker != t.ID || target.Organization != workerAccount(t) || target.Environment != env {
 				return nil, Read, domain.NotFound()
 			}
 		} else if in.Versions[0].Weight != domain.WorkerFullWeight {
@@ -102,7 +102,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 	if kind == "publish" && in.Version != "" && in.Build == "" {
 		var exists bool
 		version, exists = st.Workers.Versions[in.Version]
-		if !exists || version.Worker != t.ID || version.Organization != t.Organization || version.Environment != env {
+		if !exists || version.Worker != t.ID || version.Organization != workerAccount(t) || version.Environment != env {
 			return nil, Read, domain.NotFound()
 		}
 	} else if kind == "publish" {
@@ -110,7 +110,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 			return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Publish requires build_id only")
 		}
 		b, ok := st.Workers.Builds[in.Build]
-		if !ok || b.Worker != t.ID || b.Organization != t.Organization {
+		if !ok || b.Worker != t.ID || b.Organization != workerAccount(t) {
 			return nil, Read, domain.NotFound()
 		}
 		if b.State != "succeeded" {
@@ -120,7 +120,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		if !ok || a.State != "finalized" {
 			return nil, Read, domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact unavailable")
 		}
-		version = versionSnapshot(t.Organization, t.ID, env, a, current)
+		version = versionSnapshot(workerAccount(t), t.ID, env, a, current)
 		version.Configuration = inheritedConfiguration(st, current)
 		raw, _ := json.Marshal(version)
 		digest := workerartifact.BytesDigest(raw)
@@ -139,7 +139,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 			return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Rollback requires version_id only")
 		}
 		d, ok := st.Workers.Versions[in.Version]
-		if !ok || d.Worker != t.ID || d.Organization != t.Organization || d.Environment != env {
+		if !ok || d.Worker != t.ID || d.Organization != workerAccount(t) || d.Environment != env {
 			return nil, Read, domain.NotFound()
 		}
 		historical := false
@@ -163,7 +163,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 	return queueWorkerDeployment(st, p, domain.WorkerOperation{
 		WorkerGradualRelease: release,
 		Kind:                 kind,
-		Organization:         t.Organization,
+		Organization:         workerAccount(t),
 		Worker:               t.ID,
 		Environment:          env,
 		Build:                in.Build,
@@ -196,7 +196,7 @@ func queueWorkerDeployment(st *domain.State, p authorization.Principal, op domai
 
 func (s *Service) WorkerOperationGet(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
 	op, ok := st.Workers.Operations[ref.Item]
-	if !ok || op.Worker != ref.Worker || op.Organization != ref.Organization {
+	if !ok || op.Worker != ref.Worker || op.Organization != ref.RuntimeNamespace() {
 		return nil, Read, domain.NotFound()
 	}
 	_, e := s.WorkerTarget(st, ref, op.Environment, "worker.read", p)
@@ -228,7 +228,7 @@ func (s *Service) WorkerOperationList(ctx context.Context, st *domain.State, p a
 	}
 	out := []domain.WorkerOperation{}
 	for _, op := range st.Workers.Operations {
-		if op.Worker != t.ID || op.Organization != t.Organization {
+		if op.Worker != t.ID || op.Organization != workerAccount(t) {
 			continue
 		}
 		target := t
@@ -251,7 +251,7 @@ func (s *Service) WorkerOperationList(ctx context.Context, st *domain.State, p a
 
 func (s *Service) WorkerVersionGet(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
 	d, ok := st.Workers.Versions[ref.Item]
-	if !ok || d.Worker != ref.Worker || d.Organization != ref.Organization {
+	if !ok || d.Worker != ref.Worker || d.Organization != ref.RuntimeNamespace() {
 		return nil, Read, domain.NotFound()
 	}
 	_, e := s.WorkerTarget(st, ref, d.Environment, "worker.version.read", p)

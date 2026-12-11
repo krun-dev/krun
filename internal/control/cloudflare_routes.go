@@ -40,7 +40,12 @@ func (s *Server) cloudflareRoutes(m *recordingMux) {
 		return s.workerObjects(st, p, r)
 	}
 	for _, route := range s.cf.Routes(objects) {
-		if route.AccountScope {
+		if route.Pattern == "POST "+cfPrefix+"/accounts/{account}/move" {
+			m.useScope(scopeNone)
+		} else if route.Pattern == "GET "+cfPrefix+"/accounts/{account}/members" ||
+			route.Pattern == "GET "+cfPrefix+"/accounts/{account}/members/{member}" {
+			m.useScope(scopeWorkspaceDirectory)
+		} else if route.AccountScope {
 			m.useScope(scopeCloudflareAccounts)
 		} else {
 			m.useScope(scopeCloudflareOrganization)

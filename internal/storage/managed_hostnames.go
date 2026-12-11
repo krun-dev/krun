@@ -30,7 +30,7 @@ func (s *Store) ManagedHostnames(ctx context.Context, org string) ([]domain.Mana
 	return collectManagedHostnames(ctx, s.pool, `
 		SELECT h.host,h.org_id,h.suffix_id,h.domain_type,h.revision,h.gateway_managed,r.match_type,r.path,r.worker_id,r.enabled,r.origin,r.cf_pattern,r.custom_domain,r.previews_enabled,COALESCE(w.locator,'')
 		FROM krun_worker_hostnames h LEFT JOIN krun_worker_hostname_routes r ON r.host=h.host
-		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND w.org_id=h.org_id AND w.kind='worker'
+		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND COALESCE(w.workspace_id,w.org_id)=h.org_id AND w.kind='worker'
 		WHERE h.org_id=$1 AND NOT h.retired
 		ORDER BY h.host,r.match_type,r.path`, org)
 }
@@ -56,7 +56,7 @@ func (s *Store) WorkerManagedHostnames(ctx context.Context, org, worker string) 
 	return collectManagedHostnames(ctx, s.pool, `
 		SELECT h.host,h.org_id,h.suffix_id,h.domain_type,h.revision,h.gateway_managed,r.match_type,r.path,r.worker_id,r.enabled,r.origin,r.cf_pattern,r.custom_domain,r.previews_enabled,COALESCE(w.locator,'')
 		FROM krun_worker_hostname_routes r JOIN krun_worker_hostnames h ON r.host=h.host
-		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND w.org_id=h.org_id AND w.kind='worker'
+		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND COALESCE(w.workspace_id,w.org_id)=h.org_id AND w.kind='worker'
 		WHERE r.worker_id=$1 AND h.org_id=$2 AND NOT h.retired
 		ORDER BY h.host,r.match_type,r.path`, worker, org)
 }
@@ -114,6 +114,10 @@ func (s *Store) saveManagedHostnames(ctx context.Context, items []domain.Managed
 		return item, err
 	}
 	defer tx.Rollback(ctx)
+
+	if err = guardWorkspaceWrite(ctx, tx); err != nil {
+		return item, err
+	}
 
 	// All callers acquire hostname locks in lexical order. Worker dirty rows
 	// are marked in one order after all hostname locks have been acquired.
@@ -214,7 +218,7 @@ func (s *Store) ManagedHostname(ctx context.Context, org, host string) (domain.M
 	items, err := collectManagedHostnames(ctx, s.pool, `
 		SELECT h.host,h.org_id,h.suffix_id,h.domain_type,h.revision,h.gateway_managed,r.match_type,r.path,r.worker_id,r.enabled,r.origin,r.cf_pattern,r.custom_domain,r.previews_enabled,COALESCE(w.locator,'')
 		FROM krun_worker_hostnames h LEFT JOIN krun_worker_hostname_routes r ON r.host=h.host
-		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND w.org_id=h.org_id AND w.kind='worker'
+		LEFT JOIN krun_resources w ON w.resource_id=r.worker_id AND COALESCE(w.workspace_id,w.org_id)=h.org_id AND w.kind='worker'
 		WHERE h.org_id=$1 AND h.host=$2 AND NOT h.retired
 		ORDER BY r.match_type,r.path`, org, host)
 	if err != nil {
@@ -234,7 +238,8 @@ func (s *Store) GatewayManagedHostnames(ctx context.Context) ([]domain.ManagedHo
 			r.match_type,r.path,r.worker_id,r.enabled,r.origin,r.cf_pattern,r.custom_domain,r.previews_enabled,''
 		FROM krun_worker_hostnames h
 		LEFT JOIN krun_organizations o ON o.org_id=h.org_id
-		LEFT JOIN krun_worker_hostname_routes r ON r.host=h.host AND o.org_id IS NOT NULL AND NOT h.retired
+		LEFT JOIN krun_workspaces w ON w.workspace_id=h.org_id
+		LEFT JOIN krun_worker_hostname_routes r ON r.host=h.host AND (o.org_id IS NOT NULL OR w.workspace_id IS NOT NULL) AND NOT h.retired
 		WHERE h.gateway_managed OR r.previews_enabled
 		ORDER BY h.host,r.match_type,r.path`)
 }

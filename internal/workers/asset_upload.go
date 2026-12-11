@@ -45,7 +45,7 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 		return AssetUploadSession{}, domain.Problem(413, "WORKER_ASSETS_INVALID", "Too many asset files")
 	}
 	at := time.Now().UTC()
-	a := domain.WorkerAssetSession{ID: securetoken.UUID(), Organization: ref.Organization, Worker: ref.Worker, Created: at, Expires: at.Add(time.Hour)}
+	a := domain.WorkerAssetSession{ID: securetoken.UUID(), Organization: ref.RuntimeNamespace(), Worker: ref.Worker, Created: at, Expires: at.Add(time.Hour)}
 	token := assetUploadToken(a.Expires, securetoken.Random())
 	a.UploadHash = securetoken.Digest(token)
 	a.CompletionHash = securetoken.Digest(assetCompletionToken(token, a.Expires))
@@ -68,7 +68,7 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 			return AssetUploadSession{}, domain.Problem(413, "WORKER_ASSETS_INVALID", "Assets exceed size limit")
 		}
 		kind, _ := artifact.WorkerAssetType(clean)
-		a.Files = append(a.Files, domain.WorkerAssetSessionFile{Path: clean, Hash: f.Hash, Size: f.Size, ObjectKey: "uploads/" + ref.Organization + "/cf-assets/" + a.ID + "/" + f.Hash, ContentType: kind})
+		a.Files = append(a.Files, domain.WorkerAssetSessionFile{Path: clean, Hash: f.Hash, Size: f.Size, ObjectKey: "uploads/" + ref.RuntimeNamespace() + "/cf-assets/" + a.ID + "/" + f.Hash, ContentType: kind})
 		if !seen[f.Hash] {
 			hashes = append(hashes, f.Hash)
 			seen[f.Hash] = true
@@ -137,7 +137,7 @@ func (w *Controller) CompleteAssetUpload(ctx context.Context, org, token string)
 // The resulting bytes become part of its ordinary immutable artifact and use
 // the same validation, publication, rollback and GC paths as native assets.
 func (w *Controller) UploadedAssets(ctx context.Context, ref WorkerRef, token string, config domain.WorkerAssetsConfig) (*artifact.WorkerManifestAssets, map[string][]byte, error) {
-	a, err := w.Service.Store.WorkerAssetSession(ctx, ref.Organization, securetoken.Digest(token), true)
+	a, err := w.Service.Store.WorkerAssetSession(ctx, ref.RuntimeNamespace(), securetoken.Digest(token), true)
 	if err != nil {
 		return nil, nil, err
 	}

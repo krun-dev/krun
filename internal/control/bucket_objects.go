@@ -42,7 +42,7 @@ func (s *Server) workerObjects(st *State, p Principal, r *http.Request) (any, in
 			return nil, 0, problem(422, "UNSUPPORTED_STORAGE_OPTION", "R2 jurisdictions are not supported")
 		}
 	}
-	bucket, err := s.workerApplication(r).AuthorizeBucket(st, p, r.PathValue("org"), r.PathValue("bucket"), action, byName)
+	bucket, err := s.workerApplication(r).AuthorizeBucket(st, p, requestAccountID(r), r.PathValue("bucket"), action, byName)
 	if err != nil {
 		return nil, 0, err
 	}

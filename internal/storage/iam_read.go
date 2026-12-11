@@ -13,15 +13,22 @@ import (
 // rather than a sequence of queries.
 func (s *Store) loadIAM(ctx context.Context, st *domain.State) error {
 	batch := &pgx.Batch{}
-	queueStateRead(ctx, batch, "krun_users", `SELECT user_id, source, subject, name, email, email_verified, status, auth_version FROM krun_users`)
-	queueStateRead(ctx, batch, "krun_organizations", `SELECT org_id, short_name, name, revision FROM krun_organizations`)
+	queueStateRead(ctx, batch, "krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`)
+	queueStateRead(ctx, batch, "krun_organizations", `SELECT org_id, short_name, name, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`)
 	queueStateRead(ctx, batch, "krun_org_sources", `SELECT org_id, source FROM krun_org_sources ORDER BY source`)
 	queueStateRead(ctx, batch, "krun_members", `SELECT org_id, user_id FROM krun_members`)
+	queueStateRead(ctx, batch, "krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`)
+	queueStateRead(ctx, batch, "krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`)
+	queueStateRead(ctx, batch, "krun_workspace_invitations", `SELECT invitation_id, workspace_id, user_id, inviter_user_id, role, expires_at FROM krun_workspace_invitations`)
+	queueStateRead(ctx, batch, "krun_directory_mappings", `SELECT namespace,kind,external_id,target_id,active,revision FROM krun_directory_mappings`)
+	queueStateRead(ctx, batch, "krun_directory_grants", `SELECT namespace,kind,target_id,user_id,role,expires_at FROM krun_directory_grants`)
+	queueStateRead(ctx, batch, "krun_access_blocks", `SELECT kind,target_id,user_id FROM krun_access_blocks`)
+	queueStateRead(ctx, batch, "krun_workspace_transfers", `SELECT transfer_id,workspace_id,source_org_id,target_org_id,workspace_revision,source_revision,target_revision,source_approver,target_approver,status,revision,digest,expires_at FROM krun_workspace_transfers`)
 	queueStateRead(ctx, batch, "krun_groups", `SELECT group_id, scope_kind, scope_id, name, revision FROM krun_groups`)
 	queueStateRead(ctx, batch, "krun_group_members", `SELECT group_id, user_id FROM krun_group_members`)
 	queueStateRead(ctx, batch, "krun_assignments", `SELECT assignment_id, subject_kind, subject_id, role, scope_kind, scope_id, conditions, revision FROM krun_assignments`)
-	queueStateRead(ctx, batch, "krun_resources", `SELECT resource_id, kind, org_id, locator, name, revision, created_at FROM krun_resources`)
-	queueStateRead(ctx, batch, "krun_api_keys", `SELECT key_id, owner_user_id, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision FROM krun_api_keys`)
+	queueStateRead(ctx, batch, "krun_resources", `SELECT resource_id, kind, org_id, COALESCE(workspace_id, ''), locator, name, revision, created_at FROM krun_resources`)
+	queueStateRead(ctx, batch, "krun_api_keys", `SELECT key_id, owner_user_id, workspace_id, created_by, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision FROM krun_api_keys`)
 	queueStateRead(ctx, batch, "krun_invitations", `SELECT source, subject, expires_at FROM krun_invitations`)
 	queueStateRead(ctx, batch, "krun_identity_sources", `SELECT source, fingerprint FROM krun_identity_sources`)
 	queueStateRead(ctx, batch, "krun_identity_providers", `SELECT provider_id, source, namespace FROM krun_identity_providers`)
@@ -40,6 +47,27 @@ func (s *Store) loadIAM(ctx context.Context, st *domain.State) error {
 		return err
 	}
 	if err := readMembers(results, st); err != nil {
+		return err
+	}
+	if err := readWorkspaces(results, st); err != nil {
+		return err
+	}
+	if err := readWorkspaceMembers(results, st); err != nil {
+		return err
+	}
+	if err := readWorkspaceInvitations(results, st); err != nil {
+		return err
+	}
+	if err := readDirectoryMappings(results, st); err != nil {
+		return err
+	}
+	if err := readDirectoryGrants(results, st); err != nil {
+		return err
+	}
+	if err := readAccessBlocks(results, st); err != nil {
+		return err
+	}
+	if err := readWorkspaceTransfers(results, st); err != nil {
 		return err
 	}
 	if err := readGroups(results, st); err != nil {
@@ -77,7 +105,7 @@ func readUsers(results pgx.BatchResults, st *domain.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var u domain.User
-		if err = rows.Scan(&u.ID, &u.Source, &u.Subject, &u.Name, &u.Email, &u.EmailVerified, &u.Status, &u.AuthVersion); err != nil {
+		if err = rows.Scan(&u.ID, &u.Source, &u.Subject, &u.ExternalID, &u.Name, &u.Email, &u.EmailVerified, &u.Status, &u.AuthVersion); err != nil {
 			return err
 		}
 		st.Users[u.ID] = u
@@ -93,7 +121,7 @@ func readOrganizations(results pgx.BatchResults, st *domain.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var o domain.Organization
-		if err = rows.Scan(&o.ID, &o.ShortName, &o.Name, &o.Revision); err != nil {
+		if err = rows.Scan(&o.ID, &o.ShortName, &o.Name, &o.Revision, &o.Admission.RequireOrgMembership, &o.Admission.DisablePersonalKeys, &o.Admission.DisableMachineKeys); err != nil {
 			return err
 		}
 		o.Sources = []string{}
@@ -201,7 +229,7 @@ func readResources(results pgx.BatchResults, st *domain.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var r domain.Resource
-		if err = rows.Scan(&r.ID, &r.Kind, &r.Organization, &r.Locator, &r.Name, &r.Revision, &r.Created); err != nil {
+		if err = rows.Scan(&r.ID, &r.Kind, &r.Organization, &r.Workspace, &r.Locator, &r.Name, &r.Revision, &r.Created); err != nil {
 			return err
 		}
 		r.Created = r.Created.UTC()
@@ -219,7 +247,7 @@ func readAPIKeys(results pgx.BatchResults, st *domain.State) error {
 	for rows.Next() {
 		var k domain.APIKey
 		var policy []byte
-		if err = rows.Scan(&k.ID, &k.Owner, &k.Organization, &k.ScopeKind, &k.Name, &k.Prefix, &policy, &k.Expires, &k.Revoked, &k.Revision); err != nil {
+		if err = rows.Scan(&k.ID, &k.Owner, &k.Workspace, &k.CreatedBy, &k.Organization, &k.ScopeKind, &k.Name, &k.Prefix, &policy, &k.Expires, &k.Revoked, &k.Revision); err != nil {
 			return err
 		}
 		if len(policy) > 0 {

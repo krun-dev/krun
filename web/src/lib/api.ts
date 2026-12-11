@@ -107,6 +107,7 @@ export type User = {
   email_verified: boolean;
   source_id: string;
   subject: string;
+  external_id?: string;
   status: string;
 };
 export type Me = {
@@ -114,7 +115,6 @@ export type Me = {
   system_admin: boolean;
   credential_kind: string;
   revision: number;
-  workers_configured: boolean;
 };
 export type Organization = {
   id: string;

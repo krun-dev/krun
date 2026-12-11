@@ -37,7 +37,7 @@ func (s *Service) WorkerEnvironments(ctx context.Context, st *domain.State, p au
 	}
 	out := []domain.WorkerEnvironment{}
 	for _, name := range workerEnvironmentNames(ws.Environments) {
-		d, e := authorization.Authorize(st, p, "worker.read", authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Environment: name})
+		d, e := authorization.Authorize(st, p, "worker.read", authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Workspace: t.Workspace, Environment: name})
 		if e != nil {
 			return nil, Read, e
 		}
@@ -174,7 +174,7 @@ func (s *Service) WorkerEnvironmentUpdate(ctx context.Context, st *domain.State,
 		}
 		current.ServiceBindings = bindings
 	}
-	if err := s.applyWorkerEnvironmentBindings(ctx, st, t.Organization, &current, in); err != nil {
+	if err := s.applyWorkerEnvironmentBindings(ctx, st, workerAccount(t), &current, in); err != nil {
 		return nil, Read, err
 	}
 	current.ConfigRevision++

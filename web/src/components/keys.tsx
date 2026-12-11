@@ -12,7 +12,6 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  Terminal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -216,7 +215,7 @@ export function KeysPage(p: Props & { organizations: Organization[] }) {
     <>
       <PageHeader
         title={p.system ? t("全平台 API 密钥") : t("API Keys")}
-        description={t("管理脚本、CLI 和自动化任务的访问凭据。")}
+        description={t("管理应用和自动化任务的访问凭据。")}
         action={
           <Button onClick={startCreate}>
             <Plus size={16} />
@@ -403,19 +402,6 @@ export function KeysPage(p: Props & { organizations: Organization[] }) {
         />
       )}
       {p.system && <CollectionPagination page={inventory} />}
-      <div className="mt-7 grid gap-4 rounded-lg border bg-card/40 p-5 sm:grid-cols-[auto_1fr]">
-        <Terminal
-          size={18}
-          className="mt-0.5 text-muted-foreground"
-        />
-        <div>
-          <p className="text-sm font-medium">{t("在终端中使用")}</p>
-          <p className="mt-1 text-xs leading-6 text-muted-foreground">
-            {t("通过标准输入登录，或在自动化环境中设置 KRUN_TOKEN。")}
-          </p>
-          <code className="mt-2 block text-xs text-muted-foreground">krun login --token-stdin</code>
-        </div>
-      </div>
       <Dialog
         open={open}
         onOpenChange={(value) => {
@@ -807,9 +793,6 @@ export function KeysPage(p: Props & { organizations: Organization[] }) {
             {copied ? <Check size={16} /> : <Copy size={16} />}
             {copied ? t("已复制") : t("复制凭据")}
           </Button>
-          <p className="text-xs text-muted-foreground">
-            {t("使用 krun login --token-stdin 从标准输入读取。")}
-          </p>
         </DialogContent>
       </Dialog>
       <Dialog

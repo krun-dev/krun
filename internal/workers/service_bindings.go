@@ -17,7 +17,7 @@ func (s *Service) resolveServiceBindings(ctx context.Context, p authorization.Pr
 		if binding.Environment == "" {
 			binding.Environment = "production"
 		}
-		worker, err := s.Store.ServiceBindingWorker(ctx, source.Organization, binding.Worker, binding.Service)
+		worker, err := s.Store.ServiceBindingWorker(ctx, source.Organization, source.Workspace, binding.Worker, binding.Service)
 		if err != nil {
 			return nil, err
 		}
@@ -31,7 +31,7 @@ func (s *Service) resolveServiceBindings(ctx context.Context, p authorization.Pr
 			return nil, err
 		}
 		if binding.Version != "" {
-			if _, err = s.Store.ServiceBindingTarget(ctx, source.Organization, binding); err != nil {
+			if _, err = s.Store.ServiceBindingTarget(ctx, source.Organization, source.Workspace, binding); err != nil {
 				return nil, err
 			}
 		}
@@ -66,5 +66,5 @@ func (s *Service) ResolveServiceInvocation(ctx context.Context, caller, name, po
 	if err = s.authorizeServiceBinding(ctx, binding); err != nil {
 		return storage.WorkerServiceTarget{}, err
 	}
-	return s.Store.ServiceBindingTarget(ctx, version.Organization, binding)
+	return s.Store.ServiceBindingTarget(ctx, version.Organization, version.Workspace, binding)
 }

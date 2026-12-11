@@ -17,6 +17,31 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		return err
 	}
 
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_workspace_invitations WHERE invitation_id IN (
+		SELECT invitation_id FROM krun_workspace_invitations i
+		WHERE expires_at <= now() OR NOT EXISTS (SELECT 1 FROM krun_workspaces w WHERE w.workspace_id=i.workspace_id)
+		ORDER BY expires_at LIMIT 1000
+	)`); err != nil {
+		return err
+	}
+
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_directory_grants WHERE (namespace,kind,target_id,user_id) IN (
+		SELECT namespace,kind,target_id,user_id FROM krun_directory_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000
+	)`); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_workspace_transfers WHERE transfer_id IN (
+		SELECT transfer_id FROM krun_workspace_transfers WHERE expires_at<=now()-interval '30 days' ORDER BY expires_at LIMIT 1000
+	)`); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_previous_key_credentials WHERE hash IN (
+		SELECT hash FROM krun_previous_key_credentials c WHERE expires_at<=now() OR NOT EXISTS (
+			SELECT 1 FROM krun_api_keys k WHERE k.key_id=c.key_id AND NOT k.revoked
+		) ORDER BY expires_at LIMIT 1000
+	)`); err != nil {
+		return err
+	}
 	at := now()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_address_claims WHERE label IN
 		(SELECT label FROM krun_worker_address_claims WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000)`); err != nil {

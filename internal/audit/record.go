@@ -13,7 +13,14 @@ func Record(st *domain.State, p authorization.Principal, requestID, action, targ
 	if p.Key != nil {
 		key = p.Key.ID
 	}
+	actor := p.User.ID
+	if actor == "" {
+		actor = key
+	}
 	org := ""
+	if ws, ok := st.Workspaces[target]; ok {
+		org = ws.Organization
+	}
 	if _, ok := st.Organizations[target]; ok {
 		org = target
 	}
@@ -22,7 +29,10 @@ func Record(st *domain.State, p authorization.Principal, requestID, action, targ
 	}
 	if key, ok := st.Keys[target]; ok {
 		org = key.Organization
+		if w, ok := st.Workspaces[key.Workspace]; ok {
+			org = w.Organization
+		}
 	}
-	st.RecordAudit(domain.Audit{ID: securetoken.NewID("audit"), Time: time.Now().UTC(), Actor: p.User.ID, Credential: p.Kind, KeyID: key, Action: action, Resource: target, Organization: org, Allowed: allowed, RequestID: requestID, Revision: st.Revision})
+	st.RecordAudit(domain.Audit{ID: securetoken.NewID("audit"), Time: time.Now().UTC(), Actor: actor, Credential: p.Kind, KeyID: key, Action: action, Resource: target, Organization: org, Allowed: allowed, RequestID: requestID, Revision: st.Revision})
 
 }

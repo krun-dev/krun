@@ -15,17 +15,24 @@ func (s *State) RecordAudit(a Audit) {
 
 func NewState() *State {
 	return &State{
-		Workers:       NewWorkerState(),
-		Sources:       map[string]string{},
-		Users:         map[string]User{},
-		Organizations: map[string]Organization{},
-		Members:       map[string]Member{},
-		Groups:        map[string]Group{},
-		Assignments:   map[string]Assignment{},
-		Resources:     map[string]Resource{},
-		Keys:          map[string]APIKey{},
-		KeyHashes:     map[string]string{},
-		Invitations:   map[string]time.Time{},
+		WorkspaceTransfers:   map[string]WorkspaceTransfer{},
+		DirectoryMappings:    map[string]DirectoryMapping{},
+		DirectoryGrants:      map[string]DirectoryGrant{},
+		AccessBlocks:         map[string]AccessBlock{},
+		Workers:              NewWorkerState(),
+		Sources:              map[string]string{},
+		Users:                map[string]User{},
+		Organizations:        map[string]Organization{},
+		Workspaces:           map[string]Workspace{},
+		WorkspaceMembers:     map[string]WorkspaceMember{},
+		WorkspaceInvitations: map[string]WorkspaceInvitation{},
+		Members:              map[string]Member{},
+		Groups:               map[string]Group{},
+		Assignments:          map[string]Assignment{},
+		Resources:            map[string]Resource{},
+		Keys:                 map[string]APIKey{},
+		KeyHashes:            map[string]string{},
+		Invitations:          map[string]time.Time{},
 	}
 }
 

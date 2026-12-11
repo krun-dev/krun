@@ -31,7 +31,7 @@ func (s *Service) WorkerArtifactGet(ctx context.Context, st *domain.State, p aut
 			related = related || d.Allowed
 		}
 	}
-	if !ok || a.Organization != t.Organization || !related {
+	if !ok || a.Organization != workerAccount(t) || !related {
 		return nil, Read, domain.NotFound()
 	}
 	return a, Read, nil

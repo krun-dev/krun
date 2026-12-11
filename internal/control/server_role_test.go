@@ -47,6 +47,7 @@ func TestValidateServerRole(t *testing.T) {
 		InternalListen: "0.0.0.0:9001",
 		Workers:        &appconfig.WorkersConfig{},
 	}
+	enableWorkerSecrets(base.Workers)
 	if err := validateServerRole(base, RoleAll); err != nil {
 		t.Fatalf("RoleAll unexpected error: %v", err)
 	}
@@ -69,6 +70,11 @@ func TestValidateServerRole(t *testing.T) {
 		t.Fatal("expected RoleRuntime without workers config to fail")
 	}
 
+	noKey := base
+	noKey.Workers = &appconfig.WorkersConfig{}
+	if err := validateServerRole(noKey, RoleAll); err == nil {
+		t.Fatal("expected RoleAll without Worker secret encryption to fail")
+	}
 	noInternal := base
 	noInternal.InternalListen = ""
 	if err := validateServerRole(noInternal, RoleRuntime); err == nil {

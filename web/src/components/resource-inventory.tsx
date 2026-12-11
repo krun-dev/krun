@@ -12,6 +12,8 @@ type InventoryResource = {
   name: string;
   organization_id: string;
   organization_name: string;
+  workspace_id?: string;
+  workspace_name?: string;
   enabled?: boolean;
 };
 
@@ -61,16 +63,23 @@ export default function ResourceInventoryPage({
               title: t("名称"),
               render: (row) => {
                 const org = organizations.find((org) => org.id === row.organization_id);
-                const params = new URLSearchParams({
-                  view: "system",
-                  page: section,
-                  inventory_org: row.organization_id,
-                  inventory_resource: row.id,
-                });
+                const params = row.workspace_id
+                  ? new URLSearchParams({
+                      page: "workspaces",
+                      account: row.workspace_id,
+                      workspace_resource: section,
+                      [workers ? "worker" : "bucket"]: row.id,
+                    })
+                  : new URLSearchParams({
+                      view: "system",
+                      page: section,
+                      inventory_org: row.organization_id,
+                      inventory_resource: row.id,
+                    });
                 if (workspace) params.set("workspace", workspace);
                 return (
                   <div className="min-w-36">
-                    {org ? (
+                    {org || row.workspace_id ? (
                       <a
                         className="font-medium text-primary underline-offset-4 hover:underline"
                         href={`/?${params}`}
@@ -90,6 +99,14 @@ export default function ResourceInventoryPage({
             {
               title: t("所属组织"),
               render: (row) => <span title={row.organization_id}>{row.organization_name}</span>,
+            },
+            {
+              title: t("工作空间"),
+              render: (row) => (
+                <span title={row.workspace_id}>
+                  {row.workspace_name || row.workspace_id || "—"}
+                </span>
+              ),
             },
             ...(!workers
               ? [

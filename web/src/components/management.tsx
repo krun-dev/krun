@@ -1037,7 +1037,7 @@ export function UsersPage({
               render: (u) => (
                 <div>
                   <Badge variant="outline">{u.source_id}</Badge>
-                  <p className="mt-1 text-xs text-muted-foreground">{u.subject}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{u.external_id || u.subject}</p>
                 </div>
               ),
             },

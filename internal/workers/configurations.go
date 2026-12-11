@@ -69,7 +69,7 @@ func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State,
 	}
 	items := []domain.WorkerConfiguration{}
 	for _, c := range st.Workers.Configurations {
-		if c.Organization == ref.Organization && c.Worker == ref.Worker && c.Environment == ref.Environment {
+		if c.Organization == ref.RuntimeNamespace() && c.Worker == ref.Worker && c.Environment == ref.Environment {
 			items = append(items, c)
 		}
 	}
@@ -111,7 +111,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 	config := current
 	if in.Source != "" {
 		source, exists := st.Workers.Configurations[in.Source]
-		if !exists || source.Worker != ref.Worker || source.Organization != ref.Organization || source.Environment != ref.Environment {
+		if !exists || source.Worker != ref.Worker || source.Organization != ref.RuntimeNamespace() || source.Environment != ref.Environment {
 			return nil, Read, domain.NotFound()
 		}
 		if err := s.require(st, p, "worker.version.read", target); err != nil {
@@ -121,7 +121,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 	}
 	if in.Version != "" {
 		version, exists := st.Workers.Versions[in.Version]
-		if !exists || version.Worker != ref.Worker || version.Organization != ref.Organization || version.Environment != ref.Environment {
+		if !exists || version.Worker != ref.Worker || version.Organization != ref.RuntimeNamespace() || version.Environment != ref.Environment {
 			return nil, Read, domain.NotFound()
 		}
 		if err := s.require(st, p, "worker.version.read", target); err != nil {
@@ -143,7 +143,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 	if in.R2Buckets != nil && len(*in.R2Buckets) > 0 && !s.r2BindingStorageConfigured() {
 		return nil, Read, domain.Unavailable("OBJECT_STORAGE_NOT_CONFIGURED", "R2 storage must be configured")
 	}
-	if err := s.applyBindingPatch(ctx, st, ref.Organization, &config, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
+	if err := s.applyBindingPatch(ctx, st, workerAccount(target), &config, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
 		return nil, Read, err
 	}
 
@@ -177,7 +177,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 		return nil, Read, err
 	}
 	c := domain.WorkerConfiguration{
-		ID: securetoken.NewID("cfg"), Organization: ref.Organization, Worker: ref.Worker,
+		ID: securetoken.NewID("cfg"), Organization: ref.RuntimeNamespace(), Worker: ref.Worker,
 		Environment: ref.Environment, Name: name, Message: in.Message,
 		Variables: domain.CloneWorkerVariables(config.Variables), R2Bindings: domain.CloneR2Bindings(config.R2Bindings),
 		HyperdriveBindings: cloneHyperdriveBindings(config.HyperdriveBindings),
@@ -215,7 +215,7 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 		return st.Workers.Operations[id], Read, nil
 	}
 	c, exists := st.Workers.Configurations[ref.Item]
-	if !exists || c.Worker != ref.Worker || c.Organization != ref.Organization || c.Environment != ref.Environment {
+	if !exists || c.Worker != ref.Worker || c.Organization != ref.RuntimeNamespace() || c.Environment != ref.Environment {
 		return nil, Read, domain.NotFound()
 	}
 	if err := s.require(st, p, "worker.version.read", target); err != nil {
@@ -232,7 +232,7 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 	artifactID := ""
 	if in.CodeVersion != "" {
 		version, ok := st.Workers.Versions[in.CodeVersion]
-		if !ok || version.Organization != ref.Organization || version.Worker != ref.Worker || version.Environment != ref.Environment || current.Version != version.ID {
+		if !ok || version.Organization != ref.RuntimeNamespace() || version.Worker != ref.Worker || version.Environment != ref.Environment || current.Version != version.ID {
 			return nil, Read, domain.Conflict("REVISION_CONFLICT", "Current code version changed")
 		}
 		if current.Confirmed != "" && current.Confirmed != current.Version {
@@ -241,7 +241,7 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 		artifactID = version.Artifact
 	} else {
 		build, ok := st.Workers.Builds[in.Build]
-		if !ok || build.Organization != ref.Organization || build.Worker != ref.Worker {
+		if !ok || build.Organization != ref.RuntimeNamespace() || build.Worker != ref.Worker {
 			return nil, Read, domain.NotFound()
 		}
 		if build.State != "succeeded" {
@@ -250,13 +250,13 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 		artifactID = build.Artifact
 	}
 	artifact, ok := st.Workers.Artifacts[artifactID]
-	if !ok || artifact.State != "finalized" || artifact.Organization != ref.Organization {
+	if !ok || artifact.State != "finalized" || artifact.Organization != ref.RuntimeNamespace() {
 		return nil, Read, domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact unavailable")
 	}
 	config := configurationEnvironment(c)
 	for _, binding := range config.R2Bindings {
 		bucket, ok := st.Workers.Buckets[binding.BucketID]
-		if !ok || !bucket.Enabled || bucket.Organization != ref.Organization {
+		if !ok || !bucket.Enabled || bucket.Organization != workerAccount(target) {
 			return nil, Read, domain.Conflict("STORAGE_BUCKET_UNAVAILABLE", "Bucket is unavailable")
 		}
 	}
@@ -273,7 +273,7 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 	current.ConfigRevision++
 	worker.Environments[ref.Environment] = current
 	st.Workers.Workers[ref.Worker] = worker
-	version := SnapshotVersion(ref.Organization, ref.Worker, ref.Environment, artifact, current)
+	version := SnapshotVersion(ref.RuntimeNamespace(), ref.Worker, ref.Environment, artifact, current)
 	version.Configuration = c.ID
 	version.CreatedBy = p.User.ID
 	version.CreatedByName = p.User.Name

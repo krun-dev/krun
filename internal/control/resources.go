@@ -25,16 +25,21 @@ func containsPath(path, part string) bool {
 
 func (s *Server) resourceTarget(st *State, r *http.Request) (Target, error) {
 	t, e := resolve(st, resourceKind(r), r.PathValue("resource"), "global")
-	if e != nil || t.Organization != r.PathValue("org") {
+	if e != nil || t.Organization != r.PathValue("org") || t.Workspace != r.PathValue("workspace") {
 		return t, notFound()
 	}
 	return t, nil
 }
 
 func (s *Server) resourceList(st *State, p Principal, r *http.Request) (any, int, error) {
-	t, e := s.orgTarget(st, r)
+	t, e := s.resourceContainer(st, r)
 	if e != nil {
 		return nil, 0, e
+	}
+	if t.Kind == "workspace" {
+		if _, err := s.requireWorkspace(st, p, r, "workspace.read"); err != nil {
+			return nil, 0, err
+		}
 	}
 	kind := resourceKind(r)
 	if e = s.require(st, p, r, kind+".list", t); e != nil {
@@ -51,7 +56,7 @@ func (s *Server) resourceList(st *State, p Principal, r *http.Request) (any, int
 }
 
 func (s *Server) resourceCreate(st *State, p Principal, r *http.Request) (any, int, error) {
-	t, e := s.orgTarget(st, r)
+	t, e := s.resourceContainer(st, r)
 	if e != nil {
 		return nil, 0, e
 	}

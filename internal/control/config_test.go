@@ -84,7 +84,7 @@ providers:
 		},
 		nil,
 	} {
-		if !reflect.DeepEqual(c.Providers[i].Scopes, want) || c.Providers[i].Registration != "jit" {
+		if !reflect.DeepEqual(c.Providers[i].Scopes, want) || c.Providers[i].Registration != "invite_only" {
 			t.Fatalf("incorrect provider defaults: %d", i)
 		}
 	}

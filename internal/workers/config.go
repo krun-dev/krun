@@ -60,10 +60,10 @@ func EdgeConfigFromState(st *domain.State, config *appconfig.WorkersConfig) doma
 	managedTargets := map[string]domain.EdgeConfigRoute{}
 	for id, ws := range st.Workers.Workers {
 		resource, ok := st.Resources[id]
-		if !ok || resource.Kind != "worker" || resource.Organization != ws.Organization {
+		if !ok || resource.Kind != "worker" || domain.WorkerNamespace(resource.Organization, resource.Workspace) != ws.Organization {
 			continue
 		}
-		if _, ok := st.Organizations[ws.Organization]; !ok {
+		if _, ok := st.Organizations[resource.Organization]; !ok {
 			continue
 		}
 		ws = config.NormalizeWorkerNetwork(ws)
@@ -131,7 +131,7 @@ func EdgeConfigFromState(st *domain.State, config *appconfig.WorkersConfig) doma
 			}
 			target := managedTargets[rule.Worker]
 			worker := st.Workers.Workers[rule.Worker]
-			if target.Pool != pool.ID || worker.Organization != hostname.Organization || !config.ManagedDomainAllowsWorker(suffix.ID, worker.NetworkProfile) {
+			if target.Pool != pool.ID || resourceAccount(st.Resources[rule.Worker]) != hostname.Organization || !config.ManagedDomainAllowsWorker(suffix.ID, worker.NetworkProfile) {
 				// Retain the path when its target disappears; a broader route must
 				// not start handling this path just because a Worker was deleted.
 				target = domain.EdgeConfigRoute{Worker: rule.Worker, Pool: pool.ID}

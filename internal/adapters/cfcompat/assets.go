@@ -73,7 +73,7 @@ func (s *Server) cfAssetUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, err)
 		return
 	}
-	a, err := s.Store.WorkerAssetSession(r.Context(), r.PathValue("org"), securetoken.Digest(token), false)
+	a, err := s.Store.WorkerAssetSession(r.Context(), accountID(r), securetoken.Digest(token), false)
 	if err != nil {
 		s.WriteError(w, r, err)
 		return

@@ -1,30 +1,57 @@
 package cfcompat
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/krun-dev/krun/internal/audit"
 	"github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
-func (s *Server) cfAccounts(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+type cfAccount struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+func (s *Server) visibleAccounts(st *domain.State, p authorization.Principal) ([]cfAccount, error) {
 	if p.OAuthActions != nil && !slices.Contains(p.OAuthActions, "organization.read") {
-		return nil, 0, domain.Forbidden()
+		return nil, domain.Forbidden()
 	}
-	out, _, err := s.OrgList(st, p, r)
+	workspaces, err := s.IAM().VisibleWorkspaces(st, p)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	if value, ok := out.(map[string]any); ok {
-		return value["items"], 200, nil
+	result := make([]cfAccount, 0, len(workspaces))
+	if len(workspaces) > 0 || p.Key != nil && p.Key.ScopeKind == "workspace" {
+		for _, w := range workspaces {
+			result = append(result, cfAccount{w.ID, w.Name, "standard"})
+		}
+		return result, nil
 	}
-	return out, 200, nil
+	orgs, err := s.IAM().Organizations(st, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, org := range orgs {
+		result = append(result, cfAccount{org.ID, org.Name, "standard"})
+	}
+	return result, nil
+}
+
+func (s *Server) cfAccounts(st *domain.State, p authorization.Principal, _ *http.Request) (any, int, error) {
+	accounts, err := s.visibleAccounts(st, p)
+	return accounts, 200, err
 }
 func (s *Server) cfVerifyToken(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
 	id := p.User.ID
@@ -38,7 +65,7 @@ func (s *Server) cfAccountSubdomain(st *domain.State, p authorization.Principal,
 	if err != nil {
 		return nil, 0, err
 	}
-	if err = s.Require(st, p, r, "organization.read", t); err != nil {
+	if err = s.Require(st, p, r, t.Kind+".read", t); err != nil {
 		return nil, 0, err
 	}
 	return map[string]any{"subdomain": "krun"}, 200, nil
@@ -54,7 +81,7 @@ func (s *Server) cfScripts(st *domain.State, p authorization.Principal, r *http.
 	scripts, _ := r.Context().Value(cfScriptsContext{}).([]domain.Resource)
 	out := []any{}
 	for _, script := range scripts {
-		ref := workerapp.WorkerRef{Organization: script.Organization, Worker: script.ID}
+		ref := workerapp.WorkerRef{Organization: script.Organization, Workspace: script.Workspace, Worker: script.ID}
 		if _, err := s.Application(r).WorkerCollectionTarget(st, ref, "worker.read", p); err != nil {
 			continue
 		}
@@ -226,7 +253,7 @@ func (s *Server) cfDeployments(st *domain.State, p authorization.Principal, r *h
 	}
 	items := []domain.WorkerDeployment{}
 	for _, d := range st.Workers.Deployments {
-		if d.Worker == ref.Worker && d.Organization == ref.Organization && d.Environment == ref.Environment && d.Committed != nil {
+		if d.Worker == ref.Worker && d.Organization == ref.RuntimeNamespace() && d.Environment == ref.Environment && d.Committed != nil {
 			items = append(items, d)
 		}
 	}
@@ -334,7 +361,7 @@ func (s *Server) cfPreviewDeployments(st *domain.State, p authorization.Principa
 	}
 	var selected domain.WorkerDeployment
 	for _, d := range st.Workers.Deployments {
-		if d.Worker != ref.Worker || d.Organization != ref.Organization || d.Environment != ref.Environment || d.Committed == nil {
+		if d.Worker != ref.Worker || d.Organization != ref.RuntimeNamespace() || d.Environment != ref.Environment || d.Committed == nil {
 			continue
 		}
 		if r.PathValue("deployment") == "latest" {
@@ -387,14 +414,144 @@ func (s *Server) cfUser(st *domain.State, p authorization.Principal, r *http.Req
 	return map[string]any{"id": p.User.ID, "email": p.User.Email, "first_name": p.User.Name, "last_name": "", "suspended": false}, 200, nil
 }
 
-func (s *Server) cfMemberships(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
-	out, _, err := s.cfAccounts(st, p, r)
+func (s *Server) cfMemberships(st *domain.State, p authorization.Principal, _ *http.Request) (any, int, error) {
+	accounts, err := s.visibleAccounts(st, p)
 	if err != nil {
 		return nil, 0, err
 	}
 	memberships := []any{}
-	for _, org := range out.([]domain.Organization) {
-		memberships = append(memberships, map[string]any{"id": p.User.ID + "/" + org.ID, "status": "accepted", "account": map[string]string{"id": org.ID, "name": org.Name}, "roles": s.IAM().MembershipRoles(st, p, org.ID)})
+	for _, account := range accounts {
+		orgID := account.ID
+		if ws, ok := st.Workspaces[account.ID]; ok {
+			orgID = ws.Organization
+		}
+		roles := s.IAM().MembershipRoles(st, p, orgID)
+		if m, ok := st.WorkspaceMembers[domain.MemberKey(account.ID, p.User.ID)]; ok {
+			roles = append(roles, m.Role)
+		} else {
+			for _, g := range st.DirectoryGrants {
+				if g.Kind == "workspace" && g.TargetID == account.ID && g.UserID == p.User.ID && time.Now().Before(g.Expires) {
+					roles = append(roles, g.Role)
+					break
+				}
+			}
+		}
+		memberships = append(memberships, map[string]any{"id": p.User.ID + "/" + account.ID, "status": "accepted", "account": account, "roles": roles})
 	}
 	return memberships, 200, nil
+}
+
+func (s *Server) cfAccountDetails(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	t, err := s.OrgTarget(st, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.Require(st, p, r, t.Kind+".read", t); err != nil {
+		var problem *domain.APIError
+		if errors.As(err, &problem) && problem.HTTPStatus() == 403 {
+			return nil, 0, domain.NotFound()
+		}
+		return nil, 0, err
+	}
+	if t.Kind == "workspace" {
+		w := st.Workspaces[t.ID]
+		return cfAccount{w.ID, w.Name, "standard"}, 200, nil
+	}
+	o := st.Organizations[t.ID]
+	return cfAccount{o.ID, o.Name, "standard"}, 200, nil
+}
+
+func (s *Server) cfAccountUpdate(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	t, err := s.OrgTarget(st, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	if t.Kind != "workspace" {
+		return nil, 0, domain.NotFound()
+	}
+	if err := s.Require(st, p, r, "workspace.update", t); err != nil {
+		return nil, 0, err
+	}
+	var input struct {
+		ID   string          `json:"id"`
+		Name string          `json:"name"`
+		Type json.RawMessage `json:"type,omitempty"`
+	}
+	if err := s.body(r, &input); err != nil {
+		return nil, 0, err
+	}
+	if input.ID != t.ID || strings.TrimSpace(input.Name) == "" || len(input.Name) > 65 {
+		return nil, 0, domain.Invalid("INVALID_REQUEST", "Supply the Account ID and a name between 1 and 65 bytes")
+	}
+	if accountType := bytes.TrimSpace(input.Type); len(accountType) > 0 && !bytes.Equal(accountType, []byte(`"standard"`)) {
+		var defaults map[string]json.RawMessage
+		if err := json.Unmarshal(accountType, &defaults); err != nil || defaults == nil || len(defaults) > 0 {
+			return nil, 0, domain.Invalid("INVALID_REQUEST", "Only the standard Account type is supported")
+		}
+	}
+	w, err := s.IAM().UpdateWorkspace(st, t.ID, st.Workspaces[t.ID].Revision, input.Name, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	audit.Record(st, p, r.Header.Get("X-Krun-Request-ID"), "workspace.update", t.ID, true)
+	return cfAccount{w.ID, w.Name, "standard"}, 200, nil
+}
+
+func (s *Server) cfVerifyAccountToken(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	if p.Key == nil || p.Key.ScopeKind != "workspace" || p.Key.Workspace != r.PathValue("workspace") {
+		return nil, 0, domain.Forbidden()
+	}
+	return s.cfVerifyToken(st, p, r)
+}
+
+func (s *Server) cfAccountMembers(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	t, err := s.OrgTarget(st, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	if t.Kind != "workspace" {
+		return nil, 0, domain.NotFound()
+	}
+	if err := s.Require(st, p, r, "workspace.member.manage", t); err != nil {
+		return nil, 0, err
+	}
+	type member struct {
+		ID     string              `json:"id"`
+		Email  string              `json:"email"`
+		Status string              `json:"status"`
+		Roles  []map[string]string `json:"roles"`
+		User   map[string]string   `json:"user"`
+	}
+	makeMember := func(id, user, role, status string) member {
+		u := st.Users[user]
+		return member{
+			ID: id, Email: u.Email, Status: status,
+			Roles: []map[string]string{{"id": role, "name": role}},
+			User:  map[string]string{"id": u.ID, "email": u.Email, "first_name": u.Name},
+		}
+	}
+	items := []member{}
+	for _, m := range st.WorkspaceMembers {
+		if m.Workspace == t.ID {
+			items = append(items, makeMember(m.User, m.User, m.Role, "accepted"))
+		}
+	}
+	for _, in := range st.WorkspaceInvitations {
+		if in.Workspace == t.ID && time.Now().Before(in.Expires) {
+			items = append(items, makeMember(in.ID, in.User, in.Role, "pending"))
+		}
+	}
+	if id := r.PathValue("member"); id != "" {
+		for _, m := range items {
+			if m.ID == id {
+				return m, 200, nil
+			}
+		}
+		return nil, 0, domain.NotFound()
+	}
+	if status := r.URL.Query().Get("status"); status != "" {
+		items = slices.DeleteFunc(items, func(m member) bool { return m.Status != status })
+	}
+	slices.SortFunc(items, func(a, b member) int { return strings.Compare(a.ID, b.ID) })
+	return items, 200, nil
 }

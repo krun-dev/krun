@@ -15,7 +15,7 @@ export function OrganizationSwitcher({
 }) {
   useTranslation();
   const organization = organizations.find((item) => item.id === value);
-  const name = organization?.name ?? t("选择组织");
+  const name = organization?.name ?? t(organizations.length ? "选择组织" : "未加入组织");
 
   return (
     <DropdownMenu.Root>

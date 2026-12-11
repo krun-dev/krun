@@ -34,10 +34,14 @@ type FormAction = { type: "create" } | { type: "rotate" | "delete"; config: Hype
 
 export default function HyperdrivePage({
   base,
+  resourceID,
+  creation,
   canManage,
   notify,
 }: {
   base: string;
+  resourceID?: string;
+  creation?: { workspaceName: string; close: () => void };
   canManage: boolean;
   notify: (message: string) => void;
 }) {
@@ -45,7 +49,7 @@ export default function HyperdrivePage({
   const [items, setItems] = useState<HyperdriveConfig[] | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
-  const [action, setAction] = useState<FormAction | null>(null);
+  const [action, setAction] = useState<FormAction | null>(creation ? { type: "create" } : null);
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -94,6 +98,7 @@ export default function HyperdrivePage({
       open(null);
       setRefresh((current) => current + 1);
       notify(t("Hyperdrive 配置已更新。"));
+      if (action.type === "create") creation?.close();
     } catch (cause) {
       setFormError(errorMessage(cause));
     } finally {
@@ -101,6 +106,7 @@ export default function HyperdrivePage({
     }
   }
 
+  const visible = resourceID ? items?.filter(({ id }) => id === resourceID) : items;
   const actionTitle =
     action?.type === "create"
       ? t("创建 Hyperdrive 配置")
@@ -114,7 +120,7 @@ export default function HyperdrivePage({
         title="Hyperdrive"
         description={t("由 krun 保管 PostgreSQL 源库凭据，为 Worker 提供数据库绑定。")}
         action={
-          canManage ? (
+          canManage && !resourceID ? (
             <Button onClick={() => open({ type: "create" })}>
               <Plus size={16} />
               {t("创建 Hyperdrive 配置")}
@@ -136,9 +142,9 @@ export default function HyperdrivePage({
         >
           {t("加载中…")}
         </p>
-      ) : items.length === 0 ? (
+      ) : !visible?.length ? (
         <Empty
-          title={t("暂无 Hyperdrive 配置")}
+          title={t(resourceID ? "资源不存在或无权访问。" : "暂无 Hyperdrive 配置")}
           description={t("创建后可将数据库绑定到 Worker。")}
         />
       ) : (
@@ -153,7 +159,7 @@ export default function HyperdrivePage({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {items.map((item) => (
+              {visible.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell className="font-medium">{item.name}</TableCell>
                   <TableCell>
@@ -191,7 +197,10 @@ export default function HyperdrivePage({
       <Dialog
         open={Boolean(action)}
         onOpenChange={(shown) => {
-          if (!shown && !busy) open(null);
+          if (!shown && !busy) {
+            open(null);
+            if (action?.type === "create") creation?.close();
+          }
         }}
       >
         <DialogContent>
@@ -202,6 +211,11 @@ export default function HyperdrivePage({
                 ? t("删除后，使用此配置的 Worker 无法再建立新的数据库连接。")
                 : t("源库密码由平台保管，Worker 只获得代理接入凭据。")}
             </DialogDescription>
+            {creation && (
+              <p className="text-sm">
+                {t("所属工作空间：{{workspace}}", { workspace: creation.workspaceName })}
+              </p>
+            )}
           </DialogHeader>
           {action && (
             <form

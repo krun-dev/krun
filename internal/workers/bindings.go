@@ -169,7 +169,7 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 		}
 		in.HyperdriveBindings = &bindings
 	}
-	if err := s.applyBindingPatch(ctx, st, target.Organization, &current, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
+	if err := s.applyBindingPatch(ctx, st, workerAccount(target), &current, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
 		return err
 	}
 	if in.ServiceBindings != nil {

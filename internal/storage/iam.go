@@ -21,6 +21,16 @@ func (s *Store) persistIAM(ctx context.Context, before, after *domain.State, aud
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if login := after.PendingLogin; login != nil && login.OIDCDirectoryRevision != nil {
+		if err := checkOIDCDirectoryLogin(ctx, tx, *login.OIDCDirectoryRevision); err != nil {
+			return err
+		}
+	}
+	if settings := after.PendingOIDCDirectorySettings; settings != nil {
+		if err := persistOIDCDirectorySettings(ctx, tx, *settings); err != nil {
+			return err
+		}
+	}
 	if login := after.PendingLogin; login != nil && login.BrowserHash != "" {
 		tag, updateErr := tx.Exec(ctx, `UPDATE krun_browsers SET generation=generation+1
 			WHERE browser_hash=$1 AND generation=$2 AND expires_at > now()`, login.BrowserHash, login.ExpectedGeneration)
@@ -94,6 +104,15 @@ func writeIAMDiff(ctx context.Context, tx ormTransaction, before, after *domain.
 		return err
 	}
 	if err := writeOrganizations(ctx, tx, before.Organizations, after.Organizations); err != nil {
+		return err
+	}
+	if err := writeWorkspaces(ctx, tx, before, after); err != nil {
+		return err
+	}
+	if err := writeDirectory(ctx, tx, before, after); err != nil {
+		return err
+	}
+	if err := writeWorkspaceTransfers(ctx, tx, before, after); err != nil {
 		return err
 	}
 	if err := writeMembers(ctx, tx, before.Members, after.Members); err != nil {
@@ -215,7 +234,7 @@ func sameAPIKey(a, b domain.APIKey) bool {
 	if a.Expires != nil && !a.Expires.Equal(*b.Expires) {
 		return false
 	}
-	return a.ID == b.ID && a.Owner == b.Owner && a.Organization == b.Organization &&
+	return a.ID == b.ID && a.Workspace == b.Workspace && a.CreatedBy == b.CreatedBy && a.Owner == b.Owner && a.Organization == b.Organization &&
 		a.ScopeKind == b.ScopeKind && a.Name == b.Name && a.Prefix == b.Prefix &&
 		a.Revoked == b.Revoked && a.Revision == b.Revision && reflect.DeepEqual(a.Policy, b.Policy)
 }

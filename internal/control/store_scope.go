@@ -13,6 +13,13 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 			return r, err
 		}
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		ctx, err := s.Store.WorkspaceWriteContext(r.Context(), r.PathValue("workspace"), r.PathValue("org"))
+		if err != nil {
+			return r, err
+		}
+		r = r.WithContext(ctx)
+	}
 
 	mode, ok := s.routeScopes[r.Pattern]
 	if !ok {
@@ -26,6 +33,7 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 		User:         c.session.User,
 		Key:          c.keyID,
 		Organization: r.PathValue("org"),
+		Workspace:    r.PathValue("workspace"),
 		Worker:       r.PathValue("resource"),
 		Kind:         resourceKind(r),
 		Limit:        100,
@@ -33,6 +41,13 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 	switch mode {
 	case scopeActor, scopeActorAudit:
 		scope.ActorOnly = true
+		scope.Summary = true
+	case scopeWorkspaceDiscovery:
+		scope.ActorOnly = true
+		scope.WorkspaceDiscovery = true
+		scope.Summary = true
+	case scopeWorkspaceDirectory:
+		scope.WorkspaceDirectory = true
 		scope.Summary = true
 	case scopeActorAllOrganizations:
 		scope.ActorOnly = true
@@ -65,6 +80,8 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 			scope.WorkerHostnameTargets = true
 		}
 	case scopeCloudflareAccounts:
+		scope.WorkspaceDiscovery = r.URL.Path == cfPrefix+"/accounts" || r.URL.Path == cfPrefix+"/memberships" ||
+			r.URL.Path == cfPrefix+"/zones" || strings.HasPrefix(r.URL.Path, cfPrefix+"/zones/")
 		scope.ActorOnly = true
 		scope.AllOrganizations = true
 		scope.Summary = true

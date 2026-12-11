@@ -15,11 +15,18 @@ func CloneState(src *State) (*State, error) {
 		return nil, errors.New("state is not initialized")
 	}
 	dst := NewState()
+	dst.WorkspaceTransfers = maps.Clone(src.WorkspaceTransfers)
+	dst.DirectoryMappings = maps.Clone(src.DirectoryMappings)
+	dst.DirectoryGrants = maps.Clone(src.DirectoryGrants)
+	dst.AccessBlocks = maps.Clone(src.AccessBlocks)
 	dst.Revision = src.Revision
 	dst.Bootstrapped = src.Bootstrapped
 	dst.Sources = cloneStringMap(src.Sources)
 	dst.Users = maps.Clone(src.Users)
 	dst.Organizations = cloneOrganizations(src.Organizations)
+	dst.Workspaces = maps.Clone(src.Workspaces)
+	dst.WorkspaceMembers = maps.Clone(src.WorkspaceMembers)
+	dst.WorkspaceInvitations = maps.Clone(src.WorkspaceInvitations)
 	dst.Members = maps.Clone(src.Members)
 	dst.Groups = cloneGroups(src.Groups)
 	dst.Assignments = cloneAssignments(src.Assignments)

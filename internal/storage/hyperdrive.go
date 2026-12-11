@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage/models"
+	"github.com/uptrace/bun"
 )
 
 func hyperdriveConfig(row models.HyperdriveConfig) domain.HyperdriveConfig {
@@ -52,45 +53,51 @@ func (s *Store) CreateHyperdrive(ctx context.Context, origin domain.HyperdriveOr
 		SecretID: secret.Version.ID, ValueDigest: secret.Version.ValueDigest, KeyVersion: secret.Version.KeyVersion,
 		Ciphertext: secret.Ciphertext, Nonce: secret.Nonce, Revision: origin.Revision, CreatedAt: origin.Created,
 	}
-	_, err := s.orm.NewInsert().Model(&row).Returning("NULL").Exec(ctx)
-	return hyperdriveWriteError(err)
+	return s.writeWorkspaceMetadata(ctx, func(db bun.IDB) error {
+		_, err := db.NewInsert().Model(&row).Returning("NULL").Exec(ctx)
+		return hyperdriveWriteError(err)
+	})
 }
 
 func (s *Store) UpdateHyperdrive(ctx context.Context, origin domain.HyperdriveOrigin) error {
-	secret := origin.Secret
-	var row models.HyperdriveConfig
-	query := s.orm.NewUpdate().Model(&row).Set("name = ?", origin.Name).
-		Set("revision = revision + 1").
-		Where("org_id = ? AND config_id = ? AND revision = ?", origin.Organization, origin.ID, origin.Revision)
-	if secret.Version.ID != "" {
-		query = query.Set("secret_id = ?", secret.Version.ID).
-			Set("key_version = ?", secret.Version.KeyVersion).
-			Set("value_digest = ?", secret.Version.ValueDigest).
-			Set("ciphertext = ?", secret.Ciphertext).
-			Set("nonce = ?", secret.Nonce)
-	}
-	result, err := query.Exec(ctx)
-	if err != nil {
-		return hyperdriveWriteError(err)
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 1 {
-		err = domain.Conflict("REVISION_CONFLICT", "Hyperdrive configuration changed")
-	}
-	return err
+	return s.writeWorkspaceMetadata(ctx, func(db bun.IDB) error {
+		secret := origin.Secret
+		var row models.HyperdriveConfig
+		query := db.NewUpdate().Model(&row).Set("name = ?", origin.Name).
+			Set("revision = revision + 1").
+			Where("org_id = ? AND config_id = ? AND revision = ?", origin.Organization, origin.ID, origin.Revision)
+		if secret.Version.ID != "" {
+			query = query.Set("secret_id = ?", secret.Version.ID).
+				Set("key_version = ?", secret.Version.KeyVersion).
+				Set("value_digest = ?", secret.Version.ValueDigest).
+				Set("ciphertext = ?", secret.Ciphertext).
+				Set("nonce = ?", secret.Nonce)
+		}
+		result, err := query.Exec(ctx)
+		if err != nil {
+			return hyperdriveWriteError(err)
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count != 1 {
+			err = domain.Conflict("REVISION_CONFLICT", "Hyperdrive configuration changed")
+		}
+		return err
+	})
 }
 
 func (s *Store) DeleteHyperdrive(ctx context.Context, org, id string) error {
-	var row models.HyperdriveConfig
-	result, err := s.orm.NewDelete().Model(&row).Where("org_id = ? AND config_id = ?", org, id).Exec(ctx)
-	if err != nil {
+	return s.writeWorkspaceMetadata(ctx, func(db bun.IDB) error {
+		var row models.HyperdriveConfig
+		result, err := db.NewDelete().Model(&row).Where("org_id = ? AND config_id = ?", org, id).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err == nil && count != 1 {
+			err = domain.NotFound()
+		}
 		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 1 {
-		err = domain.NotFound()
-	}
-	return err
+	})
 }
 
 func hyperdriveWriteError(err error) error {
@@ -112,9 +119,9 @@ FROM krun_worker_versions v
 JOIN krun_worker_artifacts a ON a.artifact_id=v.artifact_id AND a.state='finalized'
 JOIN krun_worker_placements p ON p.worker_id=v.worker_id AND p.org_id=v.org_id
 	AND p.pool_id=$2 AND p.state IN ('preparing','ready','active')
-JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND r.org_id=p.org_id
+JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=p.org_id
 LEFT JOIN LATERAL jsonb_each_text(NULLIF(v.hyperdrive_bindings, 'null'::jsonb)) binding(name, config_id) ON true
-LEFT JOIN krun_worker_hyperdrive_configs h ON h.config_id=binding.config_id AND h.org_id=v.org_id
+LEFT JOIN krun_worker_hyperdrive_configs h ON h.config_id=binding.config_id AND h.org_id=COALESCE(r.workspace_id,v.org_id)
 WHERE v.version_id=$1 AND (
 	binding.name IS NULL OR (
 		p.role='primary' AND p.state='active' AND EXISTS (

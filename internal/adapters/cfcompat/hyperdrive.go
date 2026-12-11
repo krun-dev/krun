@@ -12,7 +12,7 @@ import (
 
 func (s *Server) cfHyperdrive(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
 	app := s.Application(r)
-	org := r.PathValue("org")
+	org := accountID(r)
 	id := r.PathValue("hyperdrive")
 	if err := app.AuthorizeHyperdrive(st, p, org, r.Method != http.MethodGet); err != nil {
 		return nil, 0, err

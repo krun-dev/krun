@@ -34,9 +34,9 @@ func (s *Service) Worker(st *domain.State, t authorization.Target) domain.Worker
 	}
 	ws, ok := st.Workers.Workers[t.ID]
 	if !ok {
-		ws = domain.Worker{Worker: t.ID, Organization: t.Organization, Domains: []string{}, Environments: map[string]domain.WorkerEnvironment{}}
+		ws = domain.Worker{Worker: t.ID, Organization: workerAccount(t), Domains: []string{}, Environments: map[string]domain.WorkerEnvironment{}}
 	}
-	ws.Organization = t.Organization
+	ws.Organization = workerAccount(t)
 	ws.AddressName = st.Resources[t.ID].Locator
 	ws = s.NormalizeWorker(ws)
 	st.Workers.Workers[t.ID] = ws
@@ -84,9 +84,9 @@ func (s *Service) WorkerView(st *domain.State, t authorization.Target) domain.Wo
 	}
 	ws, ok := st.Workers.Workers[t.ID]
 	if !ok {
-		ws = domain.Worker{Worker: t.ID, Organization: t.Organization, Domains: []string{}, Environments: map[string]domain.WorkerEnvironment{}}
+		ws = domain.Worker{Worker: t.ID, Organization: workerAccount(t), Domains: []string{}, Environments: map[string]domain.WorkerEnvironment{}}
 	}
-	ws.Organization = t.Organization
+	ws.Organization = workerAccount(t)
 	ws.AddressName = st.Resources[t.ID].Locator
 	ws.Domains = append([]string(nil), ws.Domains...)
 	environments := make(map[string]domain.WorkerEnvironment, len(ws.Environments))
@@ -166,7 +166,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 	environments := []WorkerOverviewEnvironment{}
 	versionVisible := map[string]bool{}
 	for _, name := range workerEnvironmentNames(ws.Environments) {
-		target := authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Environment: name}
+		target := authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Workspace: t.Workspace, Environment: name}
 		read, versions, authErr := workerEnvironmentReadAccess(st, p, target)
 		if authErr != nil {
 			return nil, Read, authErr
@@ -194,7 +194,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 
 	builds := []domain.WorkerBuild{}
 	for _, build := range st.Workers.Builds {
-		if build.Worker == t.ID && build.Organization == t.Organization && versionVisible[build.Environment] {
+		if build.Worker == t.ID && build.Organization == workerAccount(t) && versionVisible[build.Environment] {
 			builds = append(builds, build)
 		}
 	}
@@ -202,7 +202,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 
 	operations := []domain.WorkerOperation{}
 	for _, operation := range st.Workers.Operations {
-		if operation.Kind != domain.WorkerVersionURLOperation && operation.Worker == t.ID && operation.Organization == t.Organization && versionVisible[operation.Environment] {
+		if operation.Kind != domain.WorkerVersionURLOperation && operation.Worker == t.ID && operation.Organization == workerAccount(t) && versionVisible[operation.Environment] {
 			operations = append(operations, operation)
 		}
 	}
@@ -216,7 +216,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 	}
 	versions := map[string]domain.WorkerVersion{}
 	for id, version := range st.Workers.Versions {
-		if version.Worker == t.ID && version.Organization == t.Organization && versionVisible[version.Environment] {
+		if version.Worker == t.ID && version.Organization == workerAccount(t) && versionVisible[version.Environment] {
 			versions[id] = s.versionView(ws, version)
 		}
 	}
@@ -494,9 +494,14 @@ func (s *Service) WorkerList(ctx context.Context, st *domain.State, p authorizat
 	if err := s.require(st, p, "worker.list", target); err != nil {
 		return nil, Read, err
 	}
+	organization := target.ID
+	workspace := ""
+	if target.Kind == "workspace" {
+		organization, workspace = target.Organization, target.ID
+	}
 	out := make([]WorkerSummary, 0)
 	for _, resource := range st.Resources {
-		if resource.Kind != "worker" || resource.Organization != target.ID {
+		if resource.Kind != "worker" || resource.Organization != organization || (workspace != "" && resource.Workspace != workspace) {
 			continue
 		}
 		summary := WorkerSummary{Resource: resource, Environments: []WorkerEnvironmentSummary{}}
@@ -509,7 +514,7 @@ func (s *Service) WorkerList(ctx context.Context, st *domain.State, p authorizat
 		}
 		visible := false
 		for _, env := range workerEnvironmentNames(worker.Environments) {
-			decision, err := authorization.Authorize(st, p, "worker.read", authorization.Target{Kind: "worker", ID: resource.ID, Organization: target.ID, Environment: env})
+			decision, err := authorization.Authorize(st, p, "worker.read", authorization.Target{Kind: "worker", ID: resource.ID, Organization: organization, Workspace: resource.Workspace, Environment: env})
 			if err != nil {
 				return nil, Read, err
 			}
@@ -553,7 +558,11 @@ func (s *Service) WorkerRepositoryProviders(ctx context.Context, st *domain.Stat
 	if err != nil {
 		return nil, Read, err
 	}
-	return collection(s.Repository.VisibleRepositoryProviders(target.ID, connected))
+	organization := target.ID
+	if target.Kind == "workspace" {
+		organization = target.Organization
+	}
+	return collection(s.Repository.VisibleRepositoryProviders(organization, connected))
 
 }
 

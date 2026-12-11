@@ -85,12 +85,16 @@ function initialNetworkProfile(profiles: WorkerNetworkProfile[]) {
 
 export function WorkersPage({
   base,
+  workspaceID,
+  creation,
   detail,
   canCreate,
   domainCatalogHref,
   notify,
 }: {
   base: string;
+  workspaceID?: string;
+  creation?: { workspaceName: string; close: () => void; openWorker: (id: string) => void };
   detail?: { id: string; back: () => void };
   canCreate: boolean;
   domainCatalogHref: string;
@@ -102,7 +106,7 @@ export function WorkersPage({
   );
   const [detailError, setDetailError] = useState("");
   const [selected, setSelected] = useState<WorkerSummary | null>(null);
-  const [create, setCreate] = useState(false);
+  const [create, setCreate] = useState(Boolean(creation));
   const [createError, setCreateError] = useState("");
   const [createdWorker, setCreatedWorker] = useState<{
     id: string;
@@ -190,8 +194,14 @@ export function WorkersPage({
       return;
     }
     const url = new URL(location.href);
-    url.searchParams.set("page", "workers");
-    url.searchParams.set("workspace", base.split("/").at(-1) || "");
+    if (workspaceID) {
+      url.searchParams.set("page", "workspaces");
+      url.searchParams.set("account", workspaceID);
+      url.searchParams.set("workspace_resource", "workers");
+    } else {
+      url.searchParams.set("page", "workers");
+      url.searchParams.set("workspace", base.split("/").at(-1) || "");
+    }
     if (id) url.searchParams.set("worker", id);
     else url.searchParams.delete("worker");
     url.searchParams.delete("environment");
@@ -212,7 +222,8 @@ export function WorkersPage({
     setCreate(false);
     setCreateError("");
     resetCreatedWorker();
-    openWorker(reference);
+    if (creation) creation.openWorker(reference);
+    else openWorker(reference);
   }
 
   async function createWorker() {
@@ -473,7 +484,7 @@ export function WorkersPage({
       )}
       {!worker ? <CollectionPagination page={collection} /> : null}
       <Dialog
-        open={create}
+        open={create && (canCreate || Boolean(createdWorker))}
         onOpenChange={(open) => {
           if (open || busy) {
             return;
@@ -483,13 +494,16 @@ export function WorkersPage({
           if (createdWorker) {
             resetCreatedWorker();
           }
+          creation?.close();
         }}
       >
         <DialogContent showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{t("创建 Worker")}</DialogTitle>
             <DialogDescription>
-              {t("Worker 归属于当前组织，环境和版本分别管理。")}
+              {creation
+                ? t("所属工作空间：{{workspace}}", { workspace: creation.workspaceName })
+                : t("Worker 归属于当前组织，环境和版本分别管理。")}
             </DialogDescription>
           </DialogHeader>
           <form

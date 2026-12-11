@@ -33,8 +33,12 @@ for task_proxy_name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no
   fi
 done
 mkdir -p deploy/workers-kind/generated
+task_manifests=deploy/workers-kind/generated/manifests.json
+if [[ -n "${KRUN_DEV_KIND_CONFIG:-}" ]]; then
+  task_manifests="$KRUN_DEV_KIND_STATE/manifests.json"
+fi
 # The verification image serves the same exported static console as OSS.
-if [[ -d node_modules ]]; then npm run build; fi
+if [[ -z "${KRUN_DEV_KIND_CONFIG:-}" && -d node_modules ]]; then npm run build; fi
 if [[ -f dist/console/index.html ]]; then
   mkdir -p deploy/workers-kind/generated/console
   cp -R dist/console/. deploy/workers-kind/generated/console/
@@ -106,15 +110,37 @@ task_api_service="$(kubectl --kubeconfig "$KUBECONFIG" -n default get service ku
 task_api_endpoints="$(kubectl --kubeconfig "$KUBECONFIG" -n default get endpoints kubernetes -o jsonpath='{range .subsets[*].addresses[*]}{.ip},{end}')"
 export KRUN_KUBE_API_IPS="${task_api_endpoints}${task_api_service}"
 python3 deploy/workers-kind/manifests.py
-kubectl --kubeconfig "$KUBECONFIG" apply -f deploy/workers-kind/generated/manifests.json
-# Test infrastructure uses a dedicated database. Never drop or upgrade an
-# existing database implicitly; an incompatible baseline must be reset explicitly.
+# Initialize the local database before the application can accept connections.
 task_database="${KRUN_E2E_DATABASE:-krun_e2e}"
 if [[ ! "$task_database" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then echo "Invalid KRUN_E2E_DATABASE" >&2; exit 1; fi
+if [[ -n "${KRUN_DEV_KIND_CONFIG:-}" ]]; then
+  kubectl --kubeconfig "$KUBECONFIG" apply --server-side -f "$KRUN_DEV_KIND_STATE/database.json"
+else
+  kubectl --kubeconfig "$KUBECONFIG" apply -f "$task_manifests"
+fi
 kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp rollout status deployment/postgres --timeout=180s
 task_database_exists="$(kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp exec deployment/postgres -- psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$task_database'")"
 if [[ "$task_database_exists" != "1" ]]; then
   kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp exec deployment/postgres -- createdb -U postgres "$task_database"
+fi
+if [[ -n "${KRUN_DEV_KIND_CONFIG:-}" ]]; then
+  if [[ -n "${KRUN_DEV_KIND_INITIAL_DUMP:-}" ]]; then
+    task_existing_tables="$(kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp exec deployment/postgres -- psql -U postgres -d "$task_database" -tAc "SELECT count(*) FROM pg_tables WHERE schemaname='public'")"
+    if [[ "$task_existing_tables" != "0" ]]; then
+      echo "Only an empty local database can be initialized from a dump." >&2
+      exit 1
+    fi
+    kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp exec -i deployment/postgres --       pg_restore --no-owner --no-acl --exit-on-error --single-transaction -U postgres -d "$task_database" < "$KRUN_DEV_KIND_INITIAL_DUMP"
+  fi
+  if [[ "${KRUN_DEV_MIGRATE:-false}" == "true" ]]; then
+    task_migration="$(kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp create -f "$KRUN_DEV_KIND_STATE/migration.json" -o name)"
+    if ! kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp wait --for=condition=complete "$task_migration" --timeout=90s; then
+      kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp logs "$task_migration"
+      exit 1
+    fi
+    kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp logs "$task_migration"
+  fi
+  kubectl --kubeconfig "$KUBECONFIG" apply --server-side -f "$task_manifests"
 fi
 # Rebuilt tags are local to this lab. Restart to consume updated images/config.
 kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp rollout restart deployment/backend deployment/git-mock deployment/runtime-default deployment/runtime-isolated deployment/runtime-validator-default deployment/tester

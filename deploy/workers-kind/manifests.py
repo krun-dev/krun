@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import base64,json,pathlib,secrets,os,ipaddress,socket,re,hmac,hashlib
 root=pathlib.Path(__file__).resolve().parent
-out=root/'generated';out.mkdir(exist_ok=True)
+build_dir=root/'generated'
+dev_config=os.environ.get('KRUN_DEV_KIND_CONFIG')
+out=pathlib.Path(os.environ['KRUN_DEV_KIND_STATE']) if dev_config else build_dir
+out.mkdir(parents=True,exist_ok=True,mode=0o700)
 credential_file=out/'credentials.json'
 if credential_file.exists():
  credential_file.chmod(0o600)
@@ -10,9 +13,9 @@ else:
  credentials={k:secrets.token_hex(24) for k in ['db_password','s3_secret','runtime_token','management_token']};credentials['s3_access']='krun-workers';credentials['worker_secrets_key']=base64.b64encode(secrets.token_bytes(32)).decode();credential_file.write_text(json.dumps(credentials));credential_file.chmod(0o600)
 if 'worker_secrets_key' not in credentials:
  credentials['worker_secrets_key']=base64.b64encode(secrets.token_bytes(32)).decode();credential_file.write_text(json.dumps(credentials));credential_file.chmod(0o600)
-git_mock_certificate=(out/'git-mock.crt').read_text()
-git_mock_private_key=(out/'git-mock.key').read_text()
-git_mock_ca=(out/'git-mock-ca.crt').read_text()
+git_mock_certificate=(build_dir/'git-mock.crt').read_text()
+git_mock_private_key=(build_dir/'git-mock.key').read_text()
+git_mock_ca=(build_dir/'git-mock-ca.crt').read_text()
 api_ips=[str(ipaddress.ip_address(x)) for x in os.environ['KRUN_KUBE_API_IPS'].split(',')]
 ns='workers-mvp';tag='20261013';items=[]
 database=os.environ.get('KRUN_E2E_DATABASE','krun_e2e')
@@ -214,7 +217,25 @@ if not origin_match or int(origin_match[1] or '80') > 65535:
 console_origin = console_origin.removesuffix(':80')
 config=config.replace('public_url: http://127.0.0.1:4380', 'public_url: '+json.dumps(console_origin))
 
-items.append(resource('ConfigMap','control-config',data={'control.yaml':config}))
+if dev_config:
+ overrides=json.loads(pathlib.Path(dev_config).read_text())
+ _, _, worker_config=config.partition('\nworkers:\n')
+ local_config={
+  'listen':'127.0.0.1:9000','internal_listen':'127.0.0.1:9002',
+  'public_url':console_origin,'development':True,'static_dir':'/app/dist',
+  'db':'${KRUN_DATABASE_URL}',
+  'organization_self_service':True,
+  'providers':[{'id':'local','source_id':'local-development','type':'dev','name':'本地开发登录'}],
+  **overrides,
+ }
+ # JSON values are also YAML scalars/mappings; keep expansion inside the
+ # application's loader, and never publish identity credentials in a ConfigMap.
+ config=''.join(key+': '+json.dumps(value,ensure_ascii=False)+'\n' for key,value in local_config.items())
+ worker_config=worker_config.replace('npm_registry: https://git-mock/npm/','npm_registry: https://registry.npmjs.org/')
+ config+='workers:\n'+worker_config
+ items.append(resource('Secret','control-config',stringData={'control.yaml':config}))
+else:
+ items.append(resource('ConfigMap','control-config',data={'control.yaml':config}))
 items.append(resource('ServiceAccount','workers-control'))
 items.append(resource('Role','workers-control',apiVersion='rbac.authorization.k8s.io/v1',rules=[{'apiGroups':[''],'resources':['pods'],'verbs':['get','list','delete']},{'apiGroups':[''],'resources':['secrets'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['batch'],'resources':['jobs'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['discovery.k8s.io'],'resources':['endpointslices'],'verbs':['get','list']},{'apiGroups':['gateway.networking.k8s.io'],'resources':['httproutes'],'verbs':['get','list','create','patch','delete'] },{'apiGroups':['gateway.kgateway.dev'],'resources':['directresponses'],'verbs':['get','create','patch']}]))
 items.append(resource('RoleBinding','workers-control',apiVersion='rbac.authorization.k8s.io/v1',roleRef={'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'workers-control'},subjects=[{'kind':'ServiceAccount','name':'workers-control','namespace':ns}]))
@@ -240,7 +261,7 @@ deployment('backend', [
   'resources': limits('64Mi', '16Mi'),
   'readinessProbe': {'tcpSocket': {'port': 9001}, 'periodSeconds': 5}},
 ], serviceAccountName='workers-control', automountServiceAccountToken=True,
- volumes=[{'name': 'config', 'configMap': {'name': 'control-config'}},
+ volumes=[{'name': 'config', **({'secret': {'secretName': 'control-config'}} if dev_config else {'configMap': {'name': 'control-config'}})},
           {'name': 'workdir', 'emptyDir': {}}],
  terminationGracePeriodSeconds=10)
 service('backend', [9001])
@@ -251,7 +272,22 @@ service('backend', [9001])
 # real destination to the minio Pods on :9000.
 def serving_config(pool):
  static_domains={"static.workers.test": "int", "static.public-workers.test": "pub"} if pool == 'default' else {}
- return f'''using W = import "/workerd/workerd.capnp";
+ agent={
+  'control_url':'http://backend:9001/api/internal/workers/config/v2/watch',
+  'pool':pool,
+  'token_file':'/secrets/KRUN_RUNTIME_TOKEN',
+  'pod_file':'/pod/uid',
+  'static_hosts':sorted(static_domains),
+  'limits':{
+   'frame_bytes':262144,
+   'resource_bytes':4194304,
+   'pod_cache_bytes':67108864,
+   'pod_cache_entries':65536,
+   'pod_cold_concurrency':4,
+  },
+ }
+ return f'''# krun-config-agent {json.dumps(agent)}
+using W = import "/workerd/workerd.capnp";
 const config :W.Config = (
  services = [
   (name="entry",worker=(modules=[
@@ -279,6 +315,7 @@ const config :W.Config = (
    (name="RUNTIME_TOKEN",text=embed "/secrets/KRUN_RUNTIME_TOKEN"),
    (name="MANAGEMENT_TOKEN",text=embed "/secrets/KRUN_MANAGEMENT_TOKEN"),
    (name="RUNTIME_POOL",text="{pool}"),
+   (name="CONFIG_PROTOCOL",text="2"),
    (name="CONFIG_BASE",text="http://minio:9000/{bucket}/config/pools/{pool}"),
    (name="STORAGE_ACCESS_KEY",text=embed "/secrets/KRUN_S3_ACCESS"),
    (name="STORAGE_SECRET_KEY",text=embed "/secrets/KRUN_S3_SECRET"),
@@ -452,6 +489,22 @@ for name in ['workers-mvp','workers-public']:
   'spec':{'targetRefs':[{'group':'gateway.networking.k8s.io','kind':'Gateway','name':name}],
           'default':{'httpSettings':{'upgradeConfig':{'enabledUpgrades':['websocket']}}}},
  })
+if dev_config:
+ data_resources=[item for item in items if item['kind']=='Namespace' or item['metadata']['name'] in ('workers-credentials','control-config','postgres-data','postgres')]
+ backend=next(item for item in items if item['kind']=='Deployment' and item['metadata']['name']=='backend')['spec']['template']['spec']
+ migration_container=dict(backend['containers'][0])
+ del migration_container['readinessProbe']
+ migration_container['command']=['/app/krun-server','migrate','--config','/config/control.yaml']
+ migration=resource('Job','database-migration',apiVersion='batch/v1',spec={
+  'backoffLimit':0,'ttlSecondsAfterFinished':600,
+  'template':{'spec':{'restartPolicy':'Never','automountServiceAccountToken':False,'containers':[migration_container],'volumes':backend['volumes']}},
+ })
+ del migration['metadata']['name']
+ migration['metadata']['generateName']='database-migration-'
+ (out/'migration.json').write_text(json.dumps(migration))
+ (out/'migration.json').chmod(0o600)
+ (out/'database.json').write_text(json.dumps({'apiVersion':'v1','kind':'List','items':data_resources}))
+ (out/'database.json').chmod(0o600)
 (out/'manifests.json').write_text(json.dumps({'apiVersion':'v1','kind':'List','items':items},indent=2))
 (out/'manifests.json').chmod(0o600)
 print('Generated isolated workers-mvp manifests; credentials retained locally')

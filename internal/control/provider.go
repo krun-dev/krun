@@ -10,6 +10,7 @@ import (
 
 	identityprovider "github.com/krun-dev/krun/internal/adapters/identity"
 	authapp "github.com/krun-dev/krun/internal/auth"
+	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/localize"
 )
 
@@ -54,6 +55,11 @@ func (s *Server) loginHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, problem(403, "CSRF_INVALID", "Login CSRF verification failed"))
 		return
 	}
+	p, _, err := s.providerWithDirectorySettings(r.Context(), p)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
 	challenge, err := s.authApplication().BeginLogin(r.Context(), p.Config, browserHash, browser, returnTo)
 	if err != nil {
 		s.writeError(w, r, err)
@@ -82,6 +88,11 @@ func (s *Server) callbackHandler(w http.ResponseWriter, r *http.Request) {
 		s.callbackError(w, r, "AUTH_PROVIDER_UNAVAILABLE")
 		return
 	}
+	p, directoryRevision, e := s.providerWithDirectorySettings(r.Context(), p)
+	if e != nil {
+		s.callbackError(w, r, "AUTH_PROVIDER_UNAVAILABLE")
+		return
+	}
 	login, e := s.authApplication().ConsumeLogin(r.Context(), r.URL.Query().Get("state"), digest(s.cookie(r, "browser")), p.Config)
 	if e != nil {
 		s.callbackError(w, r, "AUTH_STATE_INVALID")
@@ -94,6 +105,11 @@ func (s *Server) callbackHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	identity, e := p.Complete(r.Context(), r.URL.Query().Get("code"), tx.Verifier, tx.Nonce)
 	if e != nil {
+		var apiError *APIError
+		if errors.As(e, &apiError) && apiError.Code == "AUTH_USER_ID_MISSING" {
+			s.callbackError(w, r, apiError.Code)
+			return
+		}
 		failure := &identityprovider.ProviderFailure{Stage: "identity", Reason: "invalid_upstream_response"}
 		var diagnostic *identityprovider.ProviderFailure
 		if errors.As(e, &diagnostic) {
@@ -111,7 +127,7 @@ func (s *Server) callbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if e := s.finishLogin(r.Context(), r, p, tx.Browser, tx.Generation, identity, sessionToken); e != nil {
+	if e := s.finishLogin(r.Context(), r, p, tx.Browser, tx.Generation, identity, sessionToken, directoryRevision); e != nil {
 		code := "AUTH_UPSTREAM_FAILED"
 		var a *APIError
 		if errors.As(e, &a) {
@@ -127,20 +143,20 @@ func (s *Server) callbackHandler(w http.ResponseWriter, r *http.Request) {
 // finishLogin creates or refreshes the user and issues a session. The user,
 // invitation, session, browser-generation CAS and audit are committed by the
 // IAM store in one small transaction.
-func (s *Server) finishLogin(ctx context.Context, r *http.Request, p *identityprovider.Provider, browserHash string, expectedGeneration int, id identityprovider.Identity, sessionToken string) error {
-	return s.finishLoginCommit(ctx, r, p, browserHash, expectedGeneration, id, sessionToken, "")
+func (s *Server) finishLogin(ctx context.Context, r *http.Request, p *identityprovider.Provider, browserHash string, expectedGeneration int, id identityprovider.Identity, sessionToken string, directoryRevision *domain.OIDCDirectoryRevision) error {
+	return s.finishLoginCommit(ctx, r, p, browserHash, expectedGeneration, id, sessionToken, "", directoryRevision)
 }
 
 func (s *Server) finishEmailLogin(ctx context.Context, r *http.Request, p *identityprovider.Provider, browserHash string, expectedGeneration int, id identityprovider.Identity, sessionToken, challengeHash string) error {
-	return s.finishLoginCommit(ctx, r, p, browserHash, expectedGeneration, id, sessionToken, challengeHash)
+	return s.finishLoginCommit(ctx, r, p, browserHash, expectedGeneration, id, sessionToken, challengeHash, nil)
 }
 
-func (s *Server) finishLoginCommit(ctx context.Context, r *http.Request, p *identityprovider.Provider, browserHash string, expectedGeneration int, id identityprovider.Identity, sessionToken, challengeHash string) error {
+func (s *Server) finishLoginCommit(ctx context.Context, r *http.Request, p *identityprovider.Provider, browserHash string, expectedGeneration int, id identityprovider.Identity, sessionToken, challengeHash string, directoryRevision *domain.OIDCDirectoryRevision) error {
 	oldSessionHash := ""
 	if previous := s.cookie(r, "session"); previous != "" {
 		oldSessionHash = digest(previous)
 	}
-	return s.authApplication().CommitLogin(ctx, authapp.LoginInput{Provider: p.Config, Identity: id, BrowserHash: browserHash, ExpectedGeneration: expectedGeneration, SessionToken: sessionToken, OldSessionHash: oldSessionHash, ChallengeHash: challengeHash, RequestID: r.Header.Get("X-Krun-Request-ID")})
+	return s.authApplication().CommitLogin(ctx, authapp.LoginInput{Provider: p.Config, OIDCDirectoryRevision: directoryRevision, Identity: id, BrowserHash: browserHash, ExpectedGeneration: expectedGeneration, SessionToken: sessionToken, OldSessionHash: oldSessionHash, ChallengeHash: challengeHash, RequestID: r.Header.Get("X-Krun-Request-ID")})
 }
 
 func (s *Server) callbackError(w http.ResponseWriter, r *http.Request, code string) {

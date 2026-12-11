@@ -52,13 +52,16 @@ func writeResources(ctx context.Context, tx ormTransaction, before, after map[st
 			Revision:   resource.Revision,
 			CreatedAt:  resource.Created,
 		}
+		if resource.Workspace != "" {
+			row.WorkspaceID = &resource.Workspace
+		}
 		if !existed {
 			if resource.Kind == "worker" && resource.Locator != "" {
 				if err := claimWorkerAddress(ctx, tx, resource.Locator, "worker", resource.ID); err != nil {
 					return err
 				}
 			}
-			if err := insertLocator(ctx, "Resource locator already exists", tx.orm.NewInsert().Model(&row).Column("resource_id", "kind", "org_id", "locator", "name", "revision", "created_at").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
+			if err := insertLocator(ctx, "Resource locator already exists", tx.orm.NewInsert().Model(&row).Column("resource_id", "kind", "org_id", "workspace_id", "locator", "name", "revision", "created_at").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
 				return err
 			}
 		} else if err := ormCAS(ctx, "Resource changed", tx.orm.NewUpdate().Model(&row).Column("kind", "org_id", "name", "revision").WherePK().Where("revision = ?", previous.Revision)); err != nil {
@@ -71,7 +74,7 @@ func writeResources(ctx context.Context, tx ormTransaction, before, after map[st
 		}
 		row := models.Resource{ResourceID: id}
 		if previous.Kind == "worker" {
-			if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_cleanup(worker_id,org_id) VALUES($1,$2) ON CONFLICT(worker_id) DO NOTHING`, id, previous.Organization); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_cleanup(worker_id,org_id) VALUES($1,$2) ON CONFLICT(worker_id) DO NOTHING`, id, domain.WorkerNamespace(previous.Organization, previous.Workspace)); err != nil {
 				return err
 			}
 			if err := releaseWorkerAddress(ctx, tx, "worker", id); err != nil {
@@ -90,6 +93,6 @@ func writeResources(ctx context.Context, tx ormTransaction, before, after map[st
 }
 
 func sameResource(a, b domain.Resource) bool {
-	return a.ID == b.ID && a.Kind == b.Kind && a.Organization == b.Organization &&
+	return a.ID == b.ID && a.Kind == b.Kind && a.Organization == b.Organization && a.Workspace == b.Workspace &&
 		a.Locator == b.Locator && a.Name == b.Name && a.Revision == b.Revision && a.Created.Equal(b.Created)
 }

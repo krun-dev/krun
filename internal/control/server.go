@@ -141,6 +141,9 @@ func (s *Server) initCloudflare() {
 		ProtectedPrincipal: func(st *State, credentials cfcompat.Credentials, r *http.Request, sessionOnly bool) (Principal, error) {
 			return s.protectedPrincipal(st, controlCredentials(credentials), r, sessionOnly)
 		},
+		ProtectedIAM: func(sessionOnly bool, fn cfcompat.Endpoint) http.HandlerFunc {
+			return s.protected(sessionOnly, endpoint(fn))
+		},
 		ProtectedWorkers: func(sessionOnly bool, limit int64, fn cfcompat.Endpoint) http.HandlerFunc {
 			return s.protectedWorkersWithBodyLimit(sessionOnly, limit, func(st *State, p Principal, r *http.Request) (any, int, error) {
 				return fn(st, p, r)
@@ -148,9 +151,8 @@ func (s *Server) initCloudflare() {
 		},
 		Require:        s.require,
 		WorkerTarget:   s.workerTarget,
-		OrgTarget:      s.orgTarget,
+		OrgTarget:      s.resourceContainer,
 		ResourceTarget: s.resourceTarget,
-		OrgList:        s.orgList,
 		CheckRateLimit: s.checkRateLimit,
 		JSON:           s.json,
 		WriteError:     s.writeError,
@@ -356,6 +358,7 @@ type authCredentials struct {
 	hasSession  bool
 	isKey       bool
 	keyID       string
+	keyRevision int
 }
 
 func (s *Server) readCredentials(r *http.Request) (authCredentials, error) {
@@ -378,12 +381,13 @@ func (s *Server) readCredentials(r *http.Request) (authCredentials, error) {
 	switch {
 	case strings.HasPrefix(token, "krun_key_"):
 		c.isKey = true
-		keyID, ok, err := s.Store.APIKeyIDByHash(r.Context(), digest(token))
+		keyID, revision, ok, err := s.Store.APIKeyCredential(r.Context(), digest(token))
 		if err != nil {
 			return c, err
 		}
 		if ok {
 			c.keyID = keyID
+			c.keyRevision = revision
 		}
 	case token != "":
 		session, ok, err := s.Store.SessionByHash(r.Context(), digest(token))
@@ -400,7 +404,7 @@ func (s *Server) readCredentials(r *http.Request) (authCredentials, error) {
 // no writes: refreshing last-seen is a separate throttled statement issued by
 // protected() only after the request succeeds.
 func (s *Server) authenticate(st *State, c authCredentials, r *http.Request) (Principal, error) {
-	return s.authApplication().Authenticate(st, authapp.Credentials{IsKey: c.isKey, HasSession: c.hasSession, Bearer: r.Header.Get("Authorization") != "", KeyID: c.keyID, Session: c.session})
+	return s.authApplication().Authenticate(st, authapp.Credentials{IsKey: c.isKey, HasSession: c.hasSession, Bearer: r.Header.Get("Authorization") != "", KeyID: c.keyID, KeyRevision: c.keyRevision, Session: c.session})
 }
 
 type endpoint func(*State, Principal, *http.Request) (any, int, error)
@@ -413,6 +417,16 @@ func (s *Server) protectedPrincipal(st *State, c authCredentials, r *http.Reques
 	}
 	if c.session.OAuthGrant != "" && !strings.Contains(" "+c.session.OAuthScope+" ", " krun:control ") && !strings.HasPrefix(r.URL.Path, cfPrefix+"/") && r.URL.Path != "/api/auth/me" && r.URL.Path != "/api/auth/logout" {
 		return Principal{}, forbidden()
+	}
+	if principal.Key != nil && principal.Key.ScopeKind == "workspace" {
+		path := r.URL.Path
+		discovery := r.Method == http.MethodGet && (path == "/api/v1/me/workspaces" || path == cfPrefix+"/accounts" || path == cfPrefix+"/user/tokens/verify")
+		// Zone routes resolve their synthetic Zone ID by looking up the
+		// hostname permissions of each visible account.
+		zoneRoute := path == cfPrefix+"/zones" || strings.HasPrefix(path, cfPrefix+"/zones/")
+		if !discovery && !zoneRoute && r.PathValue("workspace") != principal.Key.Workspace {
+			return Principal{}, notFound()
+		}
 	}
 	if sessionOnly && principal.Kind == "api_key" {
 		return Principal{}, forbidden()
@@ -693,24 +707,20 @@ func ParseServerRole(raw string) (ServerRole, error) {
 
 func validateServerRole(c appconfig.Config, role ServerRole) error {
 	switch role {
-	case RoleAll:
-		return nil
-	case RoleAPI:
-		if c.MergedDeployment {
-			return errors.New("merged_deployment requires role=all")
-		}
-		return nil
-	case RoleRuntime:
-		if c.Workers == nil {
-			return errors.New("runtime role requires workers configuration")
-		}
-		if c.InternalListen == "" {
-			return errors.New("runtime role requires internal_listen")
-		}
-		return nil
+	case RoleAll, RoleAPI, RoleRuntime:
 	default:
 		return fmt.Errorf("invalid role %q; use all, api or runtime", role)
 	}
+	if role == RoleAPI && c.MergedDeployment {
+		return errors.New("merged_deployment requires role=all")
+	}
+	if c.Workers == nil || c.InternalListen == "" {
+		return errors.New("krun-server requires workers configuration and internal_listen")
+	}
+	if _, err := c.Workers.WorkerSecretKey(c.Workers.SecretsActiveKey); err != nil {
+		return errors.New("krun-server requires workers.secrets_active_key and a matching encryption key in workers.secrets_keys")
+	}
+	return nil
 }
 
 func buildHTTPServers(handler *Server, c appconfig.Config, role ServerRole) []*http.Server {

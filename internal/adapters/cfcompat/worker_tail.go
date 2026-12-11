@@ -38,6 +38,7 @@ type tailTicket struct {
 	ID           string
 	Actor        domain.WorkerActor
 	Organization string
+	Workspace    string
 	Worker       string
 	Script       string
 	Expires      int64
@@ -123,7 +124,7 @@ func (s *Server) createWorkerTail(w http.ResponseWriter, r *http.Request) {
 		}
 		ticket = tailTicket{
 			ID: securetoken.UUID(), Actor: workerapp.WorkerActor(p),
-			Organization: target.Organization, Worker: target.ID, Script: r.PathValue("script"),
+			Organization: target.Organization, Workspace: target.Workspace, Worker: target.ID, Script: r.PathValue("script"),
 			Expires: time.Now().Add(tailOpenTime).Unix(),
 		}
 		return nil
@@ -223,7 +224,8 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.Store.ActorScope(r.Context(), ticket.Actor, ticket.Worker)
 	if err == nil {
 		err = s.Store.View(scope, storage.PartitionIAM, func(st *domain.State) error {
-			if st.Resources[ticket.Worker].Organization != ticket.Organization {
+			resource := st.Resources[ticket.Worker]
+			if resource.Organization != ticket.Organization || resource.Workspace != ticket.Workspace {
 				return domain.NotFound()
 			}
 			return s.Application(r).WorkerAuthorizeActor(st, ticket.Actor, ticket.Worker, config.WorkerBaseline, "worker.read")
@@ -258,10 +260,16 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	query := workerlog.Query{Organization: ticket.Organization, Worker: ticket.Worker, Environment: config.WorkerBaseline}
+	query := workerlog.Query{Organization: domain.WorkerNamespace(ticket.Organization, ticket.Workspace), Worker: ticket.Worker, Environment: config.WorkerBaseline}
 	err = workerlog.Follow(ctx, base, query, func(entry workerlog.TailEntry) error {
 		writeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 		defer stop()
+		if ticket.Workspace != "" {
+			parent, err := s.Store.WorkspaceOrganization(writeCtx, ticket.Workspace)
+			if err != nil || parent != ticket.Organization {
+				return domain.Forbidden()
+			}
+		}
 		return wsjson.Write(writeCtx, conn, tailLogEvent(ticket.Script, entry))
 	})
 	if ctx.Err() != nil {

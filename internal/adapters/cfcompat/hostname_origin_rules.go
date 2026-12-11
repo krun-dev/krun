@@ -107,7 +107,7 @@ func (s *Server) cfOriginRuleset(st *domain.State, p authorization.Principal, r 
 	if err != nil {
 		return nil, 0, err
 	}
-	org := r.PathValue("org")
+	org := accountID(r)
 	items, err := s.Store.ManagedHostnames(r.Context(), org)
 	if err != nil {
 		return nil, 0, err

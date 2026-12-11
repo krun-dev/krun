@@ -35,25 +35,25 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, s.network_profile, r.locator, s.workers_dev_disabled, s.preview_urls_disabled
+	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.preview_urls_disabled
 		FROM krun_workers s
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.org_id=s.org_id
-		JOIN krun_organizations o ON o.org_id=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY s.worker_id`, targetIDs)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var worker, organization, profile, locator string
+		var worker, namespace, organization, profile, locator, workspace string
 		var workersDevDisabled, previewURLsDisabled bool
-		if err = rows.Scan(&worker, &organization, &profile, &locator, &workersDevDisabled, &previewURLsDisabled); err != nil {
+		if err = rows.Scan(&worker, &namespace, &organization, &profile, &locator, &workspace, &workersDevDisabled, &previewURLsDisabled); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		st.Organizations[organization] = domain.Organization{ID: organization}
-		st.Resources[worker] = domain.Resource{ID: worker, Kind: "worker", Organization: organization, Locator: locator}
-		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: organization, NetworkProfile: profile, WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
+		st.Resources[worker] = domain.Resource{ID: worker, Kind: "worker", Organization: organization, Workspace: workspace, Locator: locator}
+		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: namespace, NetworkProfile: profile, WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
@@ -65,8 +65,8 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 		p.role, p.state, p.revision, p.created_at, p.updated_at
 		FROM krun_worker_placements p
 		JOIN krun_workers s ON s.worker_id=p.worker_id AND s.org_id=p.org_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.org_id=s.org_id
-		JOIN krun_organizations o ON o.org_id=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY p.worker_id, p.pool_id`, targetIDs)
 	if err != nil {
@@ -90,8 +90,8 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	rows, err = tx.Query(ctx, `SELECT d.worker_id, d.domain_id
 		FROM krun_worker_domains d
 		JOIN krun_workers s ON s.worker_id=d.worker_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.org_id=s.org_id
-		JOIN krun_organizations o ON o.org_id=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY d.worker_id, d.ordinal`, targetIDs)
 	if err != nil {
@@ -118,8 +118,8 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	rows, err = tx.Query(ctx, `SELECT e.worker_id, e.env_name, e.enabled, e.version_id, e.candidate_version_id, e.candidate_weight
 		FROM krun_worker_environments e
 		JOIN krun_workers s ON s.worker_id=e.worker_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.org_id=s.org_id
-		JOIN krun_organizations o ON o.org_id=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE e.env_name<>'@previews-base' AND ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY e.worker_id, e.env_name`, targetIDs)
 	if err != nil {
@@ -153,8 +153,8 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 		JOIN krun_worker_environments e ON ((rel.version_url AND rel.created_at>$2 AND e.enabled) OR rel.version_id IN (e.version_id,e.candidate_version_id) OR EXISTS(SELECT 1 FROM krun_worker_retained_assets a WHERE a.worker_id=e.worker_id AND a.env_name=e.env_name AND a.version_id=rel.version_id AND a.expires_at>now()) OR EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE d.candidate_version_id='' AND rel.version_id=d.version_id AND d.committed_at IS NOT NULL AND d.expires_at>now()))
 			AND e.worker_id=rel.worker_id AND e.env_name=rel.env_name
 		JOIN krun_workers s ON s.worker_id=e.worker_id AND s.org_id=rel.org_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.org_id=s.org_id
-		JOIN krun_organizations o ON o.org_id=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY rel.version_id`, targetIDs, time.Now().Add(-WorkerArtifactRetain))
 	if err != nil {

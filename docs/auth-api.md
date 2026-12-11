@@ -67,7 +67,7 @@ Session Cookie：生产 `__Host-krun_session`，Secure/HttpOnly/SameSite=Lax/Pat
 
 本地邮箱登录使用 `type: email`，见 [完整配置示例](../config/example.yaml)。与开发一键登录 `type: dev` 独立，支持生产使用；无需 OAuth 应用或 scopes。SMTP 配置位于根级 `smtp`：host、port、username、password、from、tls。`tls: starttls` 为默认值，默认端口 587；`tls: tls` 使用直接 TLS，默认端口 465。不跳过证书检查、不降级为明文；`tls: none` 仅允许开发环境的 loopback SMTP，供本地邮件模拟测试。username / password 可以同时省略，用于受信任的无密码邮件中继。
 
-邮箱在去掉两端空白并转为小写后作为稳定 subject。默认验证邮箱后自动创建账号，不授予组织成员资格或角色；不会按同名邮箱合并其他 SSO 来源身份。若显式使用 invite_only，请以小写邮箱为 subject 提前邀请。禁用的用户无法登录。
+邮箱在去掉两端空白并转为小写后作为稳定 subject。默认要求注册邀请，邮箱来源以小写邮箱作为 subject。显式配置 registration: jit 可在邮箱验证后自动创建账号。创建账号不会授予组织成员资格或角色，也不会按同名邮箱合并其他 SSO 来源身份。禁用的用户无法登录。
 
 验证码是 6 位随机数字，有效期 10 分钟，只能使用一次；每个邮箱 / 浏览器发送间隔至少 60 秒，IP 每分钟最多 10 封。连续输错 5 次后失效，新登录会使同浏览器旧验证码失效。验证码绑定来源、配置指纹、浏览器和登录代次；数据库保存验证码与 challenge 的摘要，API 和日志不返回验证码。邮件按请求语言提供中文或英文。持久化和计数使用 PostgreSQL 事务锁，支持副本间一次性消费与服务重启。发送失败返回 EMAIL_DELIVERY_FAILED；无效、过期或用过的验证码返回 EMAIL_CODE_INVALID。
 
