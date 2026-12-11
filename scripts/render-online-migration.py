@@ -13,7 +13,10 @@ ONLINE = re.compile(r"^(\d{4})_online_from_(\d{4})_[a-z0-9_]+\.sql$")
 
 
 def render(target: str) -> str:
-    files = sorted(MIGRATIONS.glob("*.sql"))
+    files = sorted(
+        [*MIGRATIONS.glob("*.sql"), *(MIGRATIONS / "history").glob("*.sql")],
+        key=lambda path: path.name,
+    )
     for number, path in enumerate(files, 1):
         match = NAME.fullmatch(path.name)
         if not match or int(match.group(1)) != number:

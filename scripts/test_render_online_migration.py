@@ -21,12 +21,15 @@ class RenderOnlineMigrationTest(unittest.TestCase):
             (module.MIGRATIONS / f"{number:04d}_legacy.sql").write_text(f"-- {number}\n")
 
     def test_script_guards_all_history_and_records_checksum(self):
+        history = module.MIGRATIONS / "history"
+        history.mkdir()
+        archived = (module.MIGRATIONS / "0001_legacy.sql").rename(history / "0001_legacy.sql")
         target = module.MIGRATIONS / "0002_online_from_0001_example.sql"
         target.write_text("CREATE TABLE example (value text);\n")
         sql = module.render(target.name)
         self.assertIn("LOCK TABLE krun_schema_migrations", sql)
         self.assertIn("migration history does not match", sql)
-        for path in sorted(module.MIGRATIONS.glob("*.sql")):
+        for path in (archived, target):
             self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), sql)
         self.assertIn("CREATE TABLE example", sql)
         self.assertLess(sql.index("CREATE TABLE example"), sql.index("INSERT INTO krun_schema_migrations"))

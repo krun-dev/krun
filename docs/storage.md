@@ -43,7 +43,7 @@ IAM 与 Workers 是两套独立分区，**不共享事务**：
 
 构建日志正文仅存于对象存储；`krun_worker_build_private` 只保留 `log_key` 引用，不含日志正文列。
 
-`internal/storage/schema.sql` 是当前结构快照和模型生成输入。新库按 `internal/storage/migrations/` 的顺序执行 SQL；已有库校验迁移记录，升级通过人工执行增量 SQL。
+`internal/storage/schema.sql` 是当前结构快照和模型生成输入。新库直接执行 `migrations/base/0013.sql`，再应用更高版本的迁移。已有库按迁移记录增量升级。
 
 ## 读路径
 
@@ -119,12 +119,27 @@ CF 资产临时对象在写入前登记 `krun_worker_source_uploads`，由现有
 
 ## Schema 基线
 
-`OpenStore` 在空 schema 按顺序执行全部 SQL migration，并记录版本、文件名和 SHA-256。
-已有库启动时校验全部已知迁移及其校验和，并要求该版本所需的迁移已经执行；启动不会升级已有库。
+`OpenStore` 在空 schema 执行完整基线 `internal/storage/migrations/base/0013.sql`，登记基线覆盖的
+迁移版本、文件名和 SHA-256，再执行基线之后的迁移。旧增量 SQL 移至 `migrations/history/`，
+历史文件的名称和内容保持不变，已有库继续按同一份账本校验和升级。
+已有库启动时要求该版本所需的迁移已经执行。发布流程须先完成迁移，再运行 `serve`。
 新版迁移可声明兼容的最低 schema 版本，例如 `0002_online_from_0001_add_example.sql` 表示
 从基线 0001 开始的控制面可与此迁移后的库并行运行。支持此协议的旧版本启动时会校验自己的完整
 历史，以及后续迁移的连续版本、名称和校验和格式；未标记或最低兼容版本过高时拒绝启动。未知迁移
 内容无法由旧二进制校验：名称是一项必须经过审查和并发测试的兼容性承诺，不是 SQL 安全证明。
+
+### 发布时自动执行在线迁移
+
+在发布流程中用即将部署的二进制和同一份应用配置执行。命令失败会阻断后续发布。
+
+```sh
+KRUN_CONFIG=/path/to/main.yaml
+krun-server migrate --online-only --config "$KRUN_CONFIG"
+```
+
+空库通过预检，随后由 `serve` 初始化。已有库在锁定迁移账本后校验历史，并在一个事务中执行待处理的
+在线迁移。若批次包含维护迁移，或要求先部署中间版本，整批会被拒绝。部署方应先确认在线迁移所声明的
+最低版本覆盖仍在运行的所有副本。发生锁等待超时可以重试整个发布步骤。
 
 ### 手动执行在线迁移
 
@@ -166,9 +181,6 @@ krun-server migrate --config "$KRUN_CONFIG"
 `workers.gateways[].base`。该迁移会移除几个无读取路径的时间戳，保留账号、成员、邀请核销、
 资产对象索引和 Runtime 代次的记录与主键。
 
-当前以 `0001_initial.sql` 为初始基线。此前的数据库历史不属于这条迁移链；需要新的空库
-初始化，服务不会自动清除已有数据。
-
 `0012_maintenance_remove_legacy_runtime_config.sql` 移除旧配置分发表，并为现有 Worker 排队重建路由投影。
 迁移前停掉控制面与 serving Runtime，迁移后启动使用 `/api/internal/workers/config/watch` 的新版本。
 
@@ -205,6 +217,3 @@ Secret 引用与 R2 引用分别按绑定名称保存在 `krun_worker_configurat
 配置绑定及配置行；删除 Worker 的后台清理也覆盖这三张表。非活动配置 30 天过期，当前、
 已确认和进行中的部署引用受保护；`RetainExpired` 每批清理最多 1000 份。Secret 版本清理
 同时检查配置引用，防止尚存配置丢失 Secret。配置接口见 [Workers 后端](workers-backend.md)。
-
-资源协议表由 `0002_online_from_0001_runtime_resources.sql` 增量迁移引入，不改写既有 migration。
-已有库先按本页流程审核并执行增量 SQL，再部署新控制面和 Runtime；启动不会自动升级既有库。

@@ -14,4 +14,5 @@ fi
 # run here; only serving runtime, isolated validator (both workerd), and
 # kgateway stay in the cluster.
 task_config="${1:-.data/dev.yaml}"
+./bin/krun-server migrate --online-only --config "$task_config"
 exec ./bin/krun-server serve --config "$task_config"

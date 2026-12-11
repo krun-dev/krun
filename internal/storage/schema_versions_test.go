@@ -20,6 +20,23 @@ func TestInitialSQLMigrationIsImmutable(t *testing.T) {
 	}
 }
 
+func TestBaseSchemaMatchesCurrentSnapshot(t *testing.T) {
+	migrations, err := sqlMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(migrations) > baseSchemaVersion {
+		return
+	}
+	base, err := migrationFiles.ReadFile(fmt.Sprintf("migrations/base/%04d.sql", baseSchemaVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(base) != schemaSQL {
+		t.Fatal("schema snapshot and base SQL differ at the same version")
+	}
+}
+
 func TestPostgresMigrationHistoryAndRollback(t *testing.T) {
 	ctx := context.Background()
 	schema := testpgx.NewSchema(t, "krun_migration_history")
@@ -206,6 +223,9 @@ func TestPostgresRemoveUnusedColumns(t *testing.T) {
 		store.Close()
 		t.Fatal("opened a database with pending maintenance")
 	}
+	if applied, err := MigrateSchemaOnline(ctx, schema.DSN); applied || err == nil || !strings.Contains(err.Error(), "requires a maintenance window") {
+		t.Fatalf("automatic migration must stop for pending maintenance: applied=%v err=%v", applied, err)
+	}
 	if applied, err := MigrateSchema(ctx, schema.DSN); err == nil || applied {
 		t.Fatalf("migration removed a column required by a view: applied=%v err=%v", applied, err)
 	}
@@ -333,5 +353,52 @@ func TestPostgresMigrateCurrentOrMissingLedger(t *testing.T) {
 	}
 	if applied, err := MigrateSchema(ctx, schema.DSN); err == nil || applied {
 		t.Fatalf("missing ledger accepted: applied=%v err=%v", applied, err)
+	}
+}
+
+func TestPostgresAutomaticOnlineMigration(t *testing.T) {
+	ctx := t.Context()
+	schema := testpgx.NewSchema(t, "krun_auto_migrate")
+	if applied, err := MigrateSchemaOnline(ctx, schema.DSN); err != nil || applied {
+		t.Fatalf("empty schema preflight: applied=%v err=%v", applied, err)
+	}
+	store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	migrations, err := sqlMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := len(migrations)
+	next := sqlMigration{
+		version: current + 1, name: fmt.Sprintf("%04d_online_from_%04d_add_example.sql", current+1, current),
+		sql: "CREATE TABLE online_migration_example (value text)", checksum: strings.Repeat("a", 64),
+	}
+	later := sqlMigration{
+		version: current + 2, name: fmt.Sprintf("%04d_online_from_%04d_requires_next_release.sql", current+2, current+1),
+		sql: "CREATE TABLE next_release_example (value text)", checksum: strings.Repeat("b", 64),
+	}
+	tx, err := store.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if applied, err := migratePendingSchema(ctx, tx, append(migrations, next, later), true); applied || err == nil || !strings.Contains(err.Error(), "before continuing") {
+		t.Fatalf("automatic migration must reject skipping a required release: applied=%v err=%v", applied, err)
+	}
+	var created bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('online_migration_example') IS NOT NULL`).Scan(&created); err != nil || created {
+		t.Fatalf("preflight changed schema: created=%v err=%v", created, err)
+	}
+	if applied, err := migratePendingSchema(ctx, tx, append(migrations, next), true); err != nil || !applied {
+		t.Fatalf("apply compatible migration: applied=%v err=%v", applied, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := MigrateSchemaOnline(ctx, schema.DSN); err != nil || applied {
+		t.Fatalf("compatible rollback preflight: applied=%v err=%v", applied, err)
 	}
 }

@@ -834,7 +834,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_cleanup (
 );
 CREATE INDEX IF NOT EXISTS krun_worker_cleanup_pending ON krun_worker_cleanup(next_attempt_at);
 
--- Resource protocol v2 is additive. Protocol v1 tables remain during upgrades.
+-- Runtime resource distribution.
 CREATE TABLE IF NOT EXISTS worker_runtime_generations (
  kind text NOT NULL,
  resource_id text NOT NULL,
@@ -981,12 +981,6 @@ CREATE TABLE IF NOT EXISTS worker_runtime_sessions (
  updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS worker_runtime_sessions_expiry ON worker_runtime_sessions(updated_at);
-ALTER TABLE worker_runtime_resource_acks ADD COLUMN IF NOT EXISTS session_id text NOT NULL DEFAULT '';
-
--- Keep resource targets separate from v1 cursors while old controllers drain.
-ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_generation bigint NOT NULL DEFAULT 0;
-ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_epoch text NOT NULL DEFAULT '';
-ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_pool text NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS krun_directory_mappings (
  namespace text NOT NULL,

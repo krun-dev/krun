@@ -4,8 +4,8 @@ krun 是一个自托管应用平台，目标是提供类似 Cloudflare Workers�
 
 本目录仅记录已实现行为、运行契约与复现方式。主配置以
 [config/example.yaml](../config/example.yaml) 为准，数据库以
-[internal/storage/migrations/](../internal/storage/migrations/) 为数据库升级链，`schema.sql` 为最新结构快照。
-项目尚未上线；模型变化直接更新完整基线，不维护升级链或旧格式兼容。
+[internal/storage/migrations/](../internal/storage/migrations/) 保存建库基线和升级链，`schema.sql` 为最新结构快照。
+空库直接初始化到基线 0013。已有库按迁移账本保留数据并增量升级。
 
 面向用户的文档使用 Starlight，源码位于 [`user-docs/src/content/docs/`](../user-docs/src/content/docs/)。
 `npm run build` 将文档静态构建并合并到控制台产物；`npm run docs:dev` 可单独预览

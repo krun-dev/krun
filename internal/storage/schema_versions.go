@@ -5,6 +5,8 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -12,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations
 var migrationFiles embed.FS
 
 var migrationName = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
@@ -26,22 +28,27 @@ type sqlMigration struct {
 }
 
 func sqlMigrations() ([]sqlMigration, error) {
-	entries, err := migrationFiles.ReadDir("migrations")
-	if err != nil {
-		return nil, err
-	}
-	var result []sqlMigration
-	for _, entry := range entries {
-		matches := migrationName.FindStringSubmatch(entry.Name())
-		if entry.IsDir() || matches == nil {
-			return nil, fmt.Errorf("invalid migration filename %q", entry.Name())
-		}
-		version, _ := strconv.Atoi(matches[1])
-		data, err := migrationFiles.ReadFile("migrations/" + entry.Name())
+	var paths []string
+	for _, pattern := range []string{"migrations/history/*.sql", "migrations/*.sql"} {
+		matches, err := fs.Glob(migrationFiles, pattern)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, sqlMigration{version, entry.Name(), string(data), bytesDigest(data)})
+		paths = append(paths, matches...)
+	}
+	var result []sqlMigration
+	for _, filename := range paths {
+		name := path.Base(filename)
+		matches := migrationName.FindStringSubmatch(name)
+		if matches == nil {
+			return nil, fmt.Errorf("invalid migration filename %q", name)
+		}
+		version, _ := strconv.Atoi(matches[1])
+		data, err := migrationFiles.ReadFile(filename)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, sqlMigration{version, name, string(data), bytesDigest(data)})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].version < result[j].version })
 	for i, m := range result {
