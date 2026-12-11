@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	sql "database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -13,7 +14,11 @@ import (
 )
 
 func (s *Store) UpsertRepositoryConnectState(ctx context.Context, state string, pending domain.WorkerRepositoryConnectState) error {
-	_, err := repositoryConnectUpsert(s.orm, state, pending).Exec(ctx)
+	query, err := repositoryConnectUpsert(s.orm, state, pending)
+	if err != nil {
+		return err
+	}
+	_, err = query.Exec(ctx)
 	return err
 }
 
@@ -22,18 +27,29 @@ func (s *Store) UpsertRepositoryConnectState(ctx context.Context, state string, 
 // DELETE ... RETURNING statement, so two callbacks cannot both exchange a
 // code.
 func (s *Store) ConsumeRepositoryConnectState(ctx context.Context, state, browser, user string) (domain.WorkerRepositoryConnectState, bool, error) {
-	var out domain.WorkerRepositoryConnectState
-	err := s.pool.QueryRow(ctx, `DELETE FROM krun_repository_connect_states
-        WHERE state=$1 AND browser_hash=$2 AND user_id=$3 AND expires_at > now()
-        RETURNING user_id, provider_id, org_id, browser_hash, expires_at`, state, browser, user).
-		Scan(&out.User, &out.Provider, &out.Organization, &out.Browser, &out.Expires)
+	var raw []byte
+	var expires time.Time
+	err := s.pool.QueryRow(ctx, `DELETE FROM krun_auth_states
+        WHERE state_hash=$1 AND kind='repository_connect' AND payload->>'browser_hash'=$2 AND payload->>'user_id'=$3 AND expires_at > now()
+        RETURNING payload, expires_at`, state, browser, user).
+		Scan(&raw, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.WorkerRepositoryConnectState{}, false, nil
 	}
 	if err != nil {
 		return domain.WorkerRepositoryConnectState{}, false, err
 	}
-	return out, true, nil
+	var payload repositoryConnectStatePayload
+	if err = json.Unmarshal(raw, &payload); err != nil {
+		return domain.WorkerRepositoryConnectState{}, false, err
+	}
+	return domain.WorkerRepositoryConnectState{
+		User:         payload.User,
+		Provider:     payload.Provider,
+		Organization: payload.Organization,
+		Browser:      payload.Browser,
+		Expires:      expires,
+	}, true, nil
 }
 
 func (s *Store) UpsertRepositoryConnection(ctx context.Context, connection domain.WorkerRepositoryConnection) error {
@@ -196,7 +212,11 @@ func (s *Store) UpsertRepositoryConnectStateAudited(ctx context.Context, state s
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = repositoryConnectUpsert(tx.orm, state, pending).Exec(ctx); err != nil {
+	query, err := repositoryConnectUpsert(tx.orm, state, pending)
+	if err != nil {
+		return err
+	}
+	if _, err = query.Exec(ctx); err != nil {
 		return err
 	}
 

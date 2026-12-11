@@ -22,13 +22,3 @@ type RepositoryConnection struct {
 	ReconnectRequired      bool       `bun:"reconnect_required"`
 	ConnectedAt            time.Time  `bun:"connected_at"`
 }
-
-type RepositoryConnectState struct {
-	bun.BaseModel `bun:"table:krun_repository_connect_states,alias:krun_repository_connect_states"`
-	State         string    `bun:"state,pk"`
-	UserID        string    `bun:"user_id"`
-	ProviderID    string    `bun:"provider_id"`
-	OrgID         string    `bun:"org_id"`
-	BrowserHash   string    `bun:"browser_hash"`
-	ExpiresAt     time.Time `bun:"expires_at"`
-}

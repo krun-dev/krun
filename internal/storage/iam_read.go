@@ -14,8 +14,7 @@ import (
 func (s *Store) loadIAM(ctx context.Context, st *domain.State) error {
 	batch := &pgx.Batch{}
 	queueStateRead(ctx, batch, "krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`)
-	queueStateRead(ctx, batch, "krun_organizations", `SELECT org_id, short_name, name, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`)
-	queueStateRead(ctx, batch, "krun_org_sources", `SELECT org_id, source FROM krun_org_sources ORDER BY source`)
+	queueStateRead(ctx, batch, "krun_organizations", `SELECT org_id, short_name, name, sources, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`)
 	queueStateRead(ctx, batch, "krun_members", `SELECT org_id, user_id FROM krun_members`)
 	queueStateRead(ctx, batch, "krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`)
 	queueStateRead(ctx, batch, "krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`)
@@ -41,9 +40,6 @@ func (s *Store) loadIAM(ctx context.Context, st *domain.State) error {
 		return err
 	}
 	if err := readOrganizations(results, st); err != nil {
-		return err
-	}
-	if err := readOrgSources(results, st); err != nil {
 		return err
 	}
 	if err := readMembers(results, st); err != nil {
@@ -121,29 +117,20 @@ func readOrganizations(results pgx.BatchResults, st *domain.State) error {
 	defer rows.Close()
 	for rows.Next() {
 		var o domain.Organization
-		if err = rows.Scan(&o.ID, &o.ShortName, &o.Name, &o.Revision, &o.Admission.RequireOrgMembership, &o.Admission.DisablePersonalKeys, &o.Admission.DisableMachineKeys); err != nil {
+		var sourcesRaw []byte
+		if err = rows.Scan(&o.ID, &o.ShortName, &o.Name, &sourcesRaw, &o.Revision, &o.Admission.RequireOrgMembership, &o.Admission.DisablePersonalKeys, &o.Admission.DisableMachineKeys); err != nil {
 			return err
 		}
 		o.Sources = []string{}
-		st.Organizations[o.ID] = o
-	}
-	return rows.Err()
-}
-
-func readOrgSources(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var org, source string
-		if err = rows.Scan(&org, &source); err != nil {
-			return err
+		if len(sourcesRaw) > 0 {
+			if err = json.Unmarshal(sourcesRaw, &o.Sources); err != nil {
+				return err
+			}
+			if o.Sources == nil {
+				o.Sources = []string{}
+			}
 		}
-		o := st.Organizations[org]
-		o.Sources = append(o.Sources, source)
-		st.Organizations[org] = o
+		st.Organizations[o.ID] = o
 	}
 	return rows.Err()
 }

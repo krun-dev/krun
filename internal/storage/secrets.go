@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
@@ -33,48 +34,43 @@ func writeWorkerSecretVersions(ctx context.Context, tx pgx.Tx, before, after *do
 	return nil
 }
 
-func replaceWorkerEnvironmentSecrets(ctx context.Context, tx pgx.Tx, worker, environment string, versions map[string]string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_environment_secrets WHERE worker_id=$1 AND env_name=$2`, worker, environment); err != nil {
-		return err
+func validateAndMarshalSecretBindings(ctx context.Context, tx pgx.Tx, worker, environment string, versions map[string]string, errMsg string) ([]byte, error) {
+	names := domain.WorkerSecretNames(versions)
+	if len(names) == 0 {
+		return []byte("{}"), nil
 	}
-	for _, name := range domain.WorkerSecretNames(versions) {
-		versionID := versions[name]
-		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_environment_secrets
-			(worker_id, env_name, name, secret_version_id)
-			SELECT $1,$2,$3,$4 WHERE EXISTS (
-				SELECT 1 FROM krun_worker_secret_versions v
-				WHERE v.secret_version_id=$4 AND v.worker_id=$1 AND (v.env_name=$2 OR ($2<>'production' AND v.env_name='@previews-base')) AND v.name=$3
-			)`, worker, environment, name, versionID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return errors.New("Worker environment secret version is unavailable")
-		}
+	versionIDs := make([]string, len(names))
+	for i, name := range names {
+		versionIDs[i] = versions[name]
 	}
-	return nil
+	var matched int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM unnest($1::text[], $2::text[]) AS req(name, secret_version_id)
+		WHERE EXISTS (
+			SELECT 1 FROM krun_worker_secret_versions v
+			WHERE v.secret_version_id=req.secret_version_id AND v.worker_id=$3
+			  AND (v.env_name=$4 OR ($4<>'production' AND v.env_name='@previews-base'))
+			  AND v.name=req.name
+		)`, names, versionIDs, worker, environment).Scan(&matched)
+	if err != nil {
+		return nil, err
+	}
+	if matched != len(names) {
+		return nil, errors.New(errMsg)
+	}
+	return json.Marshal(versions)
 }
 
-func replaceWorkerVersionSecrets(ctx context.Context, tx pgx.Tx, version, worker, environment string, versions map[string]string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_version_secrets WHERE version_id=$1`, version); err != nil {
-		return err
-	}
-	for _, name := range domain.WorkerSecretNames(versions) {
-		versionID := versions[name]
-		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_version_secrets
-			(version_id, name, secret_version_id)
-			SELECT $1,$2,$3 WHERE EXISTS (
-				SELECT 1 FROM krun_worker_secret_versions v
-				WHERE v.secret_version_id=$3 AND v.worker_id=$4 AND (v.env_name=$5 OR ($5<>'production' AND v.env_name='@previews-base')) AND v.name=$2
-			)`, version, name, versionID, worker, environment)
-		if err != nil {
-			return err
+func unmarshalSecretBindings(raw []byte) (map[string]string, error) {
+	out := map[string]string{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
 		}
-		if tag.RowsAffected() != 1 {
-			return errors.New("Worker version secret version is unavailable")
+		if out == nil {
+			out = map[string]string{}
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // encryptedVersionSecrets reads exactly one Version's bindings. Secret values
@@ -94,10 +90,10 @@ func (s *Store) EncryptedVersionSecrets(ctx context.Context, versionID, runtimeP
 	}
 	rows, err := s.pool.Query(ctx, `SELECT v.secret_version_id, v.org_id, v.worker_id, v.env_name,
 		v.name, v.value_digest, v.key_version, v.created_by, v.created_at, v.ciphertext, v.nonce
-		FROM krun_worker_version_secrets binding
+		FROM krun_worker_versions version
+		CROSS JOIN LATERAL jsonb_each_text(version.secret_bindings) AS binding(name, secret_version_id)
 		JOIN krun_worker_secret_versions v ON v.secret_version_id=binding.secret_version_id
-		JOIN krun_worker_versions version ON version.version_id=binding.version_id
-		WHERE binding.version_id=$1 AND binding.name=v.name
+		WHERE version.version_id=$1 AND binding.name=v.name
 		  AND v.org_id=version.org_id AND v.worker_id=version.worker_id AND (v.env_name=version.env_name OR (version.env_name<>'production' AND v.env_name='@previews-base'))
 		ORDER BY v.name`, versionID)
 	if err != nil {

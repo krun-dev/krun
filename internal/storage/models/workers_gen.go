@@ -22,6 +22,7 @@ type Worker struct {
 	OrgID               string          `bun:"org_id"`
 	NetworkProfile      string          `bun:"network_profile"`
 	Repository          json.RawMessage `bun:"repository,type:jsonb"`
+	Domains             json.RawMessage `bun:"domains,type:jsonb"`
 	RepositoryRevision  int             `bun:"repository_revision"`
 	DomainsRevision     int             `bun:"domains_revision"`
 	PreviewRevision     int             `bun:"preview_revision"`
@@ -42,13 +43,6 @@ type Placement struct {
 	Revision       int       `bun:"revision"`
 	CreatedAt      time.Time `bun:"created_at"`
 	UpdatedAt      time.Time `bun:"updated_at"`
-}
-
-type Domain struct {
-	bun.BaseModel `bun:"table:krun_worker_domains,alias:krun_worker_domains"`
-	WorkerID      string `bun:"worker_id,pk"`
-	DomainID      string `bun:"domain_id,pk"`
-	Ordinal       int    `bun:"ordinal"`
 }
 
 type HyperdriveConfig struct {
@@ -76,6 +70,8 @@ type Environment struct {
 	CandidateVersionID           string          `bun:"candidate_version_id"`
 	CandidateWeight              int             `bun:"candidate_weight"`
 	HyperdriveBindings           json.RawMessage `bun:"hyperdrive_bindings,type:jsonb"`
+	SecretBindings               json.RawMessage `bun:"secret_bindings,type:jsonb"`
+	R2Bindings                   json.RawMessage `bun:"r2_bindings,type:jsonb"`
 	VersionMetadata              string          `bun:"version_metadata"`
 	AssetsBinding                string          `bun:"assets_binding"`
 	WorkerID                     string          `bun:"worker_id,pk"`
@@ -124,14 +120,6 @@ type SecretVersion struct {
 	ValueDigest     string    `bun:"value_digest"`
 	CreatedBy       string    `bun:"created_by"`
 	CreatedAt       time.Time `bun:"created_at"`
-}
-
-type EnvironmentSecret struct {
-	bun.BaseModel   `bun:"table:krun_worker_environment_secrets,alias:krun_worker_environment_secrets"`
-	WorkerID        string `bun:"worker_id,pk"`
-	EnvName         string `bun:"env_name,pk"`
-	Name            string `bun:"name,pk"`
-	SecretVersionID string `bun:"secret_version_id"`
 }
 
 type Build struct {
@@ -214,23 +202,11 @@ type Configuration struct {
 	Message            string          `bun:"message"`
 	Variables          json.RawMessage `bun:"variables,type:jsonb"`
 	HyperdriveBindings json.RawMessage `bun:"hyperdrive_bindings,type:jsonb"`
+	SecretBindings     json.RawMessage `bun:"secret_bindings,type:jsonb"`
+	R2Bindings         json.RawMessage `bun:"r2_bindings,type:jsonb"`
 	VersionMetadata    string          `bun:"version_metadata"`
 	AssetsBinding      string          `bun:"assets_binding"`
 	CreatedAt          time.Time       `bun:"created_at"`
-}
-
-type ConfigurationSecret struct {
-	bun.BaseModel   `bun:"table:krun_worker_configuration_secrets,alias:krun_worker_configuration_secrets"`
-	ConfigurationID string `bun:"configuration_id,pk"`
-	Name            string `bun:"name,pk"`
-	SecretVersionID string `bun:"secret_version_id"`
-}
-
-type ConfigurationR2 struct {
-	bun.BaseModel   `bun:"table:krun_worker_configuration_r2,alias:krun_worker_configuration_r2"`
-	ConfigurationID string `bun:"configuration_id,pk"`
-	Name            string `bun:"name,pk"`
-	BucketID        string `bun:"bucket_id"`
 }
 
 type Version struct {
@@ -241,6 +217,8 @@ type Version struct {
 	CreatedBy          string          `bun:"created_by"`
 	CreatedByName      string          `bun:"created_by_name"`
 	HyperdriveBindings json.RawMessage `bun:"hyperdrive_bindings,type:jsonb"`
+	SecretBindings     json.RawMessage `bun:"secret_bindings,type:jsonb"`
+	R2Bindings         json.RawMessage `bun:"r2_bindings,type:jsonb"`
 	VersionMetadata    string          `bun:"version_metadata"`
 	AssetsBinding      string          `bun:"assets_binding"`
 	Tag                string          `bun:"tag"`
@@ -259,13 +237,6 @@ type Version struct {
 	Variables          json.RawMessage `bun:"variables,type:jsonb"`
 	SecretDigest       string          `bun:"secret_digest"`
 	CreatedAt          time.Time       `bun:"created_at"`
-}
-
-type VersionSecret struct {
-	bun.BaseModel   `bun:"table:krun_worker_version_secrets,alias:krun_worker_version_secrets"`
-	VersionID       string `bun:"version_id,pk"`
-	Name            string `bun:"name,pk"`
-	SecretVersionID string `bun:"secret_version_id"`
 }
 
 type Deployment struct {
@@ -377,21 +348,6 @@ type Bucket struct {
 	Enabled       bool      `bun:"enabled"`
 	Revision      int64     `bun:"revision"`
 	CreatedAt     time.Time `bun:"created_at"`
-}
-
-type EnvironmentR2 struct {
-	bun.BaseModel `bun:"table:krun_worker_environment_r2,alias:krun_worker_environment_r2"`
-	WorkerID      string `bun:"worker_id,pk"`
-	EnvName       string `bun:"env_name,pk"`
-	Name          string `bun:"name,pk"`
-	BucketID      string `bun:"bucket_id"`
-}
-
-type VersionR2 struct {
-	bun.BaseModel `bun:"table:krun_worker_version_r2,alias:krun_worker_version_r2"`
-	VersionID     string `bun:"version_id,pk"`
-	Name          string `bun:"name,pk"`
-	BucketID      string `bun:"bucket_id"`
 }
 
 type Cleanup struct {
