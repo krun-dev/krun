@@ -45,9 +45,10 @@ type RevisionNameInput struct {
 	Revision int    `json:"expected_revision"`
 }
 type OrganizationInput struct {
-	Name     string   `json:"name"`
-	Sources  []string `json:"allowed_sources"`
-	Revision int      `json:"expected_revision"`
+	Admission *domain.Admission `json:"admission,omitempty"`
+	Name      string            `json:"name"`
+	Sources   []string          `json:"allowed_sources"`
+	Revision  int               `json:"expected_revision"`
 }
 type MemberInput struct {
 	User string `json:"user_id"`

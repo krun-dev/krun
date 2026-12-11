@@ -3,10 +3,9 @@
 创建项目、构建和发布的简明步骤见 [使用 Wrangler 部署 Workers](../user-docs/src/content/docs/guides/cloudflare-workers.md)。本文记录适配接口与实现细节。
 
 入口为同源 `/api/v1/cloudflare/client/v4`。使用 krun API Key 或 OAuth Token。
-`account_id` 接受 krun 组织 ID 或组织短名。Script 名就是该 Worker 的定位符。
-例如原生路径为 `platform/workers/tu-pian-chu-li` 时，Wrangler 可用
-`CLOUDFLARE_ACCOUNT_ID=platform` 和 `name = "tu-pian-chu-li"`。控制台与 Wrangler
-共同使用同一个 Worker 身份和版本历史。
+新资源的 `account_id` 使用 krun Workspace ID。Script 名使用 Worker 定位符。先用
+`krun workspace list` 查看 `workspace_id`，然后设为 `CLOUDFLARE_ACCOUNT_ID`。
+控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。存量组织级资源仍可通过其原来的组织 ID 或短名定位。
 
 Wrangler 的普通 `deploy` 和 `--env` 生成的不同 Script 名称对应不同服务。
 `wrangler preview --name` 对应该服务下的 Preview。地址使用 krun 已配置域名。
@@ -59,7 +58,14 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 
 | 接口（相对于入口） | 行为 |
 | --- | --- |
-| `GET /accounts`、`GET /memberships`、`GET /user`、`GET /user/tokens/verify` | 可见组织、当前凭据状态 |
+| `GET /accounts`、`GET /accounts/{account}`、`GET /memberships`、`GET /user`、`GET /user/tokens/verify` | 可访问的 Workspace 及当前凭据状态 |
+| `PUT /accounts/{account}` | 具备管理权限的 Session 可提交 `id` 与 `name` 修改 Workspace 名称 |
+| `GET /organizations`、`GET /organizations/{org}`、`GET /accounts/{account}/organizations` | 可访问的组织、组织详情或 Workspace 的直接父组织 |
+| `POST /accounts/{account}/move` | 提交 `destination_organization_id` 执行已获双方批准的 Workspace 迁移 |
+| `GET /accounts/{account}/members`、`GET .../members/{member}` | Workspace 管理员查看显式成员及待接受邀请 |
+| `GET/POST /accounts/{account}/tokens`、`GET/PUT/DELETE .../tokens/{token}` | 查询、创建、改名、收窄策略和撤销 Workspace 机器 Key |
+| `GET .../tokens/permission_groups`、`GET .../tokens/verify`、`PUT .../tokens/{token}/value` | 查可用权限组、使用当前机器 Key 验证、轮换 |
+| `GET/POST /accounts/{account}/r2/buckets`、`GET .../buckets/{name}`、`GET .../buckets/{name}/objects` | Workspace 的 R2 桶目录、创建和对象列表 |
 | `GET/POST /accounts/{account}/hyperdrive/configs`、`GET/PATCH/DELETE .../configs/{id}` | PostgreSQL 托管配置管理 |
 | `GET /accounts/{account}/builds/builds/{build}/logs` | 使用 krun 构建 ID 和游标查询日志，按构建所属环境鉴权 |
 | `GET /accounts/{account}/workers/subdomain` | Wrangler 所需的账户子域元数据 |
@@ -87,6 +93,18 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `GET/DELETE .../workers/{script}/previews/{name}` | 读取、删除 Preview |
 | `POST .../previews/{name}/deployments` | 上传并部署 Preview |
 | `GET/PATCH .../previews/{name}/deployments/{id}` | 读取或修改 Preview Secret；支持 `latest` |
+
+Workspace Token 管理要求 Workspace 管理员 Session。创建请求沿用 `name`、`expires_on` 和
+`policies`。`resources` 使用 `{"com.cloudflare.api.account.<workspace_id>":"*"}`，
+`permission_groups[].id` 使用该 Workspace 的权限组查询结果。权限组 ID 由 krun 签发。
+需要按单个资源、动作或环境授权时，使用[原生 Key API](workspaces.md)。
+要扩大权限或更换有效期，签发新的 Token。原生 API 可以用策略替换接口扩大权限并同时轮换 secret。
+
+Account move 使用 Cloudflare 路径和请求字段。先通过 [Workspace 迁移 API](workspaces.md#跨组织迁移)建立计划并取得双方批准，再执行 `POST /accounts/{account}/move`。同时沿用 Workspace 的迁移阻塞条件。
+
+Workspace 兼容验证覆盖 Account、显式成员和邀请查询、机器 Token、Script、版本读取、R2 桶和 Hyperdrive 配置。
+原版 Wrangler 4.155.0 的测试覆盖 `versions list` 和 `triggers deploy`，后者覆盖 Workers Routes 和 Custom Domains。
+原版 Wrangler 4.155.0 也通过了[独立 kind 端到端测试](../deploy/workers-kind/README.md#workspace-迁移与-wrangler)。用例在迁移前后分别执行 `deploy`，读取运行中的 Worker 和静态资产，验证 Secret 保持可用及发布进入 `available`。Workspace 邀请的创建与接受使用[原生 API](workspaces.md)。
 
 Version 固定代码、普通变量和 Secret 引用；只上传不会改变生产流量。Secret 修改基于
 当前已部署代码生成并部署新版本；存在更新但未部署的 Version 时返回 `10215`。首次
@@ -121,8 +139,8 @@ Service Worker 格式仍超出兼容范围。资产路由支持 `run_worker_firs
 
 ## 域名与路由
 
-使用组织 ID 和 Zone 名查找 `zone_id`。兼容写入可在平台开放的后缀下自动申请单层子域；
-同名域名不能跨组织占用。普通 Routes 支持精确 Host、精确路径及尾部 `/*`，后者按完整路径段匹配，
+使用 Account ID 和 Zone 名查找 `zone_id`。兼容写入可在平台开放的后缀下自动申请单层子域；
+每个完整域名只允许一个所有者。普通 Routes 支持精确 Host、精确路径及尾部 `/*`，后者按完整路径段匹配，
 例如 `/api/*` 也匹配 `/api`。查询串不会参与精确匹配。普通 Routes 使用平台启用 `application` 的后缀。
 Zone Routes、Worker 的路由与域名页及组织的应用域名页使用同一张路由表。按脚本提交
 `routes` 时，Wrangler 替换通过该接口为此 Worker 发布的路由，保留控制台独立添加的路由。Custom Domains 使用启用 `worker_custom` 的后缀，把整域绑定到一个

@@ -31,26 +31,28 @@ type SuccessCondition struct {
 }
 
 type ProviderConfig struct {
-	Enabled         *bool             `json:"enabled,omitempty"`
-	ID              string            `json:"id"`
-	Source          string            `json:"source_id"`
-	Type            string            `json:"type"`
-	Name            string            `json:"name"`
-	ClientID        string            `json:"client_id"`
-	ClientSecret    string            `json:"client_secret"`
-	BaseURL         string            `json:"base_url"`
-	Issuer          string            `json:"issuer"`
-	AuthorizeURL    string            `json:"authorize_url"`
-	TokenURL        string            `json:"token_url"`
-	UserInfoURL     string            `json:"userinfo_url"`
-	Scopes          []string          `json:"scopes"`
-	Registration    string            `json:"registration"`
-	SubjectPath     string            `json:"subject_path"`
-	NamePath        string            `json:"name_path"`
-	EmailPath       string            `json:"email_path"`
-	UserInfo        UserInfoConfig    `json:"userinfo"`
-	AuthorizeParams map[string]string `json:"authorize_params"`
-	TokenAuth       string            `json:"token_client_auth"`
+	Directory       *DirectorySyncConfig `json:"organization_sync,omitempty"`
+	Enabled         *bool                `json:"enabled,omitempty"`
+	ID              string               `json:"id"`
+	Source          string               `json:"source_id"`
+	Type            string               `json:"type"`
+	Name            string               `json:"name"`
+	ClientID        string               `json:"client_id"`
+	ClientSecret    string               `json:"client_secret"`
+	BaseURL         string               `json:"base_url"`
+	Issuer          string               `json:"issuer"`
+	AuthorizeURL    string               `json:"authorize_url"`
+	TokenURL        string               `json:"token_url"`
+	UserInfoURL     string               `json:"userinfo_url"`
+	Scopes          []string             `json:"scopes"`
+	Registration    string               `json:"registration"`
+	OIDCUserIDClaim string               `json:"user_id_claim,omitempty"`
+	SubjectPath     string               `json:"subject_path"`
+	NamePath        string               `json:"name_path"`
+	EmailPath       string               `json:"email_path"`
+	UserInfo        UserInfoConfig       `json:"userinfo"`
+	AuthorizeParams map[string]string    `json:"authorize_params"`
+	TokenAuth       string               `json:"token_client_auth"`
 }
 
 func (p ProviderConfig) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -201,13 +203,22 @@ func (c *Config) Validate() error {
 		seen[p.ID] = true
 		sources[p.Source] = true
 		if p.Registration == "" {
-			p.Registration = "jit"
+			p.Registration = "invite_only"
+			if p.Type == "dev" {
+				p.Registration = "jit"
+			}
 		}
 		if p.Registration != "jit" && p.Registration != "invite_only" {
 			return errors.New("invalid registration policy")
 		}
 		if !slices.Contains([]string{"github", "gitlab", "oauth2", "oidc", "dev", "email"}, p.Type) {
 			return fmt.Errorf("unsupported provider type %s", p.Type)
+		}
+		if err := ValidateOIDCUserIDClaim(p.Type, p.OIDCUserIDClaim); err != nil {
+			return err
+		}
+		if err := ValidateDirectorySync(p.Type, p.Directory); err != nil {
+			return err
 		}
 		if !p.IsEnabled() {
 			continue

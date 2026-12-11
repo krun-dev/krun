@@ -46,6 +46,7 @@ KRUN_INTERNAL_DOCS_DIR=../docs-internal npm run docs:dev
 | 公司 Kubernetes / kgateway 部署包 | [公司内网部署](../deploy/production/README.md) |
 | Workers 指标查询、Grafana 嵌入与采集验证 | [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md) · [运行指标部署](../deploy/observability/README.md) |
 | 认证、授权与 CLI | [认证 API](auth-api.md) |
+| Workspace、外部协作、OIDC 目录、API Key 和跨组织迁移 | [Workspace API 与 CLI](workspaces.md) |
 | 组织定向邀请与链接人数限制 | [组织邀请](org-invitation-links.md) |
 | 身份提供商本地联调 | [SSO](sso-local-testing.md) |
 | 存储、CAS、保留期与初始化 | [存储](storage.md) |

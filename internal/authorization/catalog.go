@@ -6,15 +6,17 @@ import (
 )
 
 var actions = map[string][]string{
-	"storage.bucket.create": {"organization"}, "storage.bucket.update": {"organization"},
-	"storage.object.read": {"organization"}, "storage.object.write": {"organization"}, "storage.object.delete": {"organization"},
+	"workspace.create": {"organization"}, "workspace.read": {"workspace"}, "workspace.update": {"workspace"},
+	"workspace.member.manage": {"workspace"}, "workspace.token.manage": {"workspace"},
+	"storage.bucket.create": {"organization", "workspace"}, "storage.bucket.update": {"organization", "workspace"},
+	"storage.object.read": {"organization", "workspace"}, "storage.object.write": {"organization", "workspace"}, "storage.object.delete": {"organization", "workspace"},
 	"system.inventory.read": {"system"}, "system.config.read": {"system"}, "organization.create": {"system"}, "system.configure": {"system"}, "system.role.read": {"system"}, "system.role.grant": {"system"}, "system.role.revoke": {"system"}, "system.user.read": {"system"}, "system.user.update": {"system"}, "audit.read": {"system", "organization"},
 	"organization.read": {"organization"}, "organization.update": {"organization"}, "organization.delete": {"organization"}, "member.read": {"organization"}, "member.manage": {"organization"}, "iam.read": {"organization"}, "iam.grant": {"organization"}, "iam.revoke": {"organization"},
 	"apiKey.create": {"organization", "system"}, "apiKey.read": {"api_key"}, "apiKey.update": {"api_key"}, "apiKey.revoke": {"api_key"},
-	"worker.hostname.read": {"organization"}, "worker.hostname.manage": {"organization"},
-	"worker.list": {"organization"}, "worker.create": {"organization"}, "worker.read": {"worker"}, "worker.update": {"worker"}, "worker.delete": {"worker"}, "worker.publish": {"worker"}, "worker.rollback": {"worker"}, "worker.version.read": {"worker"}, "worker.version.create": {"worker"}, "worker.invoke": {"worker"},
+	"worker.hostname.read": {"organization", "workspace"}, "worker.hostname.manage": {"organization", "workspace"},
+	"worker.list": {"organization", "workspace"}, "worker.create": {"organization", "workspace"}, "worker.read": {"worker"}, "worker.update": {"worker"}, "worker.delete": {"worker"}, "worker.publish": {"worker"}, "worker.rollback": {"worker"}, "worker.version.read": {"worker"}, "worker.version.create": {"worker"}, "worker.invoke": {"worker"},
 	// Model CRUD covers resource catalog metadata. Lifecycle and invocation actions are reserved.
-	"model.list": {"organization"}, "model.create": {"organization"}, "model.read": {"model"}, "model.update": {"model"}, "model.delete": {"model"}, "model.publish": {"model"}, "model.rollback": {"model"}, "model.version.read": {"model"}, "model.version.create": {"model"}, "model.use": {"model"}, "model.invoke": {"model"}, "build.start": {"worker", "model"}, "log.read": {"worker", "model"}, "source.read": {"worker", "model"}, "binding.attach": {"worker"}, "binding.detach": {"worker"},
+	"model.list": {"organization", "workspace"}, "model.create": {"organization", "workspace"}, "model.read": {"model"}, "model.update": {"model"}, "model.delete": {"model"}, "model.publish": {"model"}, "model.rollback": {"model"}, "model.version.read": {"model"}, "model.version.create": {"model"}, "model.use": {"model"}, "model.invoke": {"model"}, "build.start": {"worker", "model"}, "log.read": {"worker", "model"}, "source.read": {"worker", "model"}, "binding.attach": {"worker"}, "binding.detach": {"worker"},
 }
 var roleActions = map[string][]string{
 	"viewer": {

@@ -247,7 +247,7 @@ func (s *Server) cfSecretChange(w http.ResponseWriter, r *http.Request) {
 		}
 		// Ordinary Secret operations must not silently discard an uploaded draft.
 		for _, v := range st.Workers.Versions {
-			if v.Organization == ref.Organization && v.Worker == ref.Worker && v.Environment == ref.Environment && v.Created.After(st.Workers.Versions[env.Version].Created) {
+			if v.Organization == ref.RuntimeNamespace() && v.Worker == ref.Worker && v.Environment == ref.Environment && v.Created.After(st.Workers.Versions[env.Version].Created) {
 				return domain.Problem(409, "VERSION_NOT_DEPLOYED", "Deploy the latest uploaded version before changing secrets")
 			}
 		}

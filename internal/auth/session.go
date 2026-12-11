@@ -13,13 +13,14 @@ import (
 type Credentials struct {
 	IsKey, HasSession, Bearer bool
 	KeyID                     string
+	KeyRevision               int
 	Session                   domain.Session
 }
 
 func (s *Service) Authenticate(st *domain.State, c Credentials) (authorization.Principal, error) {
 	p := authorization.Principal{}
 	if c.IsKey {
-		if k, ok := st.Keys[c.KeyID]; ok && k.Active() {
+		if k, ok := st.Keys[c.KeyID]; ok && k.Active() && k.Revision == c.KeyRevision {
 			p.User = st.Users[k.Owner]
 			p.Kind = "api_key"
 			p.Key = &k
@@ -42,6 +43,9 @@ func (s *Service) Authenticate(st *domain.State, c Credentials) (authorization.P
 				}
 			}
 		}
+	}
+	if p.Key != nil && p.Key.ScopeKind == "workspace" && p.Key.Owner == "" && p.Key.Workspace != "" {
+		return p, nil
 	}
 	if p.User.ID == "" || p.User.Status != "active" || !s.SourceEnabled(p.User.Source) {
 		return authorization.Principal{}, domain.Problem(401, "UNAUTHENTICATED", "Authentication required")

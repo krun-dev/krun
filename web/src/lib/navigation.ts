@@ -12,6 +12,7 @@ export type Section =
   | "system-config"
   | "domains"
   | "workers"
+  | "workspaces"
   | "buckets"
   | "hyperdrive";
 
@@ -34,7 +35,7 @@ export function canOpenSection(
       ["orgs", "users", "audit", "workers", "buckets", "keys", "system-config"].includes(section)
     );
   }
-  if (section === "overview") {
+  if (section === "overview" || section === "workspaces") {
     return true;
   }
   if (!organization || permissions?.organization_id !== organization) {

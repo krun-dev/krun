@@ -8,12 +8,10 @@ import {
   ArrowUpRight,
   Building2,
   Check,
-  CircleHelp,
+  BookOpen,
   Clipboard,
-  Database,
   KeyRound,
   GitBranch,
-  Globe,
   LayoutDashboard,
   Layers3,
   LogOut,
@@ -21,7 +19,6 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  Terminal,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -39,6 +36,12 @@ import {
 import { api, APIError, type List, type Me, type Organization, type Provider } from "@/lib/api";
 import { AUTH_REQUIRED_EVENT } from "@/lib/auth-required";
 import { canOpenSection, type OrganizationPermissions, type Section } from "@/lib/navigation";
+import {
+  readWorkspaceFilter,
+  workspaceHref,
+  workspaceResourceGroups,
+  workspaceResources,
+} from "@/lib/workspace-resources";
 import { useSuggestedShortName } from "@/lib/suggested-short-name";
 import { cn } from "@/lib/utils";
 import { Empty, Field, Loading, Logo, Notice, PageHeader, ThemeToggle } from "@/components/common";
@@ -76,6 +79,8 @@ const AuditPage = lazy(() =>
     default: module.AuditPage,
   })),
 );
+const WorkspacesPage = lazy(() => import("@/components/workspaces"));
+const WorkspaceResourcesPage = lazy(() => import("@/components/workspace-resources"));
 const WorkersPage = lazy(() =>
   import("@/components/workers").then((m) => ({ default: m.WorkersPage })),
 );
@@ -102,10 +107,7 @@ const navigation: {
   group: string;
 }[] = [
   { id: "overview", name: "概览", icon: LayoutDashboard, group: "" },
-  { id: "workers", name: "Workers", icon: Layers3, group: "计算服务" },
-  { id: "buckets", name: "对象存储", icon: Database, group: "存储服务" },
-  { id: "hyperdrive", name: "Hyperdrive", icon: Database, group: "数据库" },
-  { id: "domains", name: "应用域名", icon: Globe, group: "网络" },
+  { id: "workspaces", name: "工作空间", icon: Layers3, group: "" },
   { id: "members", name: "组织成员", icon: Users, group: "组织管理" },
   { id: "groups", name: "用户组", icon: UsersRound, group: "组织管理" },
   { id: "roles", name: "角色授权", icon: ShieldCheck, group: "组织管理" },
@@ -163,6 +165,7 @@ export default function App() {
       }
       const known: Section[] = [
         "overview",
+        "workspaces",
         "orgs",
         "members",
         "groups",
@@ -183,13 +186,24 @@ export default function App() {
     [notice, setNotice] = useState(repositoryCallbackNotice),
     [refresh, setRefresh] = useState(0),
     [menu, setMenu] = useState(false);
-  const [workersNavigation, setWorkersNavigation] = useState(0);
+  const [workspaceAccount, setWorkspaceAccount] = useState(
+    () => new URLSearchParams(location.search).get("account") || "",
+  );
+  const [workspaceFilter, setWorkspaceFilter] = useState(() =>
+    readWorkspaceFilter(new URLSearchParams(location.search)),
+  );
   const [orgsLoaded, setOrgsLoaded] = useState(false);
   const [organizationsError, setOrganizationsError] = useState("");
   const [systemView, setSystemView] = useState(
     () => new URLSearchParams(window.location.search).get("view") === "system",
   );
   const system = systemView && Boolean(me?.system_admin);
+  const workspaceResource =
+    !system && section === "workspaces"
+      ? workspaceResources.find(
+          ({ id }) => id === new URLSearchParams(location.search).get("workspace_resource"),
+        )
+      : undefined;
   const [inventoryDetail, setInventoryDetail] = useState(() => {
     const params = new URLSearchParams(location.search);
     const section = params.get("page");
@@ -257,6 +271,23 @@ export default function App() {
     url.searchParams.delete("request_id");
     history.replaceState(null, "", url);
   }, [me]);
+  useEffect(() => {
+    if (system || section !== "workspaces") return;
+    function restoreWorkspaceOrganization() {
+      const params = new URLSearchParams(location.search);
+      if (params.get("page") !== "workspaces") return;
+      const reference = params.get("workspace");
+      const organization = orgs.find(
+        ({ id, short_name }) => id === reference || short_name === reference,
+      );
+      if (organization) setScope(organization.id);
+      setWorkspaceAccount(params.get("account") || "");
+      setWorkspaceFilter(readWorkspaceFilter(params));
+      setMenu(false);
+    }
+    window.addEventListener("popstate", restoreWorkspaceOrganization);
+    return () => window.removeEventListener("popstate", restoreWorkspaceOrganization);
+  }, [section, system, orgs]);
   // Keep the URL in step with the visible section. Navigating used to leave the
   // previous page's parameters behind, so refreshing or sharing a link reopened
   // the wrong page.
@@ -285,13 +316,22 @@ export default function App() {
     }
     if (section === "overview") url.searchParams.delete("page");
     else url.searchParams.set("page", section);
-    if (section !== "workers") {
+    const workspaceResource =
+      section === "workspaces" ? url.searchParams.get("workspace_resource") : null;
+    if (section !== "workspaces") {
+      url.searchParams.delete("account");
+      url.searchParams.delete("workspace_resource");
+      url.searchParams.delete("workspace_filter");
+      url.searchParams.delete("resource");
+      url.searchParams.delete("create_resource");
+    }
+    if (section !== "workers" && workspaceResource !== "workers") {
       url.searchParams.delete("repository_pick");
       url.searchParams.delete("worker");
       url.searchParams.delete("environment");
       url.searchParams.delete("worker_tab");
     }
-    if (section !== "buckets") {
+    if (section !== "buckets" && workspaceResource !== "buckets") {
       url.searchParams.delete("bucket");
       url.searchParams.delete("prefix");
     }
@@ -400,9 +440,6 @@ export default function App() {
     oauthLogin,
   ]);
   const canOpen = (page: Section) =>
-    // Hyperdrive is a built-in capability: the database section ships with
-    // Workers and no longer hides behind hyperdrive_configured.
-    ((page !== "git-authorizations" && page !== "domains") || me?.workers_configured !== false) &&
     canOpenSection(
       page,
       system,
@@ -443,29 +480,49 @@ export default function App() {
   // when the server enables self-service organizations.
   const canCreateOrg = Boolean(me?.system_admin) || orgSelfService;
   const scopeName = system ? t("平台管理") : (org?.name ?? t("选择组织"));
+  function selectWorkspaceFilter(workspaceID: string) {
+    const url = new URL(location.href);
+    url.searchParams.delete("account");
+    if (workspaceID) url.searchParams.set("workspace_filter", workspaceID);
+    else url.searchParams.delete("workspace_filter");
+    history.replaceState(null, "", url);
+    setWorkspaceAccount("");
+    setWorkspaceFilter(workspaceID);
+  }
+  function clearWorkspaceSelection(keepResource = false) {
+    const url = new URL(location.href);
+    if (!keepResource) url.searchParams.delete("workspace_resource");
+    for (const parameter of [
+      "account",
+      "workspace_filter",
+      "resource",
+      "create_resource",
+      "worker",
+      "worker_tab",
+      "workers_tab",
+      "environment",
+      "repository_pick",
+      "configuration",
+      "bucket",
+      "prefix",
+    ]) {
+      url.searchParams.delete(parameter);
+    }
+    if (url.href !== location.href) history.replaceState(null, "", url);
+    setWorkspaceAccount("");
+    setWorkspaceFilter("");
+  }
   function selectOrganization(id: string) {
     if (id !== scope) {
-      // A resource selected in the current organization does not belong to the next one.
-      const url = new URL(location.href);
-      for (const parameter of [
-        "worker",
-        "worker_tab",
-        "workers_tab",
-        "environment",
-        "repository_pick",
-        "configuration",
-        "bucket",
-        "prefix",
-      ]) {
-        url.searchParams.delete(parameter);
-      }
-      if (url.href !== location.href) history.replaceState(null, "", url);
+      clearWorkspaceSelection(Boolean(workspaceResource));
       setScope(id);
     }
     if (system) {
       closeInventoryDetail();
       setSystemView(false);
-      setSection("overview");
+    }
+    if (system || section === "overview" || section === "workspaces") {
+      setSection("workspaces");
     }
     setMenu(false);
   }
@@ -574,6 +631,7 @@ export default function App() {
           <Logo />
         </div>
         <div className="mt-6">
+          <p className="px-2 text-xs font-medium text-muted-foreground">{t("组织管理范围")}</p>
           <OrganizationSwitcher
             organizations={orgs}
             value={scope}
@@ -618,10 +676,6 @@ export default function App() {
             <nav className="mt-3 grid gap-1">
               {[
                 ...navigation.filter((n) => n.group === ""),
-                ...navigation.filter((n) => n.group === "计算服务"),
-                ...navigation.filter((n) => n.group === "存储服务"),
-                ...navigation.filter((n) => n.group === "数据库"),
-                ...navigation.filter((n) => n.group === "网络"),
                 ...navigation.filter((n) => n.group === "组织管理"),
                 ...navigation.filter((n) => n.group === "个人设置"),
               ]
@@ -638,21 +692,19 @@ export default function App() {
                     )}
                     <button
                       onClick={() => {
-                        if (n.id === "workers") {
-                          const url = new URL(location.href);
-                          url.searchParams.set("page", "workers");
-                          if (scope) url.searchParams.set("workspace", orgReference);
-                          url.searchParams.delete("worker");
-                          url.searchParams.delete("environment");
-                          history.replaceState(null, "", url);
-                          setWorkersNavigation((v) => v + 1);
+                        if (n.id === "workspaces" && (workspaceAccount || workspaceResource)) {
+                          if (workspaceResource) {
+                            location.assign(workspaceHref(orgReference));
+                            return;
+                          }
+                          clearWorkspaceSelection();
                         }
                         setSection(n.id);
                         setMenu(false);
                       }}
                       className={cn(
                         "flex items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] transition",
-                        section === n.id
+                        section === n.id && !workspaceResource
                           ? "bg-secondary font-medium text-foreground"
                           : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
                       )}
@@ -660,39 +712,58 @@ export default function App() {
                       {n.group === "" ? null : <span className="w-[17px] shrink-0" />}
                       <n.icon size={17} />
                       {t(n.name)}
-                      {section === n.id && (
+                      {section === n.id && !workspaceResource && (
                         <span className="ml-auto size-1.5 rounded-full bg-primary" />
                       )}
                     </button>
+                    {n.id === "workspaces" &&
+                      workspaceResourceGroups.map(({ label: group, resources }) => (
+                        <div
+                          key={group}
+                          role="group"
+                          aria-label={t(group)}
+                          className="mt-3 grid gap-1"
+                        >
+                          <div className="px-3 text-[10px] font-semibold tracking-widest text-muted-foreground/80">
+                            {t(group)}
+                          </div>
+                          {resources.map(({ id, label, icon: Icon }) => (
+                            <a
+                              key={id}
+                              href={workspaceHref(
+                                orgReference,
+                                id,
+                                workspaceFilter ? { workspace_filter: workspaceFilter } : {},
+                              )}
+                              aria-current={workspaceResource?.id === id ? "page" : undefined}
+                              className={cn(
+                                "flex items-center gap-3 rounded-md px-3 py-2.5 text-[13px]",
+                                workspaceResource?.id === id
+                                  ? "bg-secondary font-medium text-foreground"
+                                  : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                              )}
+                            >
+                              <Icon
+                                size={17}
+                                aria-hidden="true"
+                              />
+                              {t(label)}
+                            </a>
+                          ))}
+                        </div>
+                      ))}
                   </div>
                 ))}
             </nav>
           </>
         )}
-        <div className="mt-auto pt-8">
-          <div className="rounded-md border bg-background/50 p-4">
-            <Terminal
-              size={19}
-              className="text-primary"
-            />
-            <p className="mt-3 text-sm font-medium">{t("连接终端")}</p>
-            <p className="my-2 text-xs leading-relaxed text-muted-foreground">
-              {t("通过浏览器登录，安全地管理你的组织。")}
-            </p>
-            <code className="block rounded-md bg-secondary/60 px-2 py-1.5 text-[11px]">
-              $ krun login
-            </code>
-          </div>
-          <div className="mt-4 flex items-center gap-2 px-3 text-xs text-muted-foreground">
-            <CircleHelp size={13} />
-            <a
-              href="/docs/"
-              className="hover:text-foreground"
-            >
-              {t("使用文档")}
-            </a>
-          </div>
-        </div>
+        <a
+          href="/docs/"
+          className="mt-auto flex items-center gap-3 rounded-md border bg-background px-3 py-3 text-sm font-medium text-primary hover:bg-secondary"
+        >
+          <BookOpen size={17} />
+          {t("使用文档")}
+        </a>
       </aside>
       {menu && (
         <button
@@ -701,10 +772,10 @@ export default function App() {
           onClick={() => setMenu(false)}
         />
       )}
-      <header className="flex h-[56px] items-center justify-between border-b bg-card px-5 md:px-9">
+      <header className="flex h-[56px] items-center justify-between border-b bg-card px-3 sm:px-5 md:px-9">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <Button
-            className="lg:hidden"
+            className="shrink-0 lg:hidden"
             variant="ghost"
             size="icon"
             aria-label={t("打开导航")}
@@ -716,51 +787,60 @@ export default function App() {
             aria-label={t("面包屑")}
             className="min-w-0"
           >
-            <ol className="flex min-w-0 items-center gap-3">
-              <li className="hidden shrink-0 text-sm text-muted-foreground sm:block">
-                <a
-                  href={homeHref}
-                  className="hover:text-foreground hover:underline"
-                >
-                  {system ? t("平台管理") : t("组织")}
-                </a>
-              </li>
-              <li
-                aria-hidden="true"
-                className="hidden text-muted-foreground/40 sm:block"
+            {!system && section === "workspaces" ? (
+              <span
+                className="text-sm font-medium"
+                aria-current="page"
               >
-                /
-              </li>
-              <li className="min-w-0 text-sm font-medium">
-                <a
-                  href={homeHref}
-                  className="block truncate hover:underline"
+                {t(workspaceResource?.label || "工作空间")}
+              </span>
+            ) : (
+              <ol className="flex min-w-0 items-center gap-3">
+                <li className="hidden shrink-0 text-sm text-muted-foreground sm:block">
+                  <a
+                    href={homeHref}
+                    className="hover:text-foreground hover:underline"
+                  >
+                    {system ? t("平台管理") : t("组织")}
+                  </a>
+                </li>
+                <li
+                  aria-hidden="true"
+                  className="hidden text-muted-foreground/40 sm:block"
                 >
-                  {scopeName}
-                </a>
-              </li>
-              <li
-                aria-hidden="true"
-                className="hidden text-muted-foreground/40 xl:block"
-              >
-                /
-              </li>
-              <li className="hidden shrink-0 text-xs text-muted-foreground xl:block">
-                <a
-                  href={sectionHref(section)}
-                  aria-current="page"
-                  className="hover:text-foreground hover:underline"
+                  /
+                </li>
+                <li className="min-w-0 text-sm font-medium">
+                  <a
+                    href={homeHref}
+                    className="block truncate hover:underline"
+                  >
+                    {scopeName}
+                  </a>
+                </li>
+                <li
+                  aria-hidden="true"
+                  className="hidden text-muted-foreground/40 xl:block"
                 >
-                  {t(
-                    (system ? adminNavigation : navigation).find((n) => n.id === section)?.name ??
-                      "概览",
-                  )}
-                </a>
-              </li>
-            </ol>
+                  /
+                </li>
+                <li className="hidden shrink-0 text-xs text-muted-foreground xl:block">
+                  <a
+                    href={sectionHref(section)}
+                    aria-current="page"
+                    className="hover:text-foreground hover:underline"
+                  >
+                    {t(
+                      (system ? adminNavigation : navigation).find((n) => n.id === section)?.name ??
+                        "概览",
+                    )}
+                  </a>
+                </li>
+              </ol>
+            )}
           </nav>
         </div>
-        <div className="ml-3 flex shrink-0 items-center gap-3">
+        <div className="ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-3">
           {me.system_admin ? (
             <Button
               variant={system ? "default" : "ghost"}
@@ -768,14 +848,29 @@ export default function App() {
               aria-label={system ? t("返回组织") : t("平台管理")}
               onClick={() => {
                 closeInventoryDetail();
+                if (workspaceAccount || workspaceFilter) clearWorkspaceSelection();
                 setSystemView((v) => !v);
-                setSection(system ? "overview" : "orgs");
+                setSection(system ? "workspaces" : "orgs");
               }}
             >
               <ShieldCheck size={15} />
               <span className="hidden sm:inline">{system ? t("返回组织") : t("平台管理")}</span>
             </Button>
           ) : null}
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="gap-1.5 px-2.5"
+          >
+            <a
+              href="/docs/"
+              aria-label={t("使用文档")}
+            >
+              <BookOpen size={16} />
+              <span className="hidden sm:inline">{t("使用文档")}</span>
+            </a>
+          </Button>
           <LanguageSwitch />
           <ThemeToggle />
           {development && (
@@ -786,7 +881,7 @@ export default function App() {
               {t("开发环境")}
             </Badge>
           )}
-          <div className="flex size-8 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+          <div className="hidden size-8 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary min-[370px]:flex">
             {me.user.name.slice(0, 1).toUpperCase() || "K"}
           </div>
           <span className="hidden max-w-28 truncate text-sm xl:inline">{me.user.name}</span>
@@ -833,6 +928,32 @@ export default function App() {
             </div>
           ) : !permissionsReady || !canOpen(section) ? (
             <Loading />
+          ) : section === "workspaces" && workspaceResource ? (
+            <WorkspaceResourcesPage
+              key={`${org?.id || ""}:${workspaceResource.id}`}
+              resource={workspaceResource}
+              filter={workspaceFilter}
+              onFilterChange={selectWorkspaceFilter}
+              organizationID={org?.id}
+              organizationReference={orgReference}
+              canCreateWorkspace={
+                Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true
+              }
+              notify={notify}
+              refresh={refresh}
+            />
+          ) : section === "workspaces" ? (
+            <WorkspacesPage
+              key={org?.id || ""}
+              organizationName={org?.name}
+              organizationReference={orgReference}
+              organizations={orgs}
+              account={workspaceAccount}
+              canCreate={
+                Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true
+              }
+              organizationID={org?.id}
+            />
           ) : orgs.length === 0 && !system ? (
             <NoOrganization
               canCreate={canCreateOrg}
@@ -1006,39 +1127,25 @@ export default function App() {
             <DomainsPage
               key={base}
               base={base}
+              allowCreate={false}
             />
           ) : section === "workers" ? (
-            me.workers_configured === false ? (
-              <Empty
-                title={t("Workers 未配置")}
-                description={t("请联系平台管理员启用 Workers。")}
-                action={
-                  selection && (
-                    <Button
-                      variant="outline"
-                      onClick={closeInventoryDetail}
-                    >
-                      {t("返回全平台列表")}
-                    </Button>
-                  )
-                }
-              />
-            ) : (
-              <WorkersPage
-                key={`${resourceBase}:${selection?.id || ""}:${workersNavigation}`}
-                base={resourceBase}
-                detail={detailNavigation}
-                canCreate={permissions?.actions["worker.create"] === true}
-                domainCatalogHref={`/?${new URLSearchParams({ page: "domains", workspace: inventoryOrg?.short_name || inventoryOrg?.id || orgReference })}`}
-                notify={notify}
-              />
-            )
+            <WorkersPage
+              key={`${resourceBase}:${selection?.id || ""}`}
+              base={resourceBase}
+              detail={detailNavigation}
+              canCreate={
+                Boolean(detailNavigation) && permissions?.actions["worker.create"] === true
+              }
+              domainCatalogHref={`/?${new URLSearchParams({ page: "domains", workspace: inventoryOrg?.short_name || inventoryOrg?.id || orgReference })}`}
+              notify={notify}
+            />
           ) : section === "buckets" ? (
             <BucketsPage
               key={`${resourceBase}:${selection?.id || ""}`}
               base={resourceBase}
               detail={detailNavigation}
-              canCreate={permissions?.actions["storage.bucket.create"] === true}
+              canCreate={false}
               canUpdate={permissions?.actions["storage.bucket.update"] === true}
               canWrite={permissions?.actions["storage.object.write"] === true}
               canDelete={permissions?.actions["storage.object.delete"] === true}
@@ -1048,7 +1155,7 @@ export default function App() {
             <HyperdrivePage
               key={resourceBase}
               base={resourceBase}
-              canManage={permissions?.actions["worker.create"] === true}
+              canManage={false}
               notify={notify}
             />
           ) : section === "check" ? (

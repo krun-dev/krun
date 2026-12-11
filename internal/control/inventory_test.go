@@ -16,6 +16,7 @@ func TestSystemInventoryAcrossOrganizations(t *testing.T) {
 		org := st.Organizations["org-b"]
 		org.Sources = []string{"other-source"}
 		st.Organizations[org.ID] = org
+		st.Workspaces["ws-inventory"] = domain.Workspace{ID: "ws-inventory", Organization: org.ID, Name: "Backup workspace", Revision: 1, OwnershipRevision: 1}
 		for _, key := range []domain.APIKey{
 			{ID: "key-a", Organization: "org-a", ScopeKind: "organization", Owner: "admin", Name: "Deploy", Prefix: "krun_key_example", Policy: domain.Policy{Version: 1}, Revision: 1},
 			{ID: "key-b", Organization: "org-b", ScopeKind: "organization", Owner: "viewer", Name: "Backup", Revoked: true, Policy: domain.Policy{Version: 1}, Revision: 1},
@@ -33,7 +34,7 @@ func TestSystemInventoryAcrossOrganizations(t *testing.T) {
 			ID: "bucket-a", Organization: "org-a", Name: "assets", Store: "internal-store", Enabled: true, Revision: 1, Created: now(),
 		}
 		st.Workers.Buckets["bucket-b"] = domain.WorkerBucket{
-			ID: "bucket-b", Organization: "org-b", Name: "backups", Store: "internal-store", Revision: 1, Created: now(),
+			ID: "bucket-b", Organization: "ws-inventory", Name: "backups", Store: "internal-store", Revision: 1, Created: now(),
 		}
 		return nil
 	}); err != nil {
@@ -79,7 +80,7 @@ func TestSystemInventoryAcrossOrganizations(t *testing.T) {
 		t.Fatalf("unexpected second Workers page: %v, %q", workers, next)
 	}
 	buckets, _ := readPage(base + "buckets?q=org-b")
-	if len(buckets) != 1 || buckets[0]["id"] != "bucket-b" || buckets[0]["enabled"] != false {
+	if len(buckets) != 1 || buckets[0]["id"] != "bucket-b" || buckets[0]["enabled"] != false || buckets[0]["workspace_name"] != "Backup workspace" {
 		t.Fatalf("unexpected Buckets search: %v", buckets)
 	}
 	keys, _ := readPage(base + "api-keys")

@@ -4,8 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY generated/git-mock-ca.crt /usr/local/share/ca-certificates/krun-kind-git-mock.crt
 RUN update-ca-certificates
 WORKDIR /app
-COPY generated/krun-server /app/krun-server
+COPY --chmod=0755 generated/krun-server /app/krun-server
 # E2E serves the exported SPA and API through one Go origin.
-COPY generated/console /app/dist/console
+COPY --chown=1000:1000 generated/console /app/dist/console
 USER 1000:1000
 CMD ["/app/krun-server","serve","--config","/config/control.yaml"]

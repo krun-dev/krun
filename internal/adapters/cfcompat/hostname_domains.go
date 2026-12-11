@@ -45,7 +45,7 @@ func (s *Server) addCustomDomain(changes *hostnameChanges, in cfDomainInput, ove
 	if in.Service == "" || (in.Environment != "" && in.Environment != "production") {
 		return cfDomainRecord{}, domain.Invalid("HOSTNAME_TARGET_INVALID", "Custom Domains require a production Worker")
 	}
-	org := changes.request.PathValue("org")
+	org := accountID(changes.request)
 	zone, err := s.routeZone(org, in.Hostname, in.ZoneID, in.ZoneName)
 	if err != nil {
 		return cfDomainRecord{}, err
@@ -192,7 +192,7 @@ func (s *Server) replaceScriptCustomDomains(st *domain.State, p authorization.Pr
 	if err := changes.authorizeWorker(ref.Worker); err != nil {
 		return nil, 0, err
 	}
-	items, err := s.Store.ManagedHostnames(r.Context(), ref.Organization)
+	items, err := s.Store.ManagedHostnames(r.Context(), accountID(r))
 	if err != nil {
 		return nil, 0, err
 	}

@@ -73,19 +73,26 @@ func TestOIDCVerifiesSignatureIssuerAudienceExpiryAndNonce(t *testing.T) {
 	audience := "client"
 	nonce := "nonce"
 	emailVerified := true
+	infoSubject := "stable-subject"
 	expires := time.Now().Add(time.Hour).Unix()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/jwks", "userinfo_endpoint": issuer + "/userinfo", "id_token_signing_alg_values_supported": []string{"RS256"}})
 		case "/jwks":
 			_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "test", Algorithm: "RS256", Use: "sig"}}})
 		case "/token":
-			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": "stable-subject", "aud": audience, "exp": expires, "iat": time.Now().Unix(), "nonce": nonce, "name": "OIDC User", "email": "person@example.com", "email_verified": emailVerified})
+			payload, _ := json.Marshal(map[string]any{"iss": issuer, "sub": "stable-subject", "aud": audience, "exp": expires, "iat": time.Now().Unix(), "nonce": nonce, "name": "OIDC User", "email": "person@example.com", "email_verified": emailVerified, "org_id": int64(9007199254740993), "org_name": "Example"})
 			signed, _ := signer.Sign(payload)
 			token, _ := signed.CompactSerialize()
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "token_type": "Bearer", "id_token": token})
+		case "/userinfo":
+			if r.Header.Get("Authorization") != "Bearer token" {
+				w.WriteHeader(401)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"sub": infoSubject, "org_id": "directory-org", "org_name": "Directory Example"})
 		default:
 			w.WriteHeader(404)
 		}
@@ -97,10 +104,27 @@ func TestOIDCVerifiesSignatureIssuerAudienceExpiryAndNonce(t *testing.T) {
 		t.Fatal(e)
 	}
 	p := &identityprovider.Provider{Config: appconfig.ProviderConfig{ID: "oidc", Type: "oidc", ClientID: "client"}, Client: upstream.Client(), Oidc: idp, Oauth: &oauth2.Config{ClientID: "client", ClientSecret: "secret", Endpoint: oauth2.Endpoint{AuthURL: issuer + "/authorize", TokenURL: issuer + "/token", AuthStyle: oauth2.AuthStyleInParams}}}
+	p.Config.Directory = &appconfig.DirectorySyncConfig{
+		Namespace: "corp", Required: true,
+		Organization: appconfig.DirectoryEntityConfig{IDClaim: "org_id", NameClaim: "org_name"},
+	}
 	identity, e := p.Complete(context.Background(), "code", "verifier", "nonce")
 	if e != nil || identity.Subject != "stable-subject" || !identity.EmailVerified || identity.Email != "person@example.com" {
 		t.Fatal(identity, e)
 	}
+	if identity.Directory == nil || identity.Directory.OrganizationID != "9007199254740993" || identity.Directory.OrganizationName != "Example" {
+		t.Fatalf("missing signed directory claims: %+v", identity.Directory)
+	}
+	p.Config.Directory.ClaimsSource = "userinfo"
+	identity, e = p.Complete(context.Background(), "code", "verifier", "nonce")
+	if e != nil || identity.Directory == nil || identity.Directory.OrganizationID != "directory-org" {
+		t.Fatalf("missing UserInfo claims: %+v, %v", identity.Directory, e)
+	}
+	infoSubject = "other-user"
+	if _, e = p.Complete(context.Background(), "code", "verifier", "nonce"); e == nil {
+		t.Fatal("mismatched UserInfo subject was accepted")
+	}
+	p.Config.Directory.ClaimsSource = "id_token"
 	emailVerified = false
 	identity, e = p.Complete(context.Background(), "code", "verifier", "nonce")
 	if e != nil || identity.EmailVerified {

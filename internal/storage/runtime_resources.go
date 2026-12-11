@@ -193,8 +193,8 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 			FROM krun_worker_retained_assets a WHERE a.worker_id=e.worker_id AND a.env_name=e.env_name AND a.expires_at>now()),'[]'::jsonb)
 			FROM krun_worker_environments e JOIN unnest($1::text[],$2::text[]) AS wanted(worker_id,env_name)
 			ON e.worker_id=wanted.worker_id AND e.env_name=wanted.env_name WHERE true
-			AND EXISTS(SELECT 1 FROM krun_worker_placements p JOIN krun_workers w ON w.worker_id=p.worker_id AND w.org_id=p.org_id AND w.network_profile=p.network_profile JOIN krun_resources r ON r.resource_id=p.worker_id AND r.org_id=p.org_id AND r.kind='worker'
-			JOIN krun_organizations o ON o.org_id=p.org_id WHERE p.worker_id=e.worker_id AND p.pool_id=$3 AND p.state IN ('preparing','ready','active'))`, workers, environments, pool)
+			AND EXISTS(SELECT 1 FROM krun_worker_placements p JOIN krun_workers w ON w.worker_id=p.worker_id AND w.org_id=p.org_id AND w.network_profile=p.network_profile JOIN krun_resources r ON r.resource_id=p.worker_id AND COALESCE(r.workspace_id,r.org_id)=p.org_id AND r.kind='worker'
+			JOIN krun_organizations o ON o.org_id=r.org_id WHERE p.worker_id=e.worker_id AND p.pool_id=$3 AND p.state IN ('preparing','ready','active'))`, workers, environments, pool)
 		if err != nil {
 			return nil, err
 		}
@@ -222,8 +222,8 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 	}
 	if ids := groups["scope"]; len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT w.worker_id,w.org_id FROM krun_workers w JOIN krun_resources r ON r.resource_id=w.worker_id AND r.org_id=w.org_id AND r.kind='worker'
-			JOIN krun_organizations o ON o.org_id=w.org_id WHERE w.worker_id=ANY($1) AND EXISTS(SELECT 1 FROM krun_worker_placements p
+		rows, err := tx.Query(ctx, `SELECT w.worker_id,w.org_id FROM krun_workers w JOIN krun_resources r ON r.resource_id=w.worker_id AND COALESCE(r.workspace_id,r.org_id)=w.org_id AND r.kind='worker'
+			JOIN krun_organizations o ON o.org_id=r.org_id WHERE w.worker_id=ANY($1) AND EXISTS(SELECT 1 FROM krun_worker_placements p
 			WHERE p.worker_id=w.worker_id AND p.org_id=w.org_id AND p.network_profile=w.network_profile AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, ids, pool)
 		if err != nil {
 			return nil, err
@@ -246,8 +246,10 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 	}
 	if ids := groups["organization"]; len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT DISTINCT o.org_id FROM krun_organizations o JOIN krun_worker_placements p ON p.org_id=o.org_id
-			WHERE o.org_id=ANY($1) AND p.pool_id=$2 AND p.state IN ('preparing','ready','active')`, ids, pool)
+		rows, err := tx.Query(ctx, `SELECT DISTINCT p.org_id FROM krun_worker_placements p
+			JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=p.org_id
+			JOIN krun_organizations o ON o.org_id=r.org_id
+			WHERE p.org_id=ANY($1) AND p.pool_id=$2 AND p.state IN ('preparing','ready','active')`, ids, pool)
 		if err != nil {
 			return nil, err
 		}
@@ -270,8 +272,8 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 	}
 	if ids := groups["version"]; len(ids) > 0 {
 		rows, err := tx.Query(ctx, `SELECT `+workerVersionColumns+` FROM krun_worker_versions v WHERE version_id=ANY($1) AND EXISTS(
-			SELECT 1 FROM krun_worker_placements p JOIN krun_workers w ON w.worker_id=p.worker_id AND w.org_id=p.org_id AND w.network_profile=p.network_profile JOIN krun_resources r ON r.resource_id=p.worker_id AND r.org_id=p.org_id AND r.kind='worker'
-			JOIN krun_organizations o ON o.org_id=p.org_id WHERE p.worker_id=v.worker_id AND p.org_id=v.org_id AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, ids, pool)
+			SELECT 1 FROM krun_worker_placements p JOIN krun_workers w ON w.worker_id=p.worker_id AND w.org_id=p.org_id AND w.network_profile=p.network_profile JOIN krun_resources r ON r.resource_id=p.worker_id AND COALESCE(r.workspace_id,r.org_id)=p.org_id AND r.kind='worker'
+			JOIN krun_organizations o ON o.org_id=r.org_id WHERE p.worker_id=v.worker_id AND p.org_id=v.org_id AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, ids, pool)
 		if err != nil {
 			return nil, err
 		}

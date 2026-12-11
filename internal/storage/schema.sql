@@ -39,10 +39,21 @@ CREATE TABLE IF NOT EXISTS krun_identity_providers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_identity_providers_ns ON krun_identity_providers (namespace);
 
+CREATE TABLE IF NOT EXISTS krun_oidc_directory_settings (
+ provider_id text NOT NULL,
+ source_id text NOT NULL,
+ revision integer NOT NULL CHECK (revision > 0),
+ enabled boolean NOT NULL,
+ settings jsonb NOT NULL,
+ user_id_claim text,
+ PRIMARY KEY (provider_id, source_id)
+);
+
 CREATE TABLE IF NOT EXISTS krun_users (
 	user_id      text PRIMARY KEY,
 	source       text NOT NULL,
 	subject      text NOT NULL,
+	external_id  text NOT NULL DEFAULT '',
 	name         text NOT NULL DEFAULT '',
 	email        text NOT NULL DEFAULT '',
 	email_verified boolean NOT NULL DEFAULT false,
@@ -52,8 +63,12 @@ CREATE TABLE IF NOT EXISTS krun_users (
 	updated_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_users_identity ON krun_users (source, subject);
+CREATE UNIQUE INDEX IF NOT EXISTS krun_users_external_id ON krun_users (source, external_id) WHERE external_id <> '';
 
 CREATE TABLE IF NOT EXISTS krun_organizations (
+	require_org_membership boolean NOT NULL DEFAULT false,
+	disable_personal_keys boolean NOT NULL DEFAULT false,
+	disable_machine_keys boolean NOT NULL DEFAULT false,
 	org_id     text PRIMARY KEY,
  short_name text NOT NULL DEFAULT '',
 	name       text NOT NULL,
@@ -105,7 +120,40 @@ CREATE TABLE IF NOT EXISTS krun_assignments (
 );
 CREATE INDEX IF NOT EXISTS krun_assignments_subject ON krun_assignments (subject_kind, subject_id);
 
+CREATE TABLE IF NOT EXISTS krun_workspaces (
+	require_org_membership boolean NOT NULL DEFAULT false,
+	disable_personal_keys boolean NOT NULL DEFAULT false,
+	disable_machine_keys boolean NOT NULL DEFAULT false,
+ workspace_id text PRIMARY KEY,
+ org_id text NOT NULL,
+ name text NOT NULL,
+ revision integer NOT NULL DEFAULT 1,
+ ownership_revision integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS krun_workspaces_org ON krun_workspaces(org_id, workspace_id);
+
+CREATE TABLE IF NOT EXISTS krun_workspace_members (
+ workspace_id text NOT NULL,
+ user_id text NOT NULL,
+ role text NOT NULL CHECK (role IN ('viewer', 'developer', 'workspace_admin')),
+ PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS krun_workspace_members_user ON krun_workspace_members(user_id, workspace_id);
+
+CREATE TABLE IF NOT EXISTS krun_workspace_invitations (
+ invitation_id text PRIMARY KEY,
+ workspace_id text NOT NULL,
+ user_id text NOT NULL,
+ inviter_user_id text NOT NULL,
+ role text NOT NULL CHECK (role IN ('viewer', 'developer', 'workspace_admin')),
+ expires_at timestamptz NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS krun_workspace_invitations_member ON krun_workspace_invitations(workspace_id, user_id);
+CREATE INDEX IF NOT EXISTS krun_workspace_invitations_user ON krun_workspace_invitations(user_id, invitation_id);
+CREATE INDEX IF NOT EXISTS krun_workspace_invitations_expiry ON krun_workspace_invitations(expires_at);
+
 CREATE TABLE IF NOT EXISTS krun_resources (
+ workspace_id text,
 	resource_id text PRIMARY KEY,
  locator text NOT NULL DEFAULT '',
 	kind        text NOT NULL,
@@ -115,7 +163,10 @@ CREATE TABLE IF NOT EXISTS krun_resources (
 	created_at  timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS krun_resources_locator ON krun_resources(org_id, kind, locator) WHERE locator <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS krun_resources_legacy_locator ON krun_resources(org_id, kind, locator) WHERE workspace_id IS NULL AND locator <> '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS krun_resources_workspace_locator ON krun_resources(workspace_id, kind, locator) WHERE workspace_id IS NOT NULL AND locator <> '';
+CREATE INDEX IF NOT EXISTS krun_resources_workspace_cursor ON krun_resources(workspace_id, kind, resource_id COLLATE "C") WHERE workspace_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS krun_worker_address_claims (
  label text PRIMARY KEY,
@@ -129,6 +180,8 @@ CREATE INDEX IF NOT EXISTS krun_worker_address_claims_expiry ON krun_worker_addr
 CREATE INDEX IF NOT EXISTS krun_resources_org_kind_cursor ON krun_resources (org_id, kind, resource_id COLLATE "C");
 
 CREATE TABLE IF NOT EXISTS krun_api_keys (
+ workspace_id text NOT NULL DEFAULT '',
+ created_by text NOT NULL DEFAULT '',
 	key_id        text PRIMARY KEY,
 	owner_user_id text NOT NULL,
 	org_id        text NOT NULL DEFAULT '',
@@ -141,6 +194,7 @@ CREATE TABLE IF NOT EXISTS krun_api_keys (
 	revision      integer NOT NULL DEFAULT 1,
 	created_at    timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS krun_api_keys_workspace ON krun_api_keys(workspace_id, key_id) WHERE workspace_id <> '';
 CREATE INDEX IF NOT EXISTS krun_api_keys_owner ON krun_api_keys (owner_user_id);
 CREATE INDEX IF NOT EXISTS krun_api_keys_org ON krun_api_keys (org_id);
 
@@ -1030,3 +1084,57 @@ ALTER TABLE worker_runtime_resource_acks ADD COLUMN IF NOT EXISTS session_id tex
 ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_generation bigint NOT NULL DEFAULT 0;
 ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_epoch text NOT NULL DEFAULT '';
 ALTER TABLE krun_worker_operations ADD COLUMN IF NOT EXISTS resource_pool text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS krun_directory_mappings (
+ namespace text NOT NULL,
+ kind text NOT NULL CHECK (kind IN ('organization', 'workspace')),
+ external_id text NOT NULL,
+ target_id text NOT NULL,
+ active boolean NOT NULL DEFAULT true,
+ revision integer NOT NULL DEFAULT 1,
+ PRIMARY KEY (namespace,kind,external_id)
+);
+CREATE INDEX IF NOT EXISTS krun_directory_mappings_target ON krun_directory_mappings(kind,target_id);
+
+CREATE TABLE IF NOT EXISTS krun_directory_grants (
+ namespace text NOT NULL,
+ kind text NOT NULL CHECK (kind IN ('organization', 'workspace')),
+ target_id text NOT NULL,
+ user_id text NOT NULL,
+ role text NOT NULL,
+ expires_at timestamptz NOT NULL,
+ PRIMARY KEY (namespace,kind,target_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS krun_directory_grants_user ON krun_directory_grants(user_id);
+CREATE INDEX IF NOT EXISTS krun_directory_grants_expiry ON krun_directory_grants(expires_at);
+
+CREATE TABLE IF NOT EXISTS krun_access_blocks (
+ kind text NOT NULL CHECK (kind IN ('organization', 'workspace')),
+ target_id text NOT NULL,
+ user_id text NOT NULL,
+ PRIMARY KEY (kind,target_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS krun_access_blocks_user ON krun_access_blocks(user_id);
+CREATE TABLE IF NOT EXISTS krun_workspace_transfers (
+ transfer_id text PRIMARY KEY,
+ workspace_id text NOT NULL,
+ source_org_id text NOT NULL,
+ target_org_id text NOT NULL,
+ workspace_revision integer NOT NULL,
+ source_revision integer NOT NULL,
+ target_revision integer NOT NULL,
+ source_approver text NOT NULL DEFAULT '',
+ target_approver text NOT NULL DEFAULT '',
+ status text NOT NULL CHECK (status IN ('planned','succeeded')),
+ revision integer NOT NULL DEFAULT 1,
+ digest text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS krun_workspace_transfers_expiry ON krun_workspace_transfers(expires_at);
+CREATE TABLE IF NOT EXISTS krun_previous_key_credentials (
+ hash text PRIMARY KEY,
+ key_id text NOT NULL,
+ expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS krun_previous_key_credentials_key ON krun_previous_key_credentials(key_id);
+CREATE INDEX IF NOT EXISTS krun_previous_key_credentials_expiry ON krun_previous_key_credentials(expires_at);

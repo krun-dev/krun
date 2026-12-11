@@ -77,6 +77,29 @@ validator 访问该端口，Runtime API 仍验证池凭据。
 
 ## 同源 UI 与规模回归
 
+### Workspace 迁移与 Wrangler
+
+需要一个按上文部署的独立 kind 栈、Node.js 和 Wrangler 4.155.0。在两个终端分别将控制台和私网网关转发到 `127.0.0.1`。
+
+```sh
+kubectl -n workers-mvp port-forward deployment/backend 4380:9000 --address=127.0.0.1
+```
+
+```sh
+kubectl -n kgateway-system port-forward service/workers-mvp 4382:8080 --address=127.0.0.1
+```
+
+从仓库根目录执行。默认使用 builder 依赖中的 Wrangler，也可用 `KRUN_TEST_WRANGLER_JS` 指定安装好的入口。
+
+```sh
+npm ci --prefix workers/builder
+KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
+  KRUN_CF_E2E_GATEWAY_ORIGIN=http://127.0.0.1:4382 \
+  node deploy/workers-kind/workspace-move.e2e.mjs
+```
+
+用例包括初次发布、静态资产、Secret、双侧审批、Cloudflare Account move、迁移时的网关请求和迁移后的再次发布。最后一条输出为 `PASS Wrangler deploy after move used the same Cloudflare Account ID`。
+
 ### krun CLI E2E
 
 需要 Go、Node.js、kubectl 和已运行的独立 kind 验收栈。先运行上面的原生 E2E 生成

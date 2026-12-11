@@ -12,6 +12,8 @@ type InventoryResource struct {
 	Name             string `json:"name"`
 	Organization     string `json:"organization_id"`
 	OrganizationName string `json:"organization_name"`
+	Workspace        string `json:"workspace_id,omitempty"`
+	WorkspaceName    string `json:"workspace_name,omitempty"`
 	Enabled          *bool  `json:"enabled,omitempty"`
 }
 
@@ -21,16 +23,20 @@ type InventoryKey struct {
 }
 
 const workerInventory = `
-	SELECT r.resource_id AS id, r.name, r.org_id, o.name AS organization_name, NULL::boolean AS enabled, o.short_name, r.locator
+	SELECT r.resource_id AS id, r.name, r.org_id, o.name AS organization_name, NULL::boolean AS enabled, o.short_name, r.locator,
+	       coalesce(w.workspace_id, '') AS workspace_id, coalesce(w.name, '') AS workspace_name
 	FROM krun_resources r
 	JOIN krun_organizations o ON o.org_id = r.org_id
+	LEFT JOIN krun_workspaces w ON w.workspace_id = r.workspace_id
 	WHERE r.kind = 'worker'
 `
 
 const bucketInventory = `
-	SELECT b.bucket_id AS id, b.name, b.org_id, o.name AS organization_name, b.enabled, o.short_name, '' AS locator
+	SELECT b.bucket_id AS id, b.name, o.org_id, o.name AS organization_name, b.enabled, o.short_name, '' AS locator,
+	       coalesce(w.workspace_id, '') AS workspace_id, coalesce(w.name, '') AS workspace_name
 	FROM krun_worker_buckets b
-	JOIN krun_organizations o ON o.org_id = b.org_id
+	LEFT JOIN krun_workspaces w ON w.workspace_id = b.org_id
+	JOIN krun_organizations o ON o.org_id = coalesce(w.org_id, b.org_id)
 `
 
 func (s *Store) ListWorkerInventory(ctx context.Context, after, search string, limit int) ([]InventoryResource, error) {
@@ -43,10 +49,10 @@ func (s *Store) ListBucketInventory(ctx context.Context, after, search string, l
 
 func (s *Store) listResourceInventory(ctx context.Context, projection, after, search string, limit int) ([]InventoryResource, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, org_id, organization_name, enabled
+		SELECT id, name, org_id, organization_name, workspace_id, workspace_name, enabled
 		FROM (`+projection+`) inventory
 		WHERE id > $1
-		  AND ($2 = '' OR strpos(lower(concat_ws(' ', id, name, org_id, organization_name, short_name, locator)), lower($2)) > 0)
+		  AND ($2 = '' OR strpos(lower(concat_ws(' ', id, name, org_id, organization_name, workspace_name, short_name, locator)), lower($2)) > 0)
 		ORDER BY id
 		LIMIT $3
 	`, after, search, limit)
@@ -55,7 +61,7 @@ func (s *Store) listResourceInventory(ctx context.Context, projection, after, se
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InventoryResource, error) {
 		var item InventoryResource
-		err := row.Scan(&item.ID, &item.Name, &item.Organization, &item.OrganizationName, &item.Enabled)
+		err := row.Scan(&item.ID, &item.Name, &item.Organization, &item.OrganizationName, &item.Workspace, &item.WorkspaceName, &item.Enabled)
 		return item, err
 	})
 }

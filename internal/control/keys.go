@@ -49,6 +49,9 @@ func (s *Server) keyUpdate(st *State, p Principal, r *http.Request) (any, int, e
 	if e != nil {
 		return nil, 0, e
 	}
+	if key := st.Keys[t.ID]; key.ScopeKind == "personal" || key.ScopeKind == "workspace" {
+		return nil, 0, notFound()
+	}
 	if e = s.require(st, p, r, "apiKey.update", t); e != nil {
 		return nil, 0, e
 	}
@@ -67,6 +70,9 @@ func (s *Server) keyDelete(st *State, p Principal, r *http.Request) (any, int, e
 	t, e := resolve(st, "api_key", r.PathValue("key"), "global")
 	if e != nil {
 		return nil, 0, e
+	}
+	if key := st.Keys[t.ID]; key.ScopeKind == "personal" || key.ScopeKind == "workspace" {
+		return nil, 0, notFound()
 	}
 	if e = s.require(st, p, r, "apiKey.revoke", t); e != nil {
 		return nil, 0, e

@@ -686,13 +686,13 @@ test("deployment stays visible while submitting, then reports progress, failure 
   delete operation.error;
   state.environments[0].version_id = "version-candidate";
   await page.reload();
-  await expect(page.getByText("部署已提交，正在等待生效。", { exact: true })).toBeVisible();
+  await expect(page.getByText("部署已提交，正在等待运行侧准备探测。", { exact: true })).toBeVisible();
   const current = page.getByRole("region", { name: "当前部署", exact: true });
   await expect(current).toContainText("正在生效的版本");
   await expect(current.getByRole("button", { name: "version-current", exact: true })).toBeVisible();
   operation.state = "available";
   state.environments[0].confirmed_version_id = "version-candidate";
-  await expect(page.getByText("部署已生效。", { exact: true })).toBeVisible();
+  await expect(page.getByText("部署已可用，配置传播进度单独确认。", { exact: true })).toBeVisible();
   await expect(
     current.getByRole("button", { name: "version-candidate", exact: true }),
   ).toBeVisible();
@@ -802,7 +802,7 @@ test("delete Worker requires its ID and handles rejection and success", async ({
       element.style.outline = "4px solid #dc2626";
       element.insertAdjacentHTML("beforebegin", '<span style="color:#fff;background:#dc2626;padding:4px 8px;border-radius:50%;font-weight:bold">①</span>');
     });
-    await page.screenshot({ path: "user-docs/public/docs/screenshots/worker-delete/01-entry.png" });
+    await page.screenshot({ path: "user-docs/public/screenshots/worker-delete/01-entry.png" });
   }
   await button.click();
   const dialog = page.getByRole("dialog", { name: "删除 Worker" });
@@ -811,7 +811,7 @@ test("delete Worker requires its ID and handles rejection and success", async ({
       element.style.outline = "3px solid #dc2626";
       element.insertAdjacentHTML("beforebegin", '<span style="color:#fff;background:#dc2626;padding:4px 8px;border-radius:50%;font-weight:bold;width:fit-content">②</span>');
     });
-    await page.screenshot({ path: "user-docs/public/docs/screenshots/worker-delete/02-confirm.png" });
+    await page.screenshot({ path: "user-docs/public/screenshots/worker-delete/02-confirm.png" });
   }
   const confirm = dialog.getByRole("button", { name: "确认删除" });
   await expect(confirm).toBeDisabled();

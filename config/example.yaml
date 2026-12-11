@@ -62,7 +62,7 @@ smtp:
 # 所有来源默认关闭，按需 enabled: true 并填写凭据。enabled 省略时默认启用。
 # 禁用来源也会拒绝其已有 Session、CLI Session 和 API Key 的访问。
 # id 用于回调路径 /api/auth/<id>/callback；source_id 是稳定身份命名空间，投入使用后不要改名。
-# 默认认证成功后创建账号，无需 registration: jit；邀请注册可加 registration: invite_only。
+# 正式身份源默认需要平台注册邀请。只有可信来源才应显式使用 registration: jit。
 providers:
   # 开发环境一键登录，无邮箱验证；生产必须保持禁用。
   - id: local
@@ -129,6 +129,26 @@ providers:
     issuer: https://identity.example.com
     client_id: ${KRUN_OIDC_CLIENT_ID:-replace-me}
     client_secret: ${KRUN_OIDC_SECRET:-}
+    # user_id_claim: preferred_username # ID Token 内的唯一外部用户标识。
+    # registration: jit # 只用于可信的公司目录。
+    # 按 Provider 启用目录同步，字段名以该公司的 OIDC claims 为准。
+    # auto_create 和 auto_membership 分别管理对象创建和用户加入，默认都关闭。
+    # organization_sync:
+    #   directory_namespace: company
+    #   claims_source: id_token
+    #   required: false
+    #   membership_ttl_seconds: 3600
+    #   organization:
+    #     id_claim: department_id
+    #     name_claim: department_name
+    #     auto_create: false
+    #     auto_membership: true
+    #   workspace:
+    #     id_claim: team_id
+    #     name_claim: team_name
+    #     auto_create: false
+    #     auto_membership: true
+    #     default_role: viewer
 
   # 自定义 OAuth2：按上游协议设置用户信息映射与业务成功条件。
   # 默认 GET + Bearer Token；以下展示 POST / headers / query / body 的可选用法。
@@ -161,9 +181,8 @@ providers:
         path: code
         equals: 0
 
-# Workers 控制面。与认证配置放在同一个文件。
-# 省略 workers: 段时服务仍可启动，但 Workers 接口返回 WORKERS_NOT_CONFIGURED，
-# 控制台显示“Workers 未配置”。删除此段即可关闭 Workers。
+# Workers 是控制服务的必需组件。配置运行池与 secrets_active_key / secrets_keys。
+# 本地开发可用 make dev 启动完整环境。
 workers:
   # 普通 Worker HTTP 请求的网关超时；SSE / WebSocket 使用独立策略。
   gateway_request_timeout_seconds: 300

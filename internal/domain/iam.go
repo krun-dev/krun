@@ -8,6 +8,7 @@ type User struct {
 	ID            string `json:"user_id"`
 	Source        string `json:"source_id"`
 	Subject       string `json:"subject"`
+	ExternalID    string `json:"external_id,omitempty"`
 	Name          string `json:"name"`
 	Email         string `json:"email,omitempty"`
 	EmailVerified bool   `json:"email_verified"`
@@ -16,11 +17,12 @@ type User struct {
 }
 
 type Organization struct {
-	ShortName string   `json:"short_name,omitempty"`
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Sources   []string `json:"allowed_sources"`
-	Revision  int      `json:"revision"`
+	Admission Admission `json:"admission"`
+	ShortName string    `json:"short_name,omitempty"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Sources   []string  `json:"allowed_sources"`
+	Revision  int       `json:"revision"`
 }
 
 type Member struct {
@@ -53,6 +55,7 @@ type Assignment struct {
 }
 
 type Resource struct {
+	Workspace    string    `json:"workspace_id,omitempty"`
 	Locator      string    `json:"locator,omitempty"`
 	ResourcePath string    `json:"resource_path,omitempty"`
 	ID           string    `json:"id"`
@@ -64,6 +67,8 @@ type Resource struct {
 }
 
 type Selector struct {
+	Workspace    string   `json:"workspace_id,omitempty"`
+	AllWorkspace bool     `json:"all_in_workspace,omitempty"`
 	Organization string   `json:"organization_id,omitempty"`
 	Kind         string   `json:"kind"`
 	IDs          []string `json:"ids,omitempty"`
@@ -84,6 +89,8 @@ type Policy struct {
 }
 
 type APIKey struct {
+	Workspace    string     `json:"workspace_id,omitempty"`
+	CreatedBy    string     `json:"created_by,omitempty"`
 	ID           string     `json:"id"`
 	Owner        string     `json:"owner_user_id"`
 	Organization string     `json:"organization_id,omitempty"`
@@ -142,23 +149,32 @@ type Audit struct {
 }
 
 type State struct {
-	Workers       *WorkerState
-	Revision      int
-	Bootstrapped  bool
-	Sources       map[string]string
-	Users         map[string]User
-	Organizations map[string]Organization
-	Members       map[string]Member
-	Groups        map[string]Group
-	Assignments   map[string]Assignment
-	Resources     map[string]Resource
-	Keys          map[string]APIKey
-	KeyHashes     map[string]string
-	Invitations   map[string]time.Time
+	WorkspaceTransfers   map[string]WorkspaceTransfer
+	DirectoryMappings    map[string]DirectoryMapping
+	DirectoryGrants      map[string]DirectoryGrant
+	AccessBlocks         map[string]AccessBlock
+	Workers              *WorkerState
+	Revision             int
+	Bootstrapped         bool
+	Sources              map[string]string
+	Users                map[string]User
+	Organizations        map[string]Organization
+	Workspaces           map[string]Workspace
+	WorkspaceMembers     map[string]WorkspaceMember
+	WorkspaceInvitations map[string]WorkspaceInvitation
+	Members              map[string]Member
+	Groups               map[string]Group
+	Assignments          map[string]Assignment
+	Resources            map[string]Resource
+	Keys                 map[string]APIKey
+	KeyHashes            map[string]string
+	Invitations          map[string]time.Time
 	// PendingAudits belongs to this loaded/mutated snapshot. Keeping it on the
 	// request-local State (and out of JSON) prevents concurrent requests from
 	// clearing or flushing one another's audit decisions.
-	PendingAudits []Audit `json:"-"`
+	PendingAudits                []Audit                `json:"-"`
+	PendingKeyRotation           map[string]time.Time   `json:"-"`
+	PendingOIDCDirectorySettings *OIDCDirectorySettings `json:"-"`
 	// PendingLogin is a request-local command applied by persistIAM in the same
 	// transaction as the user/JIT mutation and login audit. It is intentionally
 	// absent from JSON snapshots.
@@ -172,9 +188,10 @@ type State struct {
 }
 
 type LoginCommit struct {
-	Session            Session
-	DeleteSessionHash  string
-	BrowserHash        string
-	ExpectedGeneration int
-	EmailChallengeHash string
+	OIDCDirectoryRevision *OIDCDirectoryRevision
+	Session               Session
+	DeleteSessionHash     string
+	BrowserHash           string
+	ExpectedGeneration    int
+	EmailChallengeHash    string
 }

@@ -1,10 +1,25 @@
 # 本地开发环境（local-first）
 
-只有一套开发环境。目标是把能跑在开发机上的组件都跑在开发机上，集群只保留无法本地替代的 serving runtime、候选 validator（均为 workerd）和 kgateway。
+## 在本机启动
 
-公司集群部署使用 [production 部署包](../deploy/production/README.md)，不要用本文的
-SSH 隧道或 `dev-*.sh` 启动生产。两者共用 `internal/adapters/runtimebundle` 的 workerd
-配置模板，生产配置仍由同一份主 YAML 加载。
+安装 Docker、kind、kubectl、Helm、Go、Node.js 和 Python 3。首次启动会构建镜像并下载集群依赖。
+
+```sh
+make dev
+make dev-down
+```
+
+`make dev` 默认启动专用的本地 kind 集群，拉起 PostgreSQL、MinIO、控制面、构建器、workerd 与 kgateway。它会生成并复用 Worker Secret 和 Hyperdrive 的加密密钥。控制台及 API 同源，默认访问 [http://127.0.0.1:8080/](http://127.0.0.1:8080/)，文档在 [/docs/](http://127.0.0.1:8080/docs/)。
+
+本地登录、OIDC 和组织自助创建等身份设置来自 `.data/dev.yaml`。初次启动会生成本地登录示例。需要的秘密值放在 `.data/dev.env`，由启动脚本读取。每次启动复用集群、镜像缓存、数据库、对象存储和加密密钥。`make dev-down` 关闭本机端口转发，开发数据保留在本地集群。
+
+代码含有新的数据库迁移时，使用 `KRUN_DEV_MIGRATE=true make dev` 显式升级本地数据库。
+
+指定 `KRUN_DEV_PORT` 可更改控制台端口。内部和外部 Worker 网关分别转发到本机 4382 和 4383，通过请求的 Host 路由到 Worker。使用真实 OIDC 时，回调地址的端口须与控制台一致。
+
+## 使用远端开发运行池
+
+设置 `KRUN_DEV_REMOTE` 后，`make dev` 使用下述 local-first 拓扑。公司生产集群部署使用 [production 部署包](../deploy/production/README.md)。
 
 ## 拓扑
 
@@ -29,7 +44,7 @@ SSH 隧道或 `dev-*.sh` 启动生产。两者共用 `internal/adapters/runtimeb
 
 业务入口统一使用共享路由，DNS / nginx / TLS 必须覆盖业务域名单层通配符。规则见 [域名与路由](workers-domains.md)。
 
-## 唯一配置
+## 远端运行池配置
 
 `.data/dev.yaml` 是唯一的本地开发配置，已被 `git` 忽略。不要再创建 `config/development.yaml`、`.data/development-*.yaml`、`.data/sso-local.yaml` 之类的变体；需要改端口、数据库、Worker 参数或 SSO 来源时直接改这一份。
 
@@ -114,7 +129,7 @@ gitignored 配置中漂移。
 
 仓库里不保存这些值；缺少 `.data/dev.env` 时脚本会直接报错，而不是使用内网默认值。
 
-## 启动 / 停止
+## 启动和停止远端运行池模式
 
 ```bash
 ./scripts/dev-up.sh      # 检查本地 MinIO，确保隧道、后端、Vite 都在运行

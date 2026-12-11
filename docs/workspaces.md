@@ -1,0 +1,151 @@
+# Workspace API 与 CLI
+
+Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID，显示名允许重复。手动 Organization 可另设唯一短名。Workspace ID 同时是 Cloudflare API 适配层的 `account_id`。资源路径同时核对 Organization、Workspace 和资源的实际归属。
+
+组织管理员可创建 Workspace 并邀请已有 krun 用户。被邀请人用自己的 Session 接受后获得该 Workspace 的成员资格。viewer 可查看目录和资源。developer 还可创建和修改目录资源。受邀成员不会取得父组织的成员关系和权限。组织的身份来源限制在邀请、接受和访问时生效。
+
+个人 Key 通过 Session 签发。默认跟随用户的当前资源权限，也可以通过 `policy` 收窄到指定 Workspace、资源、动作和环境。撤销 Workspace 成员关系后，Session 和已经签发的个人 Key 都立即失去该成员关系所授予的权限。机器 Key 由 Workspace 持有，可在创建者停用后继续使用，签发时要写明权限。两类 Key 有效期为 60 秒到 90 天，secret 仅在签发和轮换时返回。
+
+## API
+
+| 方法与路径 | 输入与结果 |
+| --- | --- |
+| POST /api/v1/orgs/{org}/workspaces | Session。输入 name，返回 workspace_id |
+| GET /api/v1/me/workspaces | 返回当前凭据有权访问的 Workspace |
+| GET /api/v1/orgs/{org}/workspaces/{workspace} | 返回有权读取的 Workspace |
+| PATCH /api/v1/orgs/{org}/workspaces/{workspace} | 输入 expected_revision、name 或 admission 更新名称或准入策略 |
+| POST /api/v1/orgs/{org}/workspaces/{workspace}/invitations | 管理员 Session。输入 user_id、role，返回邀请 ID，七天内有效 |
+| GET /api/v1/orgs/{org}/workspaces/{workspace}/members 或 invitations | 管理员 Session。列出显式成员或未过期的邀请 |
+| POST /api/v1/orgs/{org}/workspaces/{workspace}/invitations/{invitation}/accept | 仅指定接收人的 Session 可消费，返回成员关系 |
+| DELETE /api/v1/orgs/{org}/workspaces/{workspace}/members/{user} | 管理员 Session。移除成员关系 |
+| GET、POST /api/v1/orgs/{org}/workspaces/{workspace}/workers 或 models | 查询目录或创建资源 |
+| GET、PATCH、DELETE /api/v1/orgs/{org}/workspaces/{workspace}/workers/{id} 或 models/{id} | 按实际资源授权，更新请求使用 expected_revision |
+| GET、POST /api/v1/me/api-keys | Session。列表或签发，签发输入 name、expires_in 和可选 policy |
+| GET、PATCH、DELETE /api/v1/me/api-keys/{key} | Session。查看、收窄、撤销 |
+| GET、POST /api/v1/orgs/{org}/workspaces/{workspace}/api-keys | 管理员 Session。查看机器 Key 或通过显式 policy 签发 |
+| GET、PATCH、DELETE .../api-keys/{key} | 管理员 Session。查看、收窄、撤销机器 Key |
+| POST .../api-keys/{key}/rotations | Session。两类 Key 均可轮换，输入 expected_revision 和可选 overlap_seconds（最多 900） |
+| POST .../api-keys/{key}/policy-replacements | 管理员 Session。输入 expected_revision 和 policy，替换机器 Key 的策略并立即轮换 |
+| PUT、DELETE /api/v1/orgs/{org}[/workspaces/{workspace}]/access-blocks/{user} | 管理员 Session。阻止或恢复该用户在指定范围的访问 |
+
+`admission` 支持 `require_org_membership`、`disable_personal_keys` 和 `disable_machine_keys`。组织与 Workspace 的限制同时生效。Worker 版本、构建和发布沿用 Worker 详情下的路径。Cloudflare 接口的路径和覆盖范围见[协议适配](cloudflare-api.md)。
+
+## 控制台
+
+1. 切换到目标组织，在左侧的计算、存储、数据库和网络分组中打开所需资源。列表汇总该组织下你有权查看的资源。
+2. 用「按工作空间筛选」缩小范围。切换资源页或刷新时会保留筛选，切换组织后会回到所有工作空间。列表的「工作空间」列和资源详情顶部均显示实际归属。可在「工作空间」详情查看 Wrangler 与 Cloudflare API 使用的 Account ID。
+3. 创建资源时，如果你在当前 Workspace 有创建权限，表单会默认选中它。确认或更换 Workspace 后，再填写资源配置。如果当前没有可用的 Workspace，先从提示进入「创建工作空间」，或请组织管理员创建并授予访问权限。
+
+![① 打开 Workers，② 按工作空间筛选，③ 查看列表中每条资源的归属](images/workspace-collaboration.png)
+
+![① 创建资源时自动选中的工作空间](images/workspace-resource-create.png)
+
+Workspace 管理员可以打开「工作空间」，选中一个 Workspace，展开「工作空间协作者」，填入已有用户的 ID 并生成邀请链接。接收者登录自己的账号后打开链接并接受邀请。
+
+## OIDC 目录
+
+平台管理员可在 **平台管理 → 系统配置 → OIDC 目录同步** 编辑各 Provider 的用户标识和目录设置。
+
+「唯一用户标识字段」可填写 `preferred_username` 等经过验证的 ID Token 字段，对应 YAML 的 `user_id_claim`。配置后，krun 在同一身份来源内校验该值唯一，并在系统用户页显示它。账号仍凭 OIDC `sub` 绑定到原本的本地 ID，用户名变更后权限随原账号保留。留空时使用 `sub`。
+
+![① 登录时同步组织，② 配置组织字段，③ 设置组织自动加入](images/oidc-directory-settings.png)
+
+在对应 Provider 中打开「登录时同步组织」，填入组织的稳定 ID 和显示名称字段，按需打开自动创建、自动加入，再保存。一般由组织管理员创建 Workspace 并分配成员。若身份目录也管理团队，可通过 CLI 或 YAML 额外配置 Workspace 映射。保存的配置优先于 YAML 中该 Provider 的 `organization_sync`，从下一次登录开始使用。关闭目录同步后，先前的目录成员资格按原有效期到期。已有的手工邀请和授权继续独立管理。
+
+当字段只能从 UserInfo 取得、需要调整目录授权的有效期，或要求同步成功后才允许登录时，可通过 CLI 配置。先查看当前配置和 revision，再使用 JSON 或 YAML 文件保存。文件用 Provider 返回的 `directory_sync` 对象作为模板，保留读取到的 revision。
+
+```sh
+krun oidc-providers list
+krun oidc-providers update-directory --id company --file directory-settings.yaml
+```
+
+每个 OIDC Provider 都可以单独配置 `organization_sync`，并从验证后的 ID Token 或 UserInfo 读取该公司的字段。省略这段配置时，只使用该 Provider 登录。完整配置见 [OIDC 配置样例](../config/example.yaml)。
+
+| 配置 | 行为 |
+| --- | --- |
+| `organization.id_claim` / `workspace.id_claim` | 读取稳定的外部 ID。系统用目录命名空间、对象类型和外部 ID 查找映射。 |
+| `organization.name_claim` / `workspace.name_claim` | 读取显示名。外部 ID 保持稳定时，下次登录同步改名。 |
+| `organization.auto_create` / `workspace.auto_create` | 分别控制是否在首次登录时创建未映射的组织和 Workspace。默认关闭。 |
+| `organization.auto_membership` / `workspace.auto_membership` | 分别控制是否授予组织成员或 Workspace 只读成员资格。默认关闭。 |
+
+可以关闭自动建组织，将外部组织 ID 事先映射到现有组织，再开启自动创建 Workspace 和自动加入。单一组织的 Provider 也可以配置 `organization.fixed_id` 指向现有组织。
+
+成功重新同步后，已有 Session 和个人 Key 会读取该用户最新的目录授权。未重新登录时，目录授权到期后失效。手动邀请的成员权限独立记录。平台正式身份源默认要求注册邀请，只对可信来源显式启用 `registration: jit`。
+
+目录 ID 更换时，系统管理员可在一个批次停用旧映射并将新 ID 绑定到原对象。先用 `krun directory-mappings list` 获取当前映射及 revision，再创建 `directory-change.json`。把命令中的示例 ID 和 revision 替换成查询结果。
+
+```json
+{
+  "mappings": [
+    {"namespace":"company","kind":"organization","external_id":"dept-old","target_id":"org_example","active":false,"revision":1},
+    {"namespace":"company","kind":"organization","external_id":"dept-new","target_id":"org_example","active":true,"revision":0}
+  ]
+}
+```
+
+`krun directory-mappings batch --file directory-change.json` 使用 `POST /api/v1/system/directory-mappings/batch` 原子提交最多 100 条映射。新 ID 的 revision 为 0。停用旧映射会撤销对应目录授权，用户重新使用新 claim 登录后获得目录权限。
+
+## 跨组织迁移
+
+`POST /api/v1/workspace-transfers` 接受 `workspace_id`、`source_organization_id`、`target_organization_id`。`GET /api/v1/workspace-transfers/{transfer}` 返回计划、revision、`plan_digest` 和阻塞条件。双方组织管理员分别向 `/{transfer}/approvals` 提交 `side`、`expected_revision` 和 `plan_digest`。每次批准后，采用响应返回的最新 revision。两方批准后，提交相同摘要和最新 revision 到 `/{transfer}/execute`。
+
+迁移保留 Workspace、Worker、Version 和 Model ID。Worker 的运行时命名空间使用 Workspace ID，制品、静态资产、Secrets、绑定、运行池和现有域名随 Workspace 保持可用。源组织的继承授权失效，目标组织的继承授权生效。待接受邀请、Workspace 机器 Key 和未完成的资产上传凭据会失效。
+
+已有生产发布可以继续承流。执行迁移时，控制面校验 Workspace 归属修订，并使用同一行的数据库锁阻止并发管理写入越过切换。带旧组织路径的请求在切换后返回 `404`，在切换前已通过授权的 Worker 写入若在切换后提交则返回 `409 WORKSPACE_OWNERSHIP_CHANGED`。Cloudflare 客户端继续使用原 Account ID。
+
+| 迁移阻塞项 | 处理方式 |
+| --- | --- |
+| `WORKER_BUILD_IN_PROGRESS` 或 `WORKER_RELEASE_IN_PROGRESS` | 等待构建或发布提交完成后重试。已提交的版本可在迁移后继续传播 |
+| `WORKER_REPOSITORY_AUTHORIZATION_ATTACHED` | 解除源组织下的 Worker 仓库绑定，迁移后按目标组织的授权重新绑定 |
+| `DIRECTORY_MAPPING_ACTIVE` | 停用 Workspace 的旧目录映射，然后创建新计划 |
+
+阻塞项可从计划的 `blockers` 读取。执行时若阻塞项仍存在，会返回 `409 WORKSPACE_TRANSFER_BLOCKED`，归属保持原值。
+
+CLI 依次使用 `krun workspace-transfers plan --file plan.json`、`krun workspace-transfers get --id "$TRANSFER_ID"`、`krun workspace-transfers approve --id "$TRANSFER_ID" --file approval.json` 和 `krun workspace-transfers execute --id "$TRANSFER_ID" --file execute.json`。JSON 字段与以上 API 一致，`TRANSFER_ID` 使用计划结果的 `transfer_id`。
+
+## CLI
+
+以下命令使用安装好的 `krun`。先通过 `krun login` 登录，把 `ORG_ID`、`GUEST_USER_ID` 替换成实际组织和已有用户 ID。创建结果中的 `workspace_id` 作为 `WS_ID`，邀请结果中的 `invitation_id` 作为 `INVITATION_ID`。
+
+管理员创建 Workspace、资源和邀请：
+
+```sh
+krun workspace create --org "$ORG_ID" --name Orders
+krun models create --org "$ORG_ID" --workspace "$WS_ID" --name Catalog
+krun workspace invite --org "$ORG_ID" --workspace "$WS_ID" --user "$GUEST_USER_ID" --role viewer
+krun workspace invitations --org "$ORG_ID" --workspace "$WS_ID"
+krun workspace members --org "$ORG_ID" --workspace "$WS_ID"
+```
+
+受邀用户用自己的登录会话接受邀请并查看资源：
+
+```sh
+krun workspace accept --org "$ORG_ID" --workspace "$WS_ID" --id "$INVITATION_ID"
+krun workspace list
+krun models list --org "$ORG_ID" --workspace "$WS_ID"
+krun personal-keys create --name OrdersCLI --expires 24h
+```
+
+无人值守读取可从秘密管理器向进程注入 `KRUN_TOKEN`，再执行 `krun models list --org "$ORG_ID" --workspace "$WS_ID"`。签发、接受邀请和撤销等操作要求登录会话。
+
+把 `ws_example` 换成目标 Workspace ID，将下列内容保存为 `workspace-key.json`。策略只授予 Workspace 读取与 Worker 列表权限。按资源 ID 添加更细粒度的规则，避免向当前及未来所有资源授权。
+
+```json
+{
+  "name": "inventory",
+  "expires_in": 3600,
+  "policy": {
+    "schema_version": 1,
+    "statements": [
+      {"effect":"allow","actions":["workspace.read","worker.list"],"resource":{"kind":"workspace","workspace_id":"ws_example","ids":["ws_example"]}}
+    ]
+  }
+}
+```
+
+`krun workspace-keys create --org "$ORG_ID" --workspace "$WS_ID" --file workspace-key.json` 签发机器 Key。也可以用 `krun personal-keys create --file workspace-key.json` 签发带相同上限的个人 Key。
+
+- `401 UNAUTHENTICATED` 表示凭据无效、已过期、撤销或用户停用，检查凭据并重新登录。
+- `403 PERMISSION_DENIED` 表示会话类型、身份来源或角色不满足操作权限，检查当前凭据及所需授权。
+- `404 RESOURCE_NOT_FOUND` 表示对象不可见、路径归属不匹配或邀请已失效，核对目标 ID 并使用邀请绑定的用户。
+- `409 WORKSPACE_INVITATION_EXISTS` 或 `WORKSPACE_MEMBER_EXISTS` 表示已有有效邀请或成员关系，使用原邀请或当前成员资格。

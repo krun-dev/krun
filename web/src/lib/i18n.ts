@@ -101,6 +101,8 @@ export function authError(code: string): string {
   const labels: Record<string, string> = {
     AUTH_STATE_INVALID: "登录已过期或已被新的请求替代，请重新登录。",
     AUTH_UPSTREAM_DENIED: "身份来源拒绝了登录请求。",
+    AUTH_USER_ID_MISSING: "身份来源没有返回配置的用户标识，请联系管理员。",
+    AUTH_USER_ID_CONFLICT: "此用户标识已被同一身份来源中的其他账号使用，请联系管理员。",
     AUTH_UPSTREAM_FAILED: "身份来源登录失败，请重试或联系管理员。",
     AUTH_PROVIDER_UNAVAILABLE: "Provider unavailable",
     USER_DISABLED: "User disabled",

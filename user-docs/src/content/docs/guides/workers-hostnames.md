@@ -33,7 +33,7 @@ Worker 名称超过 40 个字符时无法生成固定部署地址，超过 54 �
 
 ## 控制台
 
-在组织侧栏打开 **网络 → 应用域名** ①。域名列表中的 **编辑路由** ② 打开完整路由表。
+在侧栏打开 **应用域名**，按工作空间筛选并打开域名详情。点击 **编辑路由** 可展开完整路由表。
 
 [![① 网络分组下的应用域名入口，② 编辑路由](/docs/screenshots/workers-hostnames/network-domain-list.png)](/docs/screenshots/workers-hostnames/network-domain-list.png)
 

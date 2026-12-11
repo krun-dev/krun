@@ -1,6 +1,10 @@
 package control
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/krun-dev/krun/internal/securetoken"
+)
 
 func (s *Server) resolveNativeRoute(r *http.Request) error {
 	org := r.PathValue("org")
@@ -18,7 +22,8 @@ func (s *Server) resolveNativeRoute(r *http.Request) error {
 		}
 		r.SetPathValue("resource", id)
 	}
-	if r.Pattern == "GET /api/v1/orgs/{org}/workers" {
+	if r.Pattern == "GET /api/v1/orgs/{org}/workers" ||
+		r.Pattern == "GET /api/v1/orgs/{org}/workspaces/{workspace}/workers" {
 		if locator := r.URL.Query().Get("worker"); locator != "" {
 			id, err := s.nativeResourceID(r, org, "worker", locator)
 			if err != nil {
@@ -31,7 +36,7 @@ func (s *Server) resolveNativeRoute(r *http.Request) error {
 }
 
 func (s *Server) nativeResourceID(r *http.Request, org, kind, ref string) (string, error) {
-	id, err := s.Store.ResourceID(r.Context(), org, kind, ref, true)
+	id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), kind, ref, true)
 	if isProblem(err, "RESOURCE_NOT_FOUND") {
 		return ref, nil
 	}
@@ -41,6 +46,15 @@ func (s *Server) nativeResourceID(r *http.Request, org, kind, ref string) (strin
 func (s *Server) resolveCloudflareAccount(r *http.Request) error {
 	account := r.PathValue("account")
 	if account == "" || r.PathValue("org") != "" {
+		return nil
+	}
+	if securetoken.IsID(account, "ws") {
+		org, err := s.Store.WorkspaceOrganization(r.Context(), account)
+		if err != nil {
+			return err
+		}
+		r.SetPathValue("workspace", account)
+		r.SetPathValue("org", org)
 		return nil
 	}
 	return s.resolveOrganizationPath(r, account)
@@ -74,6 +88,17 @@ func resourcePath(st *State, org, collection, locator string) string {
 }
 
 func presentResource(st *State, resource Resource) Resource {
+	if resource.Workspace != "" {
+		resource.ResourcePath = resource.Organization + "/workspaces/" + resource.Workspace + "/" + resource.Kind + "s/" + resource.ID
+		return resource
+	}
 	resource.ResourcePath = resourcePath(st, resource.Organization, resource.Kind+"s", resource.Locator)
 	return resource
+}
+
+func requestAccountID(r *http.Request) string {
+	if workspace := r.PathValue("workspace"); workspace != "" {
+		return workspace
+	}
+	return r.PathValue("org")
 }

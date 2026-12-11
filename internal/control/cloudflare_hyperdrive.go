@@ -13,7 +13,7 @@ func (s *Server) workerHyperdrive(st *State, p Principal, r *http.Request) (any,
 
 func (s *Server) hyperdriveRequest(st *State, p Principal, r *http.Request) (any, int, error) {
 	app := s.workerApplication(r)
-	org := r.PathValue("org")
+	org := requestAccountID(r)
 	id := r.PathValue("hyperdrive")
 	if err := app.AuthorizeHyperdrive(st, p, org, r.Method != http.MethodGet); err != nil {
 		return nil, 0, err

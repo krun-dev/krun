@@ -41,13 +41,13 @@ func (s *Service) WorkerActivity(st *domain.State, p authorization.Principal, re
 
 	builds := make([]domain.WorkerBuild, 0, len(st.Workers.Builds))
 	for _, build := range st.Workers.Builds {
-		if build.Worker == target.ID && build.Organization == target.Organization && visible[build.Environment] {
+		if build.Worker == target.ID && build.Organization == workerAccount(target) && visible[build.Environment] {
 			builds = append(builds, build)
 		}
 	}
 	operations := make([]domain.WorkerOperation, 0, len(st.Workers.Operations))
 	for _, op := range st.Workers.Operations {
-		if op.Worker == target.ID && op.Organization == target.Organization && visible[op.Environment] {
+		if op.Worker == target.ID && op.Organization == workerAccount(target) && visible[op.Environment] {
 			operations = append(operations, op)
 		}
 	}

@@ -33,18 +33,25 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
         short_name: "domain-demo-" + Date.now(),
       });
   const orgBase = "/api/v1/orgs/" + org.id;
-  const catalog = await request(orgBase + "/domains");
+  const configuredWorkspace = process.env.KRUN_HOSTNAME_TEST_WORKSPACE;
+  const workspace = configuredWorkspace
+    ? await request(orgBase + "/workspaces/" + configuredWorkspace)
+    : await request(orgBase + "/workspaces", "POST", { name: "Domain workspace" });
+  const workspaceBase = orgBase + "/workspaces/" + workspace.workspace_id;
+  const workspacePage = "/?" + new URLSearchParams({
+    page: "workspaces",
+    workspace: org.short_name || org.id,
+    account: workspace.workspace_id,
+  });
+  const catalog = await request(workspaceBase + "/domains");
   test.skip(!catalog.suffixes.length, "The test deployment must enable a managed suffix");
-  const profiles = await request(orgBase + "/workers/network-profiles");
+  const profiles = await request(workspaceBase + "/workers/network-profiles");
   const profile = profiles.items.find((item) => item.default);
   expect(profile).toBeTruthy();
-  for (const [name, locator] of [
-    ["Storefront", "storefront"],
-    ["Orders API", "orders"],
-  ]) {
-    if (!configuredOrg) {
-      const worker = await request(orgBase + "/workers", "POST", { name, locator });
-      await request(orgBase + "/workers/" + worker.id + "/network-profile", "PUT", {
+  for (const name of ["storefront", "orders"]) {
+    if (!configuredWorkspace) {
+      const worker = await request(workspaceBase + "/workers", "POST", { name });
+      await request(workspaceBase + "/workers/" + worker.id + "/network-profile", "PUT", {
         network_profile: profile.id,
         expected_revision: 0,
       });
@@ -94,12 +101,14 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
     await page.locator("#documentation-annotation-layer").evaluate((element) => element.remove());
   }
 
-  await page.goto("/?page=workers&workspace=" + org.id);
-  const domains = page.getByRole("button", { name: "应用域名", exact: true });
+  await page.goto(workspacePage + "&workspace_resource=workers");
+  const domains = page.locator("aside").getByRole("link", { name: "应用域名", exact: true });
   await domains.click();
   const claim = page.getByRole("button", { name: "申请域名" });
   await claim.click();
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "所属工作空间" }).selectOption(workspace.workspace_id);
+  await dialog.getByRole("button", { name: "继续", exact: true }).click();
   const prefix = dialog.getByRole("textbox", { name: "域名前缀" });
   const submitClaim = dialog.getByRole("button", { name: "申请域名", exact: true });
   const save = dialog.getByRole("button", { name: "保存", exact: true });
@@ -116,7 +125,7 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
   const response = await claimed;
   expect(response.status(), await response.text()).toBe(201);
 
-  await expect(page.getByRole("link", { name: host })).toBeVisible();
+  await page.getByRole("link", { name: host, exact: true }).click();
   const edit = page.getByRole("button", { name: "编辑路由" });
   await edit.click();
   await dialog.getByRole("button", { name: "添加路由" }).click();
@@ -155,9 +164,9 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
   await save.click();
   await expect(page.getByText("已停用", { exact: true })).toBeVisible();
 
-  await page.goto("/?page=workers&workspace=" + org.id + "&worker=orders&worker_tab=routing");
+  await page.goto(workspacePage + "&workspace_resource=workers&worker=orders&worker_tab=routing");
   await expect(page.getByRole("link", { name: host })).toBeVisible();
-  const bindings = await request(orgBase + "/workers/orders/hostnames");
+  const bindings = await request(workspaceBase + "/workers/orders/hostnames");
   expect(bindings.application_hosts.some((entry) => entry.host === host)).toBeTruthy();
   const addAppRoute = page.getByRole("button", { name: "添加应用路由", exact: true });
   await addAppRoute.click();
@@ -180,7 +189,7 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
     const suffix = bindings.suffixes[0];
     const customLabel = "orders-" + Date.now();
     const customHost = customLabel + "." + suffix.domain;
-    await request(orgBase + "/workers/orders/environments", "POST", { name: "pr-123" });
+    await request(workspaceBase + "/workers/orders/environments", "POST", { name: "pr-123" });
     await page.getByRole("button", { name: "绑定自定义域名", exact: true }).click();
     await dialog.getByRole("textbox", { name: "域名前缀" }).fill(customLabel);
     await expect(dialog.getByRole("combobox", { name: "域名后缀" })).toHaveValue(suffix.id);
@@ -194,7 +203,8 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
     await expect(preview).toHaveCount(0);
   }
   await page.getByRole("link", { name: "管理应用域名" }).click();
-  await expect(page).toHaveURL(/page=domains/);
+  await expect(page).toHaveURL(/workspace_resource=domains/);
+  await page.getByRole("link", { name: host, exact: true }).click();
   await expect(page.getByText("/orders/status", { exact: true })).toBeVisible();
   await expect(page.getByText("/api", { exact: true })).toBeVisible();
   if (staticOrigin) await expect(page.getByText(staticOrigin.host, { exact: true })).toBeVisible();

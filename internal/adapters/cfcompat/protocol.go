@@ -123,6 +123,26 @@ func (s *Server) cfProtected(fn Endpoint) http.HandlerFunc {
 	})
 }
 
+func (s *Server) cfIAM(sessionOnly bool, fn Endpoint) http.HandlerFunc {
+	return s.cfTransport(func(w http.ResponseWriter, r *http.Request) {
+		c, err := s.ReadCredentials(r)
+		if err == nil && !c.HasSession && c.KeyID == "" {
+			err = domain.Problem(401, "UNAUTHENTICATED", "Authentication required")
+		}
+		if err == nil {
+			err = s.ResolveAccount(r)
+		}
+		if err != nil {
+			s.WriteError(w, r, err)
+			return
+		}
+		s.ProtectedIAM(sessionOnly, func(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+			out, status, err := fn(st, p, r)
+			return Response(out), status, err
+		})(w, r)
+	})
+}
+
 func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 	if s.Config.Workers == nil {
 		return r, domain.Problem(503, "WORKERS_NOT_CONFIGURED", "Workers is not configured")
@@ -140,7 +160,7 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 	org := r.PathValue("org")
 	name := r.PathValue("script")
 	if name != "" {
-		id, err := s.Store.ResourceID(r.Context(), org, "worker", name, false)
+		id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, false)
 		if err != nil {
 			return r, err
 		}
@@ -150,14 +170,14 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 		r.SetPathValue("resource", id)
 	}
 	if build := r.PathValue("build"); build != "" {
-		id, err := s.Store.WorkerBuildOwner(r.Context(), org, build)
+		id, err := s.Store.WorkerBuildOwner(r.Context(), accountID(r), build)
 		if err != nil {
 			return r, err
 		}
 		r.SetPathValue("resource", id)
 	}
 	if name == "" && strings.HasSuffix(r.URL.Path, "/workers/scripts") {
-		scripts, err := s.Store.WorkerScripts(r.Context(), org)
+		scripts, err := s.Store.WorkerScripts(r.Context(), org, r.PathValue("workspace"))
 		if err != nil {
 			return r, err
 		}
@@ -214,14 +234,14 @@ func (s *Server) cfEnsureScript(r *http.Request, name string) (string, error) {
 		return "", err
 	}
 	org := r.PathValue("org")
-	id, err := s.Store.ResourceID(r.Context(), org, "worker", name, false)
+	id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, false)
 	if isProblem(err, "RESOURCE_NOT_FOUND") {
 		id, err = s.cfCreateScriptResource(r, c, name)
 		if isProblem(err, "LOCATOR_CONFLICT") {
 			// Both API surfaces race on the same unique locator. Load the
 			// winning identity and authorize publishing to it below.
 			conflict := err
-			id, err = s.Store.ResourceID(r.Context(), org, "worker", name, false)
+			id, err = s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, false)
 			if isProblem(err, "RESOURCE_NOT_FOUND") {
 				err = conflict
 			}
@@ -308,10 +328,22 @@ func (s *Server) Routes(objects Endpoint) []Route {
 		add(method+" "+zoneRoutes+"/{route_id}", s.cfProtected(s.cfZoneWorkerRoutes), true)
 	}
 
-	add("GET "+Prefix+"/memberships", s.cfProtected(s.cfMemberships), true)
-	add("GET "+Prefix+"/user", s.cfProtected(s.cfUser), true)
-	add("GET "+Prefix+"/accounts", s.cfProtected(s.cfAccounts), true)
-	add("GET "+Prefix+"/user/tokens/verify", s.cfProtected(s.cfVerifyToken), true)
+	add("GET "+Prefix+"/memberships", s.cfIAM(false, s.cfMemberships), true)
+	add("GET "+Prefix+"/user", s.cfIAM(false, s.cfUser), true)
+	add("GET "+Prefix+"/accounts", s.cfIAM(false, s.cfAccounts), true)
+	add("GET "+Prefix+"/organizations", s.cfIAM(false, s.cfOrganizations), true)
+	add("GET "+Prefix+"/organizations/{org}", s.cfIAM(false, s.cfOrganizations), false)
+	add("GET "+base, s.cfIAM(false, s.cfAccountDetails), false)
+	add("PUT "+base, s.cfIAM(true, s.cfAccountUpdate), false)
+	add("GET "+base+"/organizations", s.cfIAM(false, s.cfOrganizations), false)
+	add("POST "+base+"/move", s.cfIAM(true, s.cfMoveAccount), false)
+	add("GET "+base+"/members", s.cfIAM(true, s.cfAccountMembers), false)
+	add("GET "+base+"/members/{member}", s.cfIAM(true, s.cfAccountMembers), false)
+	add("GET "+base+"/tokens/verify", s.cfIAM(false, s.cfVerifyAccountToken), false)
+	for _, route := range []string{"GET " + base + "/tokens", "GET " + base + "/tokens/permission_groups", "POST " + base + "/tokens", "GET " + base + "/tokens/{token}", "PUT " + base + "/tokens/{token}", "DELETE " + base + "/tokens/{token}", "PUT " + base + "/tokens/{token}/value"} {
+		add(route, s.cfTransport(s.cfManageAccountTokens), false)
+	}
+	add("GET "+Prefix+"/user/tokens/verify", s.cfIAM(false, s.cfVerifyToken), true)
 	add("GET "+base+"/workers/subdomain", s.cfProtected(s.cfAccountSubdomain), false)
 	add("GET "+base+"/builds/builds/{build}/logs", s.cfProtected(s.cfBuildLogs), false)
 	scripts := base + "/workers/scripts"

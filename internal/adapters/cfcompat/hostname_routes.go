@@ -93,7 +93,7 @@ func (c *hostnameChanges) hostname(host string, zone hostnameZone, kind appconfi
 		}
 		return change, nil
 	}
-	org := c.request.PathValue("org")
+	org := accountID(c.request)
 	item, err := c.app.Store.ManagedHostname(c.request.Context(), org, host)
 	var problem *domain.APIError
 	if errors.As(err, &problem) && problem.Kind == domain.ErrorNotFound {
@@ -126,7 +126,7 @@ func (c *hostnameChanges) save() error {
 		before := len(c.state.PendingAudits)
 		c.app.Audit(c.state, c.principal, "workers.hostnames.update", host, true)
 		for i := before; i < len(c.state.PendingAudits); i++ {
-			c.state.PendingAudits[i].Organization = change.item.Organization
+			c.state.PendingAudits[i].Organization = c.request.PathValue("org")
 		}
 	}
 	if len(items) == 0 {
@@ -185,7 +185,7 @@ func (s *Server) cfZoneWorkerRoutes(st *domain.State, p authorization.Principal,
 	if err != nil {
 		return nil, 0, err
 	}
-	items, err := s.Store.ManagedHostnames(r.Context(), r.PathValue("org"))
+	items, err := s.Store.ManagedHostnames(r.Context(), accountID(r))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -251,7 +251,8 @@ func (s *Server) cfZoneWorkerRoutes(st *domain.State, p authorization.Principal,
 }
 
 func (c *hostnameChanges) authorizeWorker(id string) error {
-	ref := workerapp.WorkerRef{Organization: c.request.PathValue("org"), Worker: id}
+	ref := workerRef(c.request)
+	ref.Worker = id
 	_, err := c.app.WorkerTarget(c.state, ref, "production", "worker.update", c.principal)
 	return err
 }
@@ -278,7 +279,7 @@ func (s *Server) cfScriptWorkerRoutes(st *domain.State, p authorization.Principa
 		if _, err = s.WorkerTarget(st, r, "production", "worker.read", p); err != nil {
 			return nil, 0, err
 		}
-		items, err := s.Store.WorkerManagedHostnames(r.Context(), ref.Organization, ref.Worker)
+		items, err := s.Store.WorkerManagedHostnames(r.Context(), accountID(r), ref.Worker)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -321,7 +322,7 @@ func (s *Server) replaceScriptWorkerRoutes(st *domain.State, p authorization.Pri
 	if err := changes.authorizeWorker(ref.Worker); err != nil {
 		return nil, 0, err
 	}
-	items, err := s.Store.WorkerManagedHostnames(r.Context(), ref.Organization, ref.Worker)
+	items, err := s.Store.WorkerManagedHostnames(r.Context(), accountID(r), ref.Worker)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -336,7 +337,7 @@ func (s *Server) replaceScriptWorkerRoutes(st *domain.State, p authorization.Pri
 		}) {
 			continue
 		}
-		item, err := s.Store.ManagedHostname(r.Context(), ref.Organization, subset.Host)
+		item, err := s.Store.ManagedHostname(r.Context(), accountID(r), subset.Host)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -348,7 +349,7 @@ func (s *Server) replaceScriptWorkerRoutes(st *domain.State, p authorization.Pri
 	for _, entry := range input {
 		entry.Script = r.PathValue("script")
 		host, _, _ := strings.Cut(entry.Pattern, "/")
-		zone, err := s.routeZone(ref.Organization, host, entry.ZoneID, entry.ZoneName)
+		zone, err := s.routeZone(accountID(r), host, entry.ZoneID, entry.ZoneName)
 		if err != nil {
 			return nil, 0, err
 		}

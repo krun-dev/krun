@@ -42,7 +42,7 @@ func (s Service) Keys(st *domain.State, p authorization.Principal, org string) (
 	}
 	out := []domain.APIKey{}
 	for _, k := range st.Keys {
-		if k.Organization != org {
+		if k.ScopeKind == "personal" || k.ScopeKind == "workspace" || k.Organization != org {
 			continue
 		}
 		t, _ := authorization.Resolve(st, "api_key", k.ID, "global")
@@ -92,8 +92,28 @@ func (s Service) UpdateKey(st *domain.State, p authorization.Principal, t author
 func (s Service) RevokeKey(st *domain.State, t authorization.Target) error {
 	k := st.Keys[t.ID]
 	k.Revoked = true
+	touchWorkspace(st, k.Workspace)
 	k.Revision++
 	st.Keys[k.ID] = k
 	st.Revision++
 	return nil
+}
+
+// CreatePersonalKey issues a user credential. Its scope follows the user's
+// current roles, so an empty policy is intentional and is never a wildcard rule.
+func (s Service) CreatePersonalKey(st *domain.State, user domain.User, name string, expiresIn int) (CreatedKey, error) {
+	if !nameValid(name) || expiresIn < 60 || expiresIn > 90*86400 {
+		return CreatedKey{}, domain.Invalid("INVALID_REQUEST", "Name and expires_in between 60 seconds and 90 days required")
+	}
+	id := securetoken.NewID("key")
+	secret := "krun_key_" + securetoken.Random()
+	deadline := time.Now().UTC().Add(time.Duration(expiresIn) * time.Second)
+	k := domain.APIKey{
+		ID: id, Owner: user.ID, ScopeKind: "personal", Name: name, Prefix: secret[:17],
+		Policy: domain.Policy{Version: 1, Statements: []domain.Statement{}}, Expires: &deadline, Revision: 1,
+	}
+	st.Keys[id] = k
+	st.KeyHashes[id] = securetoken.Digest(secret)
+	st.Revision++
+	return CreatedKey{ID: id, Key: secret, Metadata: k, PolicyRevision: k.Revision, Expires: k.Expires}, nil
 }

@@ -23,6 +23,9 @@ func (s *Store) persistWorkers(ctx context.Context, before, after *domain.State,
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = guardWorkspaceWrite(ctx, tx); err != nil {
+		return err
+	}
 	if err = s.writeWorkerBuckets(ctx, tx, before.Workers, after.Workers); err != nil {
 		return err
 	}

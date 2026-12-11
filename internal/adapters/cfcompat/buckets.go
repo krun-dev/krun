@@ -11,7 +11,7 @@ func (s *Server) cfBucketList(st *domain.State, p authorization.Principal, r *ht
 	if jurisdiction := r.Header.Get("cf-r2-jurisdiction"); jurisdiction != "" && jurisdiction != "default" {
 		return nil, 0, domain.Problem(422, "UNSUPPORTED_STORAGE_OPTION", "R2 jurisdictions are not supported")
 	}
-	out, err := s.Application(r).BucketList(st, p, r.PathValue("org"))
+	out, err := s.Application(r).BucketList(st, p, accountID(r))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -49,6 +49,6 @@ func (s *Server) cfBucketCreate(st *domain.State, p authorization.Principal, r *
 	if input.LocationHint != "" || input.StorageClass != "" && input.StorageClass != "Standard" {
 		return nil, 0, domain.Problem(422, "UNSUPPORTED_STORAGE_OPTION", "Bucket placement and storage class are deployment configured")
 	}
-	out, err := s.Application(r).BucketCreate(st, p, r.PathValue("org"), input.Name)
+	out, err := s.Application(r).BucketCreate(st, p, accountID(r), input.Name)
 	return map[string]any{"name": out.Name, "creation_date": out.Created, "location": "auto", "storage_class": "Standard"}, 200, err
 }

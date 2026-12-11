@@ -11,7 +11,9 @@ import (
 // authorize every result against the actor's current grants.
 type ReadScope struct {
 	User, Key, Organization, Worker, Kind, After string
-	Search                                       string
+	Search, Workspace                            string
+	WorkspaceDiscovery                           bool
+	WorkspaceDirectory                           bool
 	Limit                                        int
 	Summary                                      bool
 	ActorOnly, AllOrganizations                  bool
@@ -47,23 +49,26 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) {
 	}
 	// pgx rejects unused bind arguments. A typed VALUES row makes the common
 	// argument contract explicit, including for deliberately empty tables.
-	query = `WITH scope_args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::int,$8::text) ` + query
-	b.Queue(query, scope.User, scope.Organization, scope.Worker, scope.Key, scope.Kind, scope.After, scope.Limit, scope.Search)
+	query = `WITH scope_args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::int,$8::text,$9::text) ` + query
+	b.Queue(query, scope.User, scope.Organization, scope.Worker, scope.Key, scope.Kind, scope.After, scope.Limit, scope.Search, scope.Workspace)
 }
 
 func scopePredicate(table string, scope ReadScope) string {
+	if table == "krun_directory_grants" || table == "krun_access_blocks" {
+		return `user_id=$1`
+	}
 	if scope.OrganizationWide {
 		return organizationWidePredicate(table)
 	}
-	resources := `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind=$5 AND ($3='' OR resource_id=$3) AND ($3<>'' OR resource_id COLLATE "C">$6 COLLATE "C") AND ($8='' OR strpos(lower(name),lower($8))>0 OR strpos(lower(resource_id),lower($8))>0 OR strpos(lower(locator),lower($8))>0) ORDER BY resource_id COLLATE "C" LIMIT $7`
+	resources := `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind=$5 AND (($9<>'' AND workspace_id=$9) OR ($9='' AND workspace_id IS NULL)) AND ($3='' OR resource_id=$3) AND ($3<>'' OR resource_id COLLATE "C">$6 COLLATE "C") AND ($8='' OR strpos(lower(name),lower($8))>0 OR strpos(lower(resource_id),lower($8))>0 OR strpos(lower(locator),lower($8))>0) ORDER BY resource_id COLLATE "C" LIMIT $7`
 	if scope.WorkerHostnameTargets {
-		resources = `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind='worker'`
+		resources = `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind='worker' AND COALESCE(workspace_id,'')=$9`
 	}
 	workers := `worker_id IN (` + resources + `)`
 	pred := "false"
 	switch table {
 	case "krun_worker_buckets":
-		pred = `org_id=$2`
+		pred = `org_id=COALESCE(NULLIF($9,''),$2)`
 	case "krun_worker_environment_r2":
 		if !scope.Summary {
 			pred = workers
@@ -76,8 +81,23 @@ func scopePredicate(table string, scope ReadScope) string {
 		if !scope.Summary {
 			pred = `version_id IN (SELECT version_id FROM krun_worker_versions WHERE ` + workers + `)`
 		}
+	case "krun_workspaces":
+		pred = `org_id=$2 AND workspace_id=$9`
+	case "krun_workspace_members":
+		pred = `user_id=$1 AND workspace_id=$9`
+		if scope.WorkspaceDirectory {
+			pred = `workspace_id=$9`
+		}
+	case "krun_workspace_invitations":
+		if scope.WorkspaceDirectory {
+			pred = `workspace_id=$9 AND expires_at > now()`
+		}
 	case "krun_users":
 		pred = `user_id=$1`
+		if scope.WorkspaceDirectory {
+			pred += ` OR user_id IN (SELECT user_id FROM krun_workspace_members WHERE workspace_id=$9)
+				OR user_id IN (SELECT user_id FROM krun_workspace_invitations WHERE workspace_id=$9 AND expires_at > now())`
+		}
 	case "krun_organizations", "krun_org_sources":
 		pred = `org_id=$2`
 	case "krun_members":
@@ -91,7 +111,7 @@ func scopePredicate(table string, scope ReadScope) string {
 	case "krun_resources":
 		pred = `resource_id IN (` + resources + `)`
 	case "krun_api_keys":
-		pred = `key_id=$4`
+		pred = `key_id=$4 OR ($9<>'' AND workspace_id=$9)`
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		pred = `true`
 	case "krun_workers", "krun_worker_placements", "krun_worker_domains", "krun_worker_environments":
@@ -110,7 +130,7 @@ func scopePredicate(table string, scope ReadScope) string {
 		}
 	case "krun_worker_idempotency":
 		if !scope.Summary {
-			pred = `idem_key LIKE replace(replace(replace($2,'\','\\'),'_','\_'),'%','\%') || '/' || replace(replace(replace($3,'\','\\'),'_','\_'),'%','\%') || '/%'`
+			pred = `idem_key LIKE replace(replace(replace(COALESCE(NULLIF($9,''),$2),'\','\\'),'_','\_'),'%','\%') || '/' || replace(replace(replace($3,'\','\\'),'_','\_'),'%','\%') || '/%'`
 		}
 	}
 	if !scope.ActorOnly {
@@ -118,6 +138,30 @@ func scopePredicate(table string, scope ReadScope) string {
 	}
 	actor := `(subject_kind='user' AND subject_id=$1 OR subject_kind='group' AND subject_id IN(SELECT group_id FROM krun_group_members WHERE user_id=$1))`
 	actorResources := `SELECT scope_id FROM krun_assignments WHERE ` + actor + ` AND scope_kind IN('worker','model')`
+	if scope.WorkspaceDiscovery {
+		visible := `SELECT w.workspace_id FROM krun_workspaces w WHERE
+			EXISTS(SELECT 1 FROM krun_api_keys k WHERE k.key_id=$4 AND k.scope_kind='workspace' AND k.workspace_id=w.workspace_id)
+			OR EXISTS(SELECT 1 FROM krun_directory_grants g WHERE g.user_id=$1 AND g.kind='workspace' AND g.target_id=w.workspace_id AND g.expires_at>now())
+			OR EXISTS(SELECT 1 FROM krun_workspace_members m WHERE m.workspace_id=w.workspace_id AND m.user_id=$1)
+			OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND
+				(scope_kind='system' AND role='system_admin' OR scope_kind='organization' AND scope_id=w.org_id AND role='org_admin'
+				AND EXISTS(SELECT 1 FROM krun_members m WHERE m.org_id=w.org_id AND m.user_id=$1)))`
+		switch table {
+		case "krun_workspaces":
+			return `workspace_id IN (` + visible + `)`
+		case "krun_workspace_members":
+			return `user_id=$1`
+		case "krun_organizations", "krun_org_sources":
+			return `(org_id IN(SELECT org_id FROM krun_workspaces WHERE workspace_id IN (` + visible + `))
+				OR org_id IN (SELECT org_id FROM krun_members WHERE user_id=$1)
+				OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
+		case "krun_members":
+			return `user_id=$1`
+		}
+	}
+	if table == "krun_api_keys" && scope.Workspace == "" && !scope.WorkspaceDiscovery {
+		return `key_id=$4 OR owner_user_id=$1 AND scope_kind='personal'`
+	}
 	switch table {
 	case "krun_resources":
 		pred = `resource_id IN(` + actorResources + `)`
@@ -158,7 +202,7 @@ func organizationWidePredicate(table string) string {
 	case "krun_resources":
 		return `org_id=$2 OR resource_id IN (` + actorResources + `)`
 	case "krun_api_keys":
-		return `org_id=$2`
+		return `org_id=$2 OR key_id=$4`
 	case "krun_groups":
 		return `group_id IN (` + actorGroups + `) OR scope_kind='system' OR scope_id=$2`
 	case "krun_group_members":
@@ -172,7 +216,9 @@ func organizationWidePredicate(table string) string {
 	}
 }
 
-type LoginScope struct{ Source, Subject string }
+type LoginScope struct {
+	Source, Subject, Directory, OrganizationID, WorkspaceID string
+}
 
 type LoginScopeKey struct{}
 
@@ -180,6 +226,18 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 	scope, ok := ctx.Value(LoginScopeKey{}).(LoginScope)
 	if !ok {
 		return false
+	}
+	if scope.Directory != "" {
+		if predicate := directoryLoginPredicate(table); predicate != "" {
+			base := `WITH args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text) ` + query
+			parts := strings.SplitN(base, " ORDER BY ", 2)
+			base = parts[0] + " WHERE " + predicate
+			if len(parts) > 1 {
+				base += " ORDER BY " + parts[1]
+			}
+			b.Queue(base, scope.Source, scope.Subject, scope.Directory, scope.OrganizationID, scope.WorkspaceID)
+			return true
+		}
 	}
 	parts := strings.SplitN(query, " ORDER BY ", 2)
 	base := parts[0]
@@ -200,4 +258,18 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 		b.Queue(base)
 	}
 	return true
+}
+
+func directoryLoginPredicate(table string) string {
+	switch table {
+	case "krun_directory_mappings":
+		return `namespace=$3`
+	case "krun_directory_grants", "krun_access_blocks":
+		return `user_id IN (SELECT user_id FROM krun_users WHERE source=$1 AND subject=$2)`
+	case "krun_organizations", "krun_org_sources":
+		return `org_id=$4 OR org_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='organization') OR org_id IN (SELECT org_id FROM krun_workspaces WHERE workspace_id=$5 OR workspace_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='workspace'))`
+	case "krun_workspaces":
+		return `workspace_id=$5 OR workspace_id IN (SELECT target_id FROM krun_directory_mappings WHERE namespace=$3 AND kind='workspace')`
+	}
+	return ""
 }

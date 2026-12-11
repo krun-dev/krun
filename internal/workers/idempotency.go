@@ -24,7 +24,7 @@ func WorkerIdempotent(st *domain.State, key string, in any) (string, error) {
 }
 
 func WorkerIdempotencyKey(t authorization.Target, p authorization.Principal, kind, env, key string) string {
-	return t.Organization + "/" + t.ID + "/" + p.User.ID + "/" + kind + "/" + env + "/" + key
+	return workerAccount(t) + "/" + t.ID + "/" + p.User.ID + "/" + kind + "/" + env + "/" + key
 }
 
 func WorkerRemember(st *domain.State, key string, in any, id string) {

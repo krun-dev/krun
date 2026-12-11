@@ -12,7 +12,9 @@ if [[ -f .data/dev.env ]]; then
     export "$key=$value"
   done <.data/dev.env
 fi
-: "${KRUN_DEV_REMOTE:?set KRUN_DEV_REMOTE in .data/dev.env}"
+if [[ -z "${KRUN_DEV_REMOTE:-}" ]]; then
+  exec ./scripts/dev-local-kind.sh "$@"
+fi
 REMOTE="$KRUN_DEV_REMOTE"
 KUBECONFIG_REMOTE="${KRUN_DEV_KUBECONFIG:-~/kind/kubeconfig}"
 mkdir -p .data

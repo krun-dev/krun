@@ -3,6 +3,7 @@ package iam
 import (
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
@@ -30,6 +31,7 @@ func (s Service) CreateOrganization(st *domain.State, p authorization.Principal,
 	if !nameValid(in.Name) {
 		return domain.Organization{}, domain.Invalid("INVALID_REQUEST", "Name required (max 128 bytes)")
 	}
+	id := securetoken.NewID("org")
 	shortName, err := resourcename.Make(firstName(in.ShortName, in.Name), 1, resourcename.OrganizationMax)
 	if err != nil {
 		return domain.Organization{}, err
@@ -39,14 +41,19 @@ func (s Service) CreateOrganization(st *domain.State, p authorization.Principal,
 	}
 	for _, existing := range st.Organizations {
 		if existing.ShortName == shortName {
-			return domain.Organization{}, domain.Conflict("LOCATOR_CONFLICT", "Organization short name already exists")
+			if in.ShortName != "" {
+				return domain.Organization{}, domain.Conflict("LOCATOR_CONFLICT", "Organization short name already exists")
+			}
+			suffix := "-" + id[len(id)-12:]
+			shortName = strings.TrimRight(shortName[:min(len(shortName), resourcename.OrganizationMax-len(suffix))], "-") + suffix
+			break
 		}
 	}
-	org := domain.Organization{ShortName: shortName, ID: securetoken.NewID("org"), Name: in.Name, Sources: []string{}, Revision: 1}
+	org := domain.Organization{ShortName: shortName, ID: id, Name: in.Name, Sources: []string{}, Revision: 1}
 	st.Organizations[org.ID] = org
 	st.Members[domain.MemberKey(org.ID, p.User.ID)] = domain.Member{Organization: org.ID, User: p.User.ID}
-	id := securetoken.NewID("role")
-	st.Assignments[id] = domain.Assignment{ID: id, SubjectKind: "user", SubjectID: p.User.ID, Role: "org_admin", ScopeKind: "organization", ScopeID: org.ID, Revision: 1}
+	roleID := securetoken.NewID("role")
+	st.Assignments[roleID] = domain.Assignment{ID: roleID, SubjectKind: "user", SubjectID: p.User.ID, Role: "org_admin", ScopeKind: "organization", ScopeID: org.ID, Revision: 1}
 	st.Revision++
 	return org, nil
 }
@@ -67,6 +74,9 @@ func (s Service) UpdateOrganization(st *domain.State, t authorization.Target, in
 	hadAdmin := !slices.Equal(org.Sources, in.Sources) && s.hasOrganizationAdmin(st, t.ID)
 	org.Name = in.Name
 	org.Sources = in.Sources
+	if in.Admission != nil {
+		org.Admission = *in.Admission
+	}
 	st.Organizations[t.ID] = org
 
 	if err := s.finishOrganizationAdminChange(st, t.ID, hadAdmin); err != nil {

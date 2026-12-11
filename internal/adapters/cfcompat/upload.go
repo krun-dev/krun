@@ -306,7 +306,7 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		version = out.(domain.WorkerVersion)
 		if !deploy {
-			worker := app.WorkerView(st, authorization.Target{ID: ref.Worker, Organization: ref.Organization})
+			worker := app.WorkerView(st, authorization.Target{ID: ref.Worker, Organization: ref.Organization, Workspace: ref.Workspace})
 			if len(workerapp.VersionURLSuffixes(s.Config.Workers, worker)) != 0 {
 				op = workerapp.QueueVersionURL(st, p, version)
 			}

@@ -11,7 +11,11 @@ import (
 // WorkerRef identifies an organization worker and, when applicable, one of
 // its environments or subordinate items. Item is a build, version, operation,
 // artifact or secret name, as specified by the called operation.
-type WorkerRef struct{ Organization, Worker, Environment, Item string }
+type WorkerRef struct{ Organization, Workspace, Worker, Environment, Item string }
+
+func (r WorkerRef) RuntimeNamespace() string {
+	return domain.WorkerNamespace(r.Organization, r.Workspace)
+}
 
 // Outcome describes an application result; HTTP status mapping belongs to the adapter.
 type Outcome uint8
@@ -53,6 +57,16 @@ func (s *Service) audit(st *domain.State, p authorization.Principal, action, tar
 }
 
 func (s *Service) orgTarget(st *domain.State, ref WorkerRef) (authorization.Target, error) {
+	if ref.Workspace != "" {
+		w := st.Workspaces[ref.Workspace]
+		if w.Organization != ref.Organization {
+			return authorization.Target{}, domain.NotFound()
+		}
+		return authorization.Resolve(st, "workspace", w.ID, "global")
+	}
+	if w, ok := st.Workspaces[ref.Organization]; ok {
+		return authorization.Resolve(st, "workspace", w.ID, "global")
+	}
 	return authorization.Resolve(st, "organization", ref.Organization, "global")
 }
 
@@ -66,3 +80,7 @@ func (s *Service) sourceEnabled(source string) bool {
 }
 
 func collection(items any) (any, Outcome, error) { return map[string]any{"items": items}, Read, nil }
+
+func workerAccount(t authorization.Target) string {
+	return domain.WorkerNamespace(t.Organization, t.Workspace)
+}

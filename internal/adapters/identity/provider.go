@@ -165,7 +165,43 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 		if e = verified.Claims(&claims); e != nil {
 			return Identity{}, e
 		}
-		return Identity{Subject: verified.Subject, Name: claims.Name, Email: claims.Email, EmailVerified: claims.EmailVerified}, nil
+		id := Identity{Subject: verified.Subject, Name: claims.Name, Email: claims.Email, EmailVerified: claims.EmailVerified}
+		if claim := p.Config.OIDCUserIDClaim; claim != "" {
+			var values map[string]json.RawMessage
+			if e := verified.Claims(&values); e != nil {
+				return Identity{}, e
+			}
+			id.ExternalID = strings.TrimSpace(directoryID(values, claim))
+			if id.ExternalID == "" {
+				return Identity{}, domain.Invalid("AUTH_USER_ID_MISSING", "OIDC user identifier claim is missing")
+			}
+		}
+		if sync := p.Config.Directory; sync != nil {
+			var values map[string]json.RawMessage
+			var err error
+			if sync.ClaimsSource == "userinfo" {
+				info, infoErr := p.Oidc.UserInfo(ctx, oauth2.StaticTokenSource(token))
+				if infoErr != nil || info.Subject != verified.Subject {
+					err = errors.New("OIDC UserInfo unavailable or subject mismatch")
+				} else {
+					err = info.Claims(&values)
+				}
+			} else {
+				err = verified.Claims(&values)
+			}
+			if err != nil && sync.Required {
+				return Identity{}, err
+			}
+			if err == nil {
+				id.Directory = &domain.DirectoryClaims{
+					OrganizationID:   directoryID(values, sync.Organization.IDClaim),
+					OrganizationName: directoryClaim(values, sync.Organization.NameClaim),
+					WorkspaceID:      directoryID(values, sync.Workspace.IDClaim),
+					WorkspaceName:    directoryClaim(values, sync.Workspace.NameClaim),
+				}
+			}
+		}
+		return id, nil
 	}
 	endpointURL, e := url.Parse(p.Config.UserInfoURL)
 	if e != nil {
@@ -289,4 +325,26 @@ func Lookup(data any, path string) (any, error) {
 		}
 	}
 	return value, nil
+}
+
+func directoryClaim(values map[string]json.RawMessage, name string) string {
+	var value string
+	if name == "" || json.Unmarshal(values[name], &value) != nil || len(value) > 512 || strings.ContainsRune(value, 0) || strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return value
+}
+
+func directoryID(values map[string]json.RawMessage, name string) string {
+	if id := directoryClaim(values, name); id != "" {
+		return id
+	}
+	id := strings.TrimSpace(string(values[name]))
+	digits := strings.TrimPrefix(id, "-")
+	if name == "" || len(digits) == 0 || len(id) > 512 || strings.IndexFunc(digits, func(r rune) bool {
+		return r < '0' || r > '9'
+	}) != -1 {
+		return ""
+	}
+	return id
 }

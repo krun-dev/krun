@@ -42,11 +42,22 @@ type IdentityProvider struct {
 	Namespace     string `bun:"namespace"`
 }
 
+type OidcDirectorySetting struct {
+	bun.BaseModel `bun:"table:krun_oidc_directory_settings,alias:krun_oidc_directory_settings"`
+	ProviderID    string          `bun:"provider_id,pk"`
+	SourceID      string          `bun:"source_id,pk"`
+	Revision      int             `bun:"revision"`
+	Enabled       bool            `bun:"enabled"`
+	Settings      json.RawMessage `bun:"settings,type:jsonb"`
+	UserIDClaim   *string         `bun:"user_id_claim"`
+}
+
 type User struct {
 	bun.BaseModel `bun:"table:krun_users,alias:krun_users"`
 	UserID        string    `bun:"user_id,pk"`
 	Source        string    `bun:"source"`
 	Subject       string    `bun:"subject"`
+	ExternalID    string    `bun:"external_id"`
 	Name          string    `bun:"name"`
 	Email         string    `bun:"email"`
 	EmailVerified bool      `bun:"email_verified"`
@@ -57,12 +68,15 @@ type User struct {
 }
 
 type Organization struct {
-	bun.BaseModel `bun:"table:krun_organizations,alias:krun_organizations"`
-	OrgID         string    `bun:"org_id,pk"`
-	ShortName     string    `bun:"short_name"`
-	Name          string    `bun:"name"`
-	Revision      int       `bun:"revision"`
-	CreatedAt     time.Time `bun:"created_at"`
+	bun.BaseModel        `bun:"table:krun_organizations,alias:krun_organizations"`
+	RequireOrgMembership bool      `bun:"require_org_membership"`
+	DisablePersonalKeys  bool      `bun:"disable_personal_keys"`
+	DisableMachineKeys   bool      `bun:"disable_machine_keys"`
+	OrgID                string    `bun:"org_id,pk"`
+	ShortName            string    `bun:"short_name"`
+	Name                 string    `bun:"name"`
+	Revision             int       `bun:"revision"`
+	CreatedAt            time.Time `bun:"created_at"`
 }
 
 type OrgSource struct {
@@ -105,8 +119,38 @@ type Assignment struct {
 	Revision      int             `bun:"revision"`
 }
 
+type Workspace struct {
+	bun.BaseModel        `bun:"table:krun_workspaces,alias:krun_workspaces"`
+	RequireOrgMembership bool   `bun:"require_org_membership"`
+	DisablePersonalKeys  bool   `bun:"disable_personal_keys"`
+	DisableMachineKeys   bool   `bun:"disable_machine_keys"`
+	WorkspaceID          string `bun:"workspace_id,pk"`
+	OrgID                string `bun:"org_id"`
+	Name                 string `bun:"name"`
+	Revision             int    `bun:"revision"`
+	OwnershipRevision    int    `bun:"ownership_revision"`
+}
+
+type WorkspaceMember struct {
+	bun.BaseModel `bun:"table:krun_workspace_members,alias:krun_workspace_members"`
+	WorkspaceID   string `bun:"workspace_id,pk"`
+	UserID        string `bun:"user_id,pk"`
+	Role          string `bun:"role"`
+}
+
+type WorkspaceInvitation struct {
+	bun.BaseModel `bun:"table:krun_workspace_invitations,alias:krun_workspace_invitations"`
+	InvitationID  string    `bun:"invitation_id,pk"`
+	WorkspaceID   string    `bun:"workspace_id"`
+	UserID        string    `bun:"user_id"`
+	InviterUserID string    `bun:"inviter_user_id"`
+	Role          string    `bun:"role"`
+	ExpiresAt     time.Time `bun:"expires_at"`
+}
+
 type Resource struct {
 	bun.BaseModel `bun:"table:krun_resources,alias:krun_resources"`
+	WorkspaceID   *string   `bun:"workspace_id"`
 	ResourceID    string    `bun:"resource_id,pk"`
 	Locator       string    `bun:"locator"`
 	Kind          string    `bun:"kind"`
@@ -118,6 +162,8 @@ type Resource struct {
 
 type APIKey struct {
 	bun.BaseModel `bun:"table:krun_api_keys,alias:krun_api_keys"`
+	WorkspaceID   string          `bun:"workspace_id"`
+	CreatedBy     string          `bun:"created_by"`
 	KeyID         string          `bun:"key_id,pk"`
 	OwnerUserID   string          `bun:"owner_user_id"`
 	OrgID         string          `bun:"org_id"`
@@ -212,4 +258,55 @@ type OauthRefreshToken struct {
 	CreatedAt     time.Time `bun:"created_at"`
 	ExpiresAt     time.Time `bun:"expires_at"`
 	Consumed      bool      `bun:"consumed"`
+}
+
+type DirectoryMapping struct {
+	bun.BaseModel `bun:"table:krun_directory_mappings,alias:krun_directory_mappings"`
+	Namespace     string `bun:"namespace,pk"`
+	Kind          string `bun:"kind,pk"`
+	ExternalID    string `bun:"external_id,pk"`
+	TargetID      string `bun:"target_id"`
+	Active        bool   `bun:"active"`
+	Revision      int    `bun:"revision"`
+}
+
+type DirectoryGrant struct {
+	bun.BaseModel `bun:"table:krun_directory_grants,alias:krun_directory_grants"`
+	Namespace     string    `bun:"namespace,pk"`
+	Kind          string    `bun:"kind,pk"`
+	TargetID      string    `bun:"target_id,pk"`
+	UserID        string    `bun:"user_id,pk"`
+	Role          string    `bun:"role"`
+	ExpiresAt     time.Time `bun:"expires_at"`
+}
+
+type AccessBlock struct {
+	bun.BaseModel `bun:"table:krun_access_blocks,alias:krun_access_blocks"`
+	Kind          string `bun:"kind,pk"`
+	TargetID      string `bun:"target_id,pk"`
+	UserID        string `bun:"user_id,pk"`
+}
+
+type WorkspaceTransfer struct {
+	bun.BaseModel     `bun:"table:krun_workspace_transfers,alias:krun_workspace_transfers"`
+	TransferID        string    `bun:"transfer_id,pk"`
+	WorkspaceID       string    `bun:"workspace_id"`
+	SourceOrgID       string    `bun:"source_org_id"`
+	TargetOrgID       string    `bun:"target_org_id"`
+	WorkspaceRevision int       `bun:"workspace_revision"`
+	SourceRevision    int       `bun:"source_revision"`
+	TargetRevision    int       `bun:"target_revision"`
+	SourceApprover    string    `bun:"source_approver"`
+	TargetApprover    string    `bun:"target_approver"`
+	Status            string    `bun:"status"`
+	Revision          int       `bun:"revision"`
+	Digest            string    `bun:"digest"`
+	ExpiresAt         time.Time `bun:"expires_at"`
+}
+
+type PreviousKeyCredential struct {
+	bun.BaseModel `bun:"table:krun_previous_key_credentials,alias:krun_previous_key_credentials"`
+	Hash          string    `bun:"hash,pk"`
+	KeyID         string    `bun:"key_id"`
+	ExpiresAt     time.Time `bun:"expires_at"`
 }

@@ -59,13 +59,13 @@ export default {
 - **待同步**：已缓存的配置较旧；**未知成员**：连接或新鲜证明缺失；**拒绝应用**：当前会话拒绝配置。
 - 目标配置代次用于与服务端观测对照。只在成员清单已确认且无待同步、未知或拒绝成员时显示“当前成员已确认”。
 
-![发布可用与传播状态分别显示，未知成员仍计入总数](/images/workers-propagation-light.png)
+![发布可用与传播状态分别显示，未知成员仍计入总数](/docs/images/workers-propagation-light.png)
 
 深色与手机界面使用相同字段：
 
-![深色主题中的配置传播状态](/images/workers-propagation-dark.png)
+![深色主题中的配置传播状态](/docs/images/workers-propagation-dark.png)
 
-![手机界面中的配置传播状态](/images/workers-propagation-mobile.png)
+![手机界面中的配置传播状态](/docs/images/workers-propagation-mobile.png)
 
 控制面断连时，已加载路由、版本及依赖可继续服务，配置新鲜度会变为否。
 新站点、缺失依赖与到期凭据的续签仍可能失败；进程重启不保证离线恢复。

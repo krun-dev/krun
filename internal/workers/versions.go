@@ -55,7 +55,7 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 			return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Use build_id or artifact_id")
 		}
 		build, ok := st.Workers.Builds[in.Build]
-		if !ok || build.Worker != ref.Worker || build.Organization != ref.Organization {
+		if !ok || build.Worker != ref.Worker || build.Organization != ref.RuntimeNamespace() {
 			return nil, Read, domain.NotFound()
 		}
 		if build.State != "succeeded" {
@@ -64,20 +64,20 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 		artifactID = build.Artifact
 	}
 	artifact, ok := st.Workers.Artifacts[artifactID]
-	if !ok || artifact.Organization != ref.Organization || artifact.State != "finalized" {
+	if !ok || artifact.Organization != ref.RuntimeNamespace() || artifact.State != "finalized" {
 		return nil, Read, domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact unavailable")
 	}
 	// Only a build belonging to this worker or an existing version can authorize
 	// reusing an artifact. An organization-wide artifact ID is not a capability.
 	owned := false
 	for _, b := range st.Workers.Builds {
-		if b.Worker == ref.Worker && b.Organization == ref.Organization && b.Artifact == artifactID {
+		if b.Worker == ref.Worker && b.Organization == ref.RuntimeNamespace() && b.Artifact == artifactID {
 			owned = true
 			break
 		}
 	}
 	for _, v := range st.Workers.Versions {
-		if v.Worker == ref.Worker && v.Organization == ref.Organization && v.Artifact == artifactID {
+		if v.Worker == ref.Worker && v.Organization == ref.RuntimeNamespace() && v.Artifact == artifactID {
 			owned = true
 			break
 		}
@@ -85,7 +85,7 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 	if !owned {
 		return nil, Read, domain.NotFound()
 	}
-	version := SnapshotVersion(target.Organization, target.ID, ref.Environment, artifact, environment)
+	version := SnapshotVersion(workerAccount(target), target.ID, ref.Environment, artifact, environment)
 	version.Tag, version.Message = in.Tag, in.Message
 	version.CreatedBy = p.User.ID
 	version.CreatedByName = p.User.Name
@@ -132,7 +132,7 @@ func (s *Service) WorkerVersionList(ctx context.Context, st *domain.State, p aut
 	worker := s.WorkerView(st, target)
 	out := []domain.WorkerVersion{}
 	for _, v := range st.Workers.Versions {
-		if v.Organization != ref.Organization || v.Worker != ref.Worker || ref.Environment != "" && v.Environment != ref.Environment {
+		if v.Organization != ref.RuntimeNamespace() || v.Worker != ref.Worker || ref.Environment != "" && v.Environment != ref.Environment {
 			continue
 		}
 		if _, err := s.WorkerTarget(st, ref, v.Environment, "worker.version.read", p); err == nil {

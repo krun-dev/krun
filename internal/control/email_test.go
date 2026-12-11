@@ -21,7 +21,7 @@ import (
 )
 
 func emailTestConfig() appconfig.Config {
-	return appconfig.Config{Development: true, PublicURL: "http://127.0.0.1:8080", DB: "postgres://test-only/krun_test", SMTP: appconfig.SMTPConfig{Host: "127.0.0.1", Port: 2525, From: "krun@example.com", TLS: "none"}, Providers: []appconfig.ProviderConfig{{ID: "email", Source: "email-test", Type: "email", Name: "Email"}}}
+	return appconfig.Config{Development: true, PublicURL: "http://127.0.0.1:8080", DB: "postgres://test-only/krun_test", SMTP: appconfig.SMTPConfig{Host: "127.0.0.1", Port: 2525, From: "krun@example.com", TLS: "none"}, Providers: []appconfig.ProviderConfig{{ID: "email", Source: "email-test", Type: "email", Name: "Email", Registration: "jit"}}}
 }
 
 func emailTestServer(t *testing.T, store *Store) (*Server, *string) {

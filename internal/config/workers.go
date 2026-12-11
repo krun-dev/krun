@@ -1,6 +1,6 @@
 package config
 
-// Workers is opt-in: existing authentication deployments keep their current behavior.
+// WorkersConfig configures the build, serving and credential infrastructure.
 type WorkersConfig struct {
 	RuntimeConfig        WorkerRuntimeConfig      `json:"runtime_config"`
 	WorkerLogReceiver    *WorkerLogReceiverConfig `json:"worker_log_receiver,omitempty"`

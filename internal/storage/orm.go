@@ -71,6 +71,10 @@ type ormMutation interface {
 // INSERT ... ON CONFLICT DO NOTHING. Never hide it behind an ORM Save/upsert.
 func ormCAS(ctx context.Context, message string, query ormMutation) error {
 	result, err := query.Exec(ctx)
+	return ormCASResult(result, err, message)
+}
+
+func ormCASResult(result sql.Result, err error, message string) error {
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

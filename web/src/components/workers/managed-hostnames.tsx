@@ -356,12 +356,22 @@ function matchLabel(match: Route["match"]) {
   return match === "exact" ? t("精确路径") : t("路径段前缀");
 }
 
-export function ManagedHostnames({ base }: { base: string }) {
+export function ManagedHostnames({
+  base,
+  resourceID,
+  creation,
+  allowCreate = true,
+}: {
+  base: string;
+  resourceID?: string;
+  creation?: { workspaceName: string; close: () => void };
+  allowCreate?: boolean;
+}) {
   const path = base + "/domains";
   const [catalog, setCatalog] = useState<Catalog>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [editor, setEditor] = useState<Hostname | "new" | null>(null);
+  const [editor, setEditor] = useState<Hostname | "new" | null>(creation ? "new" : null);
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -379,6 +389,10 @@ export function ManagedHostnames({ base }: { base: string }) {
     setRevision((value) => value + 1);
   }
 
+  const visible = resourceID
+    ? catalog?.items.filter(({ host }) => host === resourceID)
+    : catalog?.items;
+
   return (
     <>
       <PageHeader
@@ -389,7 +403,7 @@ export function ManagedHostnames({ base }: { base: string }) {
         <CardContent className="grid gap-4 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h2 className="font-semibold">{t("应用域名列表")}</h2>
-            {catalog?.can_manage && catalog.suffixes.length > 0 ? (
+            {allowCreate && !resourceID && catalog?.can_manage && catalog.suffixes.length > 0 ? (
               <Button onClick={() => setEditor("new")}>
                 <Plus size={16} />
                 {t("申请域名")}
@@ -420,14 +434,16 @@ export function ManagedHostnames({ base }: { base: string }) {
             </div>
           ) : !catalog ? (
             <Loading />
-          ) : catalog.items.length === 0 ? (
+          ) : !visible?.length ? (
             <p className="text-sm text-muted-foreground">
-              {catalog.suffixes.length
-                ? t("还没有应用域名。")
-                : t("平台尚未开放可申请的域名后缀。")}
+              {resourceID
+                ? t("资源不存在或无权访问。")
+                : catalog.suffixes.length
+                  ? t("还没有应用域名。")
+                  : t("平台尚未开放可申请的域名后缀。")}
             </p>
           ) : (
-            catalog.items.map((item) => (
+            visible.map((item) => (
               <HostnameCard
                 key={item.host}
                 item={item}
@@ -436,15 +452,25 @@ export function ManagedHostnames({ base }: { base: string }) {
             ))
           )}
         </CardContent>
-        {editor && catalog ? (
+        {editor &&
+        catalog &&
+        (editor !== "new" || (catalog.can_manage && catalog.suffixes.length > 0)) ? (
           <HostnameEditor
             path={path}
             item={editor === "new" ? undefined : editor}
             suffixes={catalog.suffixes}
             origins={catalog.origins || []}
-            close={() => setEditor(null)}
+            workspaceName={creation?.workspaceName}
+            close={() => {
+              setEditor(null);
+              creation?.close();
+            }}
             saved={(retired) => {
               setEditor(null);
+              if (creation) {
+                creation.close();
+                return;
+              }
               setNotice(
                 retired ? t("域名已退役，路由正在撤除。") : t("配置已保存，路由正在同步。"),
               );
@@ -473,6 +499,7 @@ function HostnameEditor({
   suffixes,
   origins,
   workerScope,
+  workspaceName,
   close,
   saved,
 }: {
@@ -481,6 +508,7 @@ function HostnameEditor({
   suffixes: Suffix[];
   origins: Origin[];
   workerScope?: WorkerRouteScope;
+  workspaceName?: string;
   close: () => void;
   saved: (retired: boolean) => void;
 }) {
@@ -574,6 +602,11 @@ function HostnameEditor({
                 ? t("精确路径优先，其次匹配最长的路径段前缀。")
                 : t("申请后可在域名详情配置路由。")}
           </DialogDescription>
+          {workspaceName && (
+            <p className="text-sm">
+              {t("所属工作空间：{{workspace}}", { workspace: workspaceName })}
+            </p>
+          )}
         </DialogHeader>
         <form
           className="grid gap-4"

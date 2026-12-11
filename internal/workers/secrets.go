@@ -142,7 +142,7 @@ func DecryptWorkerSecret(config *appconfig.WorkersConfig, encrypted domain.Encry
 }
 
 func (s *Service) stageWorkerSecret(st *domain.State, target authorization.Target, environment, name, actor, value string) (string, error) {
-	encrypted, err := EncryptWorkerSecret(s.Config.Workers, target.Organization, target.ID, environment, name, actor, value)
+	encrypted, err := EncryptWorkerSecret(s.Config.Workers, workerAccount(target), target.ID, environment, name, actor, value)
 	if err != nil {
 		return "", domain.Unavailable("WORKER_SECRETS_NOT_CONFIGURED", "Worker secret encryption is not configured")
 	}
@@ -283,7 +283,7 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 	if !ok {
 		return nil, Read, domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact unavailable")
 	}
-	version := SnapshotVersion(target.Organization, target.ID, environment, artifact, current)
+	version := SnapshotVersion(workerAccount(target), target.ID, environment, artifact, current)
 	version.CreatedBy = p.User.ID
 	version.CreatedByName = p.User.Name
 	st.Workers.Versions[version.ID] = version
@@ -293,7 +293,7 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 	}
 	return queueWorkerDeployment(st, p, domain.WorkerOperation{
 		Kind:             "secret",
-		Organization:     target.Organization,
+		Organization:     workerAccount(target),
 		Worker:           target.ID,
 		Environment:      environment,
 		Version:          version.ID,

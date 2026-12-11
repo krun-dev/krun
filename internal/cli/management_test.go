@@ -32,6 +32,26 @@ func TestManagementRoutes(t *testing.T) {
 			body:   `{"name":"Team","short_name":"team"}`,
 		},
 		{
+			name:   "invite Workspace collaborator",
+			args:   []string{"workspace", "invite", "--org", "team", "--workspace", "ws-orders", "--user", "user-a", "--role", "viewer"},
+			method: http.MethodPost,
+			path:   "/api/v1/orgs/team/workspaces/ws-orders/invitations",
+			body:   `{"user_id":"user-a","role":"viewer"}`,
+		},
+		{
+			name:   "list models within Workspace",
+			args:   []string{"models", "list", "--org", "team", "--workspace", "ws-orders"},
+			method: http.MethodGet,
+			path:   "/api/v1/orgs/team/workspaces/ws-orders/models",
+		},
+		{
+			name:   "issue personal key without a Workspace",
+			args:   []string{"personal-keys", "create", "--name", "CLI", "--expires", "1h"},
+			method: http.MethodPost,
+			path:   "/api/v1/me/api-keys",
+			body:   `{"name":"CLI","expires_in":3600}`,
+		},
+		{
 			name:   "remove member with escaped ID",
 			args:   []string{"members", "remove", "--org", "team", "--user", "user/a"},
 			method: http.MethodDelete,

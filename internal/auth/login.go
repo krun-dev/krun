@@ -18,6 +18,7 @@ type Service struct {
 	SourceEnabled func(string) bool
 }
 type LoginInput struct {
+	OIDCDirectoryRevision                                  *domain.OIDCDirectoryRevision
 	Provider                                               appconfig.ProviderConfig
 	Identity                                               domain.ExternalIdentity
 	BrowserHash                                            string
@@ -28,7 +29,11 @@ type LoginInput struct {
 func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 	id := in.Identity
 
-	ctx = context.WithValue(ctx, storage.LoginScopeKey{}, storage.LoginScope{Source: in.Provider.Source, Subject: id.Subject})
+	scope := storage.LoginScope{Source: in.Provider.Source, Subject: id.Subject}
+	if c := in.Provider.Directory; c != nil && id.Directory != nil {
+		scope.Directory, scope.OrganizationID, scope.WorkspaceID = c.Namespace, c.Organization.FixedID, c.Workspace.FixedID
+	}
+	ctx = context.WithValue(ctx, storage.LoginScopeKey{}, scope)
 
 	at := time.Now().UTC()
 	session := domain.Session{Hash: securetoken.Digest(in.SessionToken), CSRF: securetoken.Random(), Created: at, Seen: at, Absolute: at.Add(8 * time.Hour)}
@@ -54,14 +59,32 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 				return domain.Problem(403, "USER_DISABLED", "User disabled")
 			}
 			user.Name = id.Name
+			user.ExternalID = id.ExternalID
 			user.Email = id.Email
 			user.EmailVerified = id.EmailVerified
 			st.Users[user.ID] = user
+			if c := in.Provider.Directory; c != nil {
+				if id.Directory == nil {
+					if c.Required {
+						return domain.Invalid("DIRECTORY_CLAIM_REQUIRED", "Directory claims are required")
+					}
+				} else {
+					staged, err := domain.CloneState(st)
+					if err != nil {
+						return err
+					}
+					if err = syncDirectory(staged, user, *c, *id.Directory, at); err == nil {
+						*st = *staged
+					} else if c.Required {
+						return err
+					}
+				}
+			}
 			st.Revision++
 			session.User = user.ID
 			session.AuthVersion = user.AuthVersion
 			oldSessionHash := in.OldSessionHash
-			st.PendingLogin = &domain.LoginCommit{Session: session, DeleteSessionHash: oldSessionHash, BrowserHash: in.BrowserHash, ExpectedGeneration: in.ExpectedGeneration, EmailChallengeHash: in.ChallengeHash}
+			st.PendingLogin = &domain.LoginCommit{OIDCDirectoryRevision: in.OIDCDirectoryRevision, Session: session, DeleteSessionHash: oldSessionHash, BrowserHash: in.BrowserHash, ExpectedGeneration: in.ExpectedGeneration, EmailChallengeHash: in.ChallengeHash}
 			audit.Record(st, authorization.Principal{User: user, Kind: "session"}, in.RequestID, "auth.login", user.ID, true)
 			return nil
 		})

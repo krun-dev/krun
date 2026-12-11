@@ -2,6 +2,7 @@ package cfcompat
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/krun-dev/krun/internal/authorization"
@@ -25,7 +26,7 @@ func zoneID(org, suffix string) string {
 
 func (s *Server) hostnameZones(st *domain.State, p authorization.Principal, r *http.Request) ([]hostnameZone, error) {
 	filter := r.URL.Query().Get("account.id")
-	if account := r.PathValue("org"); account != "" {
+	if account := accountID(r); account != "" {
 		filter = account
 	} else if filter != "" {
 		// Wrangler accepts either an organization ID or its short name as
@@ -35,24 +36,24 @@ func (s *Server) hostnameZones(st *domain.State, p authorization.Principal, r *h
 		if err := s.ResolveAccount(lookup); err != nil {
 			return nil, err
 		}
-		filter = lookup.PathValue("org")
+		filter = accountID(lookup)
 	}
 	name := strings.ToLower(r.URL.Query().Get("name"))
 	out := []hostnameZone{}
-	for _, org := range st.Organizations {
-		if filter != "" && filter != org.ID {
-			continue
+	include := func(kind, id, label string) error {
+		if filter != "" && filter != id {
+			return nil
 		}
-		target, err := authorization.Resolve(st, "organization", org.ID, "global")
+		target, err := authorization.Resolve(st, kind, id, "global")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		read, err := authorization.Authorize(st, p, "worker.hostname.read", target)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !read.Allowed {
-			continue
+			return nil
 		}
 		for _, suffix := range s.Config.Workers.Domains {
 			if name != "" && name != suffix.Domain {
@@ -61,9 +62,21 @@ func (s *Server) hostnameZones(st *domain.State, p authorization.Principal, r *h
 			if !suffix.Allows(config.WorkerDomainCustom) && !suffix.Allows(config.WorkerDomainApplication) && r.PathValue("zone") == "" {
 				continue
 			}
-			out = append(out, hostnameZone{zoneID(org.ID, suffix.ID), suffix.Domain, "active", map[string]string{"id": org.ID, "name": org.Name}, suffix})
+			out = append(out, hostnameZone{zoneID(id, suffix.ID), suffix.Domain, "active", map[string]string{"id": id, "name": label}, suffix})
+		}
+		return nil
+	}
+	for _, workspace := range st.Workspaces {
+		if err := include("workspace", workspace.ID, workspace.Name); err != nil {
+			return nil, err
 		}
 	}
+	for _, org := range st.Organizations {
+		if err := include("organization", org.ID, org.Name); err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(out, func(a, b hostnameZone) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
 }
 
@@ -79,7 +92,13 @@ func (s *Server) cfHostnameZone(st *domain.State, p authorization.Principal, r *
 	}
 	for _, zone := range zones {
 		if zone.ID == r.PathValue("zone") {
-			r.SetPathValue("org", zone.Account["id"])
+			account := zone.Account["id"]
+			if workspace, ok := st.Workspaces[account]; ok {
+				r.SetPathValue("org", workspace.Organization)
+				r.SetPathValue("workspace", workspace.ID)
+			} else {
+				r.SetPathValue("org", account)
+			}
 			return zone, nil
 		}
 	}
@@ -92,17 +111,22 @@ func (s *Server) cfGetHostnameZone(st *domain.State, p authorization.Principal, 
 }
 
 func (s *Server) withHostnameTargets(r *http.Request, p authorization.Principal, fn func(*domain.State) (any, int, error)) (any, int, error) {
+	ctx, err := s.Store.WorkspaceWriteContext(r.Context(), r.PathValue("workspace"), r.PathValue("org"))
+	if err != nil {
+		return nil, 0, err
+	}
+	*r = *r.WithContext(ctx)
 	key := ""
 	if p.Key != nil {
 		key = p.Key.ID
 	}
-	ctx := storage.WithReadScope(r.Context(), storage.ReadScope{
-		User: p.User.ID, Key: key, Organization: r.PathValue("org"), Kind: "worker",
+	ctx = storage.WithReadScope(ctx, storage.ReadScope{
+		User: p.User.ID, Key: key, Organization: r.PathValue("org"), Workspace: r.PathValue("workspace"), Kind: "worker",
 		Summary: true, WorkerHostnameTargets: true,
 	})
 	var out any
 	var status int
-	err := s.Store.Mutate(ctx, storage.PartitionAll, 0, func(st *domain.State) error {
+	err = s.Store.Mutate(ctx, storage.PartitionAll, 0, func(st *domain.State) error {
 		var err error
 		out, status, err = fn(st)
 		return err

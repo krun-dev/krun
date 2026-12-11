@@ -52,7 +52,7 @@ type deferred struct {
 func (d deferred) Run(ctx context.Context) (any, int, error) { return d.run(ctx) }
 
 func workerRef(r *http.Request) workerapp.WorkerRef {
-	ref := workerapp.WorkerRef{Organization: r.PathValue("org"), Worker: r.PathValue("resource"), Environment: r.PathValue("environment")}
+	ref := workerapp.WorkerRef{Organization: r.PathValue("org"), Workspace: r.PathValue("workspace"), Worker: r.PathValue("resource"), Environment: r.PathValue("environment")}
 	for _, name := range []string{"build", "operation", "artifact", "version", "secret"} {
 		if id := r.PathValue(name); id != "" {
 			ref.Item = id
@@ -78,14 +78,21 @@ type Server struct {
 	ResolveAccount     func(*http.Request) error
 	ScopedRequest      func(*http.Request, Credentials) (*http.Request, error)
 	ProtectedPrincipal func(*domain.State, Credentials, *http.Request, bool) (authorization.Principal, error)
+	ProtectedIAM       func(bool, Endpoint) http.HandlerFunc
 	ProtectedWorkers   func(bool, int64, Endpoint) http.HandlerFunc
 	Require            func(*domain.State, authorization.Principal, *http.Request, string, authorization.Target) error
 	WorkerTarget       func(*domain.State, *http.Request, string, string, authorization.Principal) (authorization.Target, error)
 	OrgTarget          func(*domain.State, *http.Request) (authorization.Target, error)
 	ResourceTarget     func(*domain.State, *http.Request) (authorization.Target, error)
-	OrgList            Endpoint
 	CheckRateLimit     func(*http.Request) error
 
 	JSON       func(http.ResponseWriter, int, any)
 	WriteError func(http.ResponseWriter, *http.Request, error)
+}
+
+func accountID(r *http.Request) string {
+	if workspace := r.PathValue("workspace"); workspace != "" {
+		return workspace
+	}
+	return r.PathValue("org")
 }

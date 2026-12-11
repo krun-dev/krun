@@ -11,9 +11,10 @@ import (
 )
 
 func (s Service) Resources(st *domain.State, p authorization.Principal, t authorization.Target, kind string) ([]domain.Resource, error) {
+	org := resourceOrganization(t)
 	out := []domain.Resource{}
 	for _, res := range st.Resources {
-		if res.Organization != t.ID || res.Kind != kind {
+		if res.Organization != org || res.Workspace != t.Workspace || res.Kind != kind {
 			continue
 		}
 		target, _ := authorization.Resolve(st, kind, res.ID, "global")
@@ -67,8 +68,9 @@ func (s Service) createResource(st *domain.State, t authorization.Target, kind, 
 			return domain.Resource{}, domain.Invalid("LOCATOR_INVALID", "Choose a different Worker locator")
 		}
 	}
+	org := resourceOrganization(t)
 	for _, existing := range st.Resources {
-		if existing.Organization == t.ID && existing.Kind == kind && existing.Locator == locator {
+		if existing.Organization == org && existing.Workspace == t.Workspace && existing.Kind == kind && existing.Locator == locator {
 			return domain.Resource{}, domain.Conflict("LOCATOR_CONFLICT", "Resource locator already exists")
 		}
 	}
@@ -77,11 +79,13 @@ func (s Service) createResource(st *domain.State, t authorization.Target, kind, 
 		Kind:         kind,
 		Name:         name,
 		Locator:      locator,
-		Organization: t.ID,
+		Organization: org,
+		Workspace:    t.Workspace,
 		Revision:     1,
 		Created:      time.Now().UTC().Truncate(time.Microsecond),
 	}
 	st.Resources[res.ID] = res
+	touchWorkspace(st, res.Workspace)
 	st.Revision++
 	return res, nil
 }
@@ -106,6 +110,7 @@ func (s Service) UpdateResource(st *domain.State, t authorization.Target, in Rev
 
 func (s Service) DeleteResource(st *domain.State, t authorization.Target) error {
 	delete(st.Resources, t.ID)
+	touchWorkspace(st, t.Workspace)
 	deletedGroups := map[string]bool{}
 	for id, group := range st.Groups {
 		if group.ScopeKind == t.Kind && group.ScopeID == t.ID {
@@ -120,4 +125,11 @@ func (s Service) DeleteResource(st *domain.State, t authorization.Target) error 
 	}
 	st.Revision++
 	return nil
+}
+
+func resourceOrganization(t authorization.Target) string {
+	if t.Kind == "organization" {
+		return t.ID
+	}
+	return t.Organization
 }

@@ -95,3 +95,27 @@ test("mobile navigation and markdown actions are available", async ({ browser })
   await expect(page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true })).toBeVisible();
   await context.close();
 });
+
+test("Worker guide screenshots load in the document and in the image preview", async ({ page }) => {
+  await page.goto("/docs/guides/component-workers.html");
+  const screenshots = page.locator(".sl-markdown-content img");
+  await expect(screenshots.first()).toBeAttached();
+  const preview = page.getByRole("dialog", { name: "图片预览" });
+  for (const screenshot of await screenshots.all()) {
+    await screenshot.scrollIntoViewIfNeeded();
+    const width = await screenshot.evaluate(async (image) => {
+      await image.decode();
+      return image.naturalWidth;
+    });
+    expect(width).toBeGreaterThan(0);
+    await screenshot.click();
+    await expect(preview).toBeVisible();
+    const previewWidth = await preview.locator("img").evaluate(async (image) => {
+      await image.decode();
+      return image.naturalWidth;
+    });
+    expect(previewWidth).toBeGreaterThan(0);
+    await preview.getByRole("button", { name: "关闭图片预览" }).click();
+    await expect(preview).toBeHidden();
+  }
+});

@@ -113,7 +113,7 @@ func (s *Service) WorkerManagedHostnames(ctx context.Context, st *domain.State, 
 	}
 	// Read bindings after the options so a stale empty selection cannot carry
 	// a revision newer than an intervening route added to this Worker.
-	bindings, err := s.Store.WorkerManagedHostnames(ctx, target.Organization, target.ID)
+	bindings, err := s.Store.WorkerManagedHostnames(ctx, workerAccount(target), target.ID)
 	if err != nil {
 		return nil, Read, err
 	}
@@ -240,7 +240,7 @@ func (s *Service) replaceApplicationRoutes(ctx context.Context, st *domain.State
 	}
 	for _, old := range item.Routes {
 		resource, exists := st.Resources[old.Worker]
-		if !exists || resource.Kind != "worker" || resource.Organization != item.Organization {
+		if !exists || resource.Kind != "worker" || resourceAccount(resource) != item.Organization {
 			continue
 		}
 		// Updating a route target or removing a route changes the old
@@ -249,7 +249,7 @@ func (s *Service) replaceApplicationRoutes(ctx context.Context, st *domain.State
 		if !slices.ContainsFunc(normalized, func(rule domain.ManagedHostnameRoute) bool {
 			return rule.Match == old.Match && rule.Path == old.Path && rule.Worker == old.Worker
 		}) {
-			ref := WorkerRef{Organization: item.Organization, Worker: old.Worker}
+			ref := WorkerRef{Organization: resource.Organization, Workspace: resource.Workspace, Worker: old.Worker}
 			if _, err := s.WorkerTarget(st, ref, appconfig.WorkerBaseline, "worker.update", p); err != nil {
 				return err
 			}
@@ -439,7 +439,11 @@ func (s *Service) ValidateManagedHostnameRoutes(ctx context.Context, st *domain.
 }
 
 func (s *Service) resolveManagedTarget(ctx context.Context, st *domain.State, p authorization.Principal, org, worker string) (authorization.Target, error) {
-	id, err := s.Store.ResourceID(ctx, org, "worker", worker, true)
+	ref := WorkerRef{Organization: org}
+	if w, ok := st.Workspaces[org]; ok {
+		ref.Organization, ref.Workspace = w.Organization, w.ID
+	}
+	id, err := s.Store.ScopedResourceID(ctx, ref.Organization, ref.Workspace, "worker", worker, true)
 	var apiErr *domain.APIError
 	if errors.As(err, &apiErr) && apiErr.Kind == domain.ErrorNotFound {
 		return authorization.Target{}, domain.Invalid("HOSTNAME_TARGET_INVALID", "Choose a Worker in this organization")
@@ -447,7 +451,8 @@ func (s *Service) resolveManagedTarget(ctx context.Context, st *domain.State, p 
 	if err != nil {
 		return authorization.Target{}, err
 	}
-	return s.WorkerTarget(st, WorkerRef{Organization: org, Worker: id}, appconfig.WorkerBaseline, "worker.update", p)
+	ref.Worker = id
+	return s.WorkerTarget(st, ref, appconfig.WorkerBaseline, "worker.update", p)
 }
 
 // Gateway API allows at most sixteen rules, including the no-match response.
@@ -465,4 +470,11 @@ func PrepareGatewayHostname(item *domain.ManagedHostname) error {
 		return domain.Invalid("HOSTNAME_ROUTE_INVALID", "A gateway hostname exceeds the HTTPRoute rule limit")
 	}
 	return nil
+}
+
+func resourceAccount(r domain.Resource) string {
+	if r.Workspace != "" {
+		return r.Workspace
+	}
+	return r.Organization
 }

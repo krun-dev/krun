@@ -16,6 +16,9 @@ func (s *Store) StartUploadedBuild(ctx context.Context, b domain.WorkerBuild, ac
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err = guardWorkspaceWrite(ctx, tx); err != nil {
+		return err
+	}
 	result, err := tx.orm.NewUpdate().Model((*models.Worker)(nil)).Set("active_build_count = active_build_count + 1").Where("worker_id = ?", b.Worker).Where("org_id = ?", b.Organization).Where("active_build_count < ?", WorkerActiveBuildLimit).Exec(ctx)
 	if err != nil {
 		return err

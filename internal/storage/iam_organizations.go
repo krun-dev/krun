@@ -9,15 +9,15 @@ import (
 func writeOrganizations(ctx context.Context, tx ormTransaction, before, after map[string]domain.Organization) error {
 	for id, organization := range after {
 		previous, existed := before[id]
-		if existed && previous.Name == organization.Name && previous.Revision == organization.Revision && sameStrings(previous.Sources, organization.Sources) {
+		if existed && previous.Name == organization.Name && previous.Revision == organization.Revision && previous.Admission == organization.Admission && sameStrings(previous.Sources, organization.Sources) {
 			continue
 		}
-		row := models.Organization{OrgID: id, ShortName: organization.ShortName, Name: organization.Name, Revision: organization.Revision}
+		row := models.Organization{OrgID: id, ShortName: organization.ShortName, Name: organization.Name, Revision: organization.Revision, RequireOrgMembership: organization.Admission.RequireOrgMembership, DisablePersonalKeys: organization.Admission.DisablePersonalKeys, DisableMachineKeys: organization.Admission.DisableMachineKeys}
 		if !existed {
-			if err := insertLocator(ctx, "Organization short name already exists", tx.orm.NewInsert().Model(&row).Column("org_id", "short_name", "name", "revision").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
+			if err := insertLocator(ctx, "Organization short name already exists", tx.orm.NewInsert().Model(&row).Column("org_id", "short_name", "name", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
 				return err
 			}
-		} else if err := ormCAS(ctx, "Organization changed", tx.orm.NewUpdate().Model(&row).Column("name", "revision").WherePK().Where("revision = ?", previous.Revision)); err != nil {
+		} else if err := ormCAS(ctx, "Organization changed", tx.orm.NewUpdate().Model(&row).Column("name", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").WherePK().Where("revision = ?", previous.Revision)); err != nil {
 			return err
 		}
 		if !existed || !sameStrings(previous.Sources, organization.Sources) {
