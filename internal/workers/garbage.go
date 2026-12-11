@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -143,40 +141,6 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 		failures = append(failures, err)
 	}
 
-	_, floor, err := w.Service.Store.ConfigState(ctx)
-	if err != nil {
-		failures = append(failures, err)
-	} else {
-		position, e := w.Service.Store.ConfigPosition(ctx)
-		if e != nil {
-			return e
-		}
-		protected := map[string]bool{}
-		checkpoints, e := w.Service.Store.PublishedConfigCheckpoints(ctx)
-		if e != nil {
-			return e
-		}
-		for _, checkpoint := range checkpoints {
-			protected[WorkerPoolConfigPrefix(checkpoint.Pool, position.Epoch)+"shards/"+checkpoint.Shard+"/"+strconv.FormatInt(checkpoint.PublishedRevision, 10)+".json.gz"] = true
-		}
-		if err := w.RemoveWorkerObjects(ctx, WorkerConfigPoolsDir, func(key string, modified time.Time) bool {
-			parts := strings.SplitN(strings.TrimPrefix(key, WorkerConfigPoolsDir), "/", 4)
-			if len(parts) < 4 || parts[1] != "epochs" || parts[2] != position.Epoch {
-				return !modified.IsZero() && modified.Before(time.Now().UTC().Add(-storage.WorkerUploadRetain))
-			}
-			if protected[key] {
-				return false
-			}
-			if !strings.Contains(key, "/shards/") {
-				return false
-			}
-			name := strings.TrimSuffix(path.Base(key), ".json.gz")
-			revision, parseErr := strconv.ParseInt(name, 10, 64)
-			return parseErr == nil && revision < floor
-		}); err != nil {
-			failures = append(failures, err)
-		}
-	}
 	return errors.Join(failures...)
 }
 

@@ -31,7 +31,7 @@ func (s *Store) RedeemOrganizationInvitation(ctx context.Context, in domain.Orga
 	if !validUser {
 		return false, invitationConflict()
 	}
-	redemption := models.OrgInvitationRedemption{InvitationID: in.ID, UserID: user.ID, JoinedAt: now()}
+	redemption := models.OrgInvitationRedemption{InvitationID: in.ID, UserID: user.ID}
 	result, err := tx.orm.NewInsert().Model(&redemption).On("CONFLICT DO NOTHING").Returning("NULL").Exec(ctx)
 	if err != nil {
 		return false, err

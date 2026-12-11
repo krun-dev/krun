@@ -8,7 +8,7 @@ import (
 )
 
 func TestReservedBindingNamesRejected(t *testing.T) {
-	for _, name := range []string{"STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY", "STORAGE_REGION", "STATIC_DOMAINS"} {
+	for _, name := range []string{"POOL_COORDINATOR", "PLATFORM", "STATIC_DOMAINS"} {
 		t.Run(name, func(t *testing.T) {
 			environments := map[string]domain.WorkerEnvironment{
 				"r2": {R2Bindings: map[string]domain.WorkerR2Binding{

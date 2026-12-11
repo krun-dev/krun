@@ -265,7 +265,6 @@ type WorkerOperation struct {
 	Version            string       `json:"version_id"`
 	ExpectedRevision   int          `json:"expected_revision"`
 	ConfigRevision     int          `json:"configuration_revision"`
-	EdgeRevision       int          `json:"edge_revision,omitempty"`
 	DeploymentRevision int          `json:"deployment_revision,omitempty"`
 	Error              string       `json:"error,omitempty"`
 	Steps              []WorkerStep `json:"steps"`
@@ -286,15 +285,6 @@ type WorkerHistory struct {
 type WorkerIdempotency struct {
 	Digest string
 	ID     string
-}
-
-type WorkerAck struct {
-	Pod      string    `json:"pod"`
-	UID      string    `json:"pod_uid"`
-	Pool     string    `json:"pool"`
-	Epoch    string    `json:"config_epoch"`
-	Revision int       `json:"revision"`
-	Time     time.Time `json:"time"`
 }
 
 type WorkerState struct {

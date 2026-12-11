@@ -9,9 +9,8 @@ import (
 
 type AssetObject struct {
 	bun.BaseModel `bun:"table:worker_asset_objects,alias:worker_asset_objects"`
-	ObjectKey     string    `bun:"object_key,pk"`
-	ArtifactID    string    `bun:"artifact_id"`
-	CreatedAt     time.Time `bun:"created_at"`
+	ObjectKey     string `bun:"object_key,pk"`
+	ArtifactID    string `bun:"artifact_id"`
 }
 
 type RetentionScope struct {
@@ -20,22 +19,12 @@ type RetentionScope struct {
 	Generation    int64  `bun:"generation"`
 }
 
-type RuntimeAck struct {
-	bun.BaseModel `bun:"table:worker_runtime_acks,alias:worker_runtime_acks"`
-	PodUID        string    `bun:"pod_uid,pk"`
-	ConfigEpoch   string    `bun:"config_epoch,pk"`
-	Pool          string    `bun:"pool"`
-	Revision      int64     `bun:"revision"`
-	UpdatedAt     time.Time `bun:"updated_at"`
-}
-
 type RuntimeGeneration struct {
 	bun.BaseModel `bun:"table:worker_runtime_generations,alias:worker_runtime_generations"`
 	Kind          string     `bun:"kind,pk"`
 	ResourceID    string     `bun:"resource_id,pk"`
 	Incarnation   string     `bun:"incarnation"`
 	Generation    int64      `bun:"generation"`
-	ChangedAt     time.Time  `bun:"changed_at"`
 	DeletedAt     *time.Time `bun:"deleted_at"`
 }
 

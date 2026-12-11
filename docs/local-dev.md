@@ -63,7 +63,6 @@ make dev-down
 - `artifact_storage.runtime_endpoint` 是 runtime 下载制品和静态文件所见的地址。本地 MinIO 使用
   `http://<minio-host>:9000`；该开发机地址由 `dev-runtime-config.sh` 同时加入 workerd
   `restrictPeers` allowlist 和 NetworkPolicy。不能使用 runtime 自己的 `127.0.0.1`。
-- `artifact_storage.config_base_url` 可省略，由 runtime endpoint、寻址方式、桶和前缀生成；不能指向控制面的 loopback 地址。
 
 ## S3 兼容对象存储
 
@@ -123,7 +122,7 @@ KRUN_DEV_CLUSTER=<kind-cluster>
 KRUN_DEV_RUNTIME_IMAGE=krun-worker-runtime:dev
 ```
 
-`.data/dev.yaml` 中的 `artifact_storage.runtime_endpoint` 和 `artifact_storage.config_base_url` 可以直接引用
+`.data/dev.yaml` 中的 `artifact_storage.runtime_endpoint` 可以直接引用
 `${KRUN_DEV_MINIO_HOST}`；`dev-server.sh` 同样会先读取 `dev.env`，避免同一地址在两份
 gitignored 配置中漂移。
 
@@ -148,8 +147,7 @@ MinIO 由开发者在本机独立启动，凭据只放 `.data/dev.yaml`；`dev-u
 重建库必须先停止后端，并由开发者明确确认清空范围。初始化只创建当前 schema，
 不会导入旧数据。重新登录后，对该本地用户重新执行一次 bootstrap。
 
-新库初始化时生成新配置代次。复用原来的制品存储 prefix 时，新 checkpoint 发布到
-`config/pools/<pool>/epochs/<epoch>/`，可以保留不可变制品和业务对象。若从备份还原已有库，
+新库初始化时生成新配置代次。复用原来的制品存储 prefix 时，可以保留不可变制品和业务对象。若从备份还原已有库，
 按[备份恢复步骤](../deploy/production/README.md#失败回滚与备份恢复)在启动前轮换恢复库的代次。
 确认 serving 管理端 `/ready` 返回 200，并核对 `config_epoch`。
 
@@ -225,11 +223,10 @@ curl -o /dev/null -w '%{http_code}\n' -H "Host: $INTERNAL_WORKER_HOST" "http://$
 执行 `dev-runtime-config.sh` 后，kind runtime 指向开发机：
 
 - `platform` 地址：`<control-host>:9001`（开发机控制面的 internal listener）。
-- `CONFIG_BASE`：`http://<minio-host>:9000/<bucket>/config/pools/default`。
 - `storage` network allow：`<minio-host>/32`、`<control-host>/32`。
 - 启用 NetworkPolicy 管理时，检查策略允许 runtime 到上述地址的 9000/9001，以及本地管理隧道访问 8083。
 
-如果开发机 IP 变了，需要同步改 runtime ConfigMap 里的 `<control-host>`、`CONFIG_BASE` 的 MinIO 地址（如果 MinIO 主机也变了）以及已启用的 NetworkPolicy，然后重启 runtime。
+如果开发机 IP 变了，需要同步改 runtime ConfigMap 里的 配置订阅地址和已启用的 NetworkPolicy，并同步更新主配置中的对象端点，然后重启 runtime。
 
 ## 构建与发布流程
 

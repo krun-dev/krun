@@ -20,7 +20,7 @@ RUN npm ci --ignore-scripts --omit=dev \
          arm64) cp node_modules/@cloudflare/workerd-linux-arm64/bin/workerd node_modules/workerd/bin/workerd ;; \
          *) echo "Unsupported workerd architecture" >&2; exit 1 ;; \
        esac
-COPY entry.js assets.js storage.js cache.js service.js dev-log-receiver.js ./
+COPY entry.js assets.js cache.js service.js dev-log-receiver.js ./
 COPY storage ./storage
 ENV WORKERD_EXPERIMENTAL_CPU_METRICS=1
 ENV WORKERD_EXPERIMENTAL_MEMORY_METRICS=1

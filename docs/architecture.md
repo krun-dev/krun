@@ -10,7 +10,7 @@
 | `internal/authorization` | Cedar 编译和评估、用户与 Key 权限交集、策略校验、目标解析和只读请求缓存 |
 | `internal/workers` | Worker、资源池放置、构建、环境、发布、回滚、密钥、制品生命周期、配置投影和后台收敛 |
 | `internal/repository` | 仓库配置、用户连接、OAuth 状态消费、凭据刷新租约与提交 |
-| `internal/runtimeconfig` | Runtime 资源图缓存与主库复核、v1 兼容 feed、制品和资产描述、密钥交付与路由查询 |
+| `internal/runtimeconfig` | Runtime 资源图缓存与主库复核、制品和资产描述、密钥交付与路由查询 |
 | `internal/audit` | 审计记录、范围过滤、稳定游标和分页 |
 | `internal/artifact` | 制品 manifest、归档、源码路径、资产和 Wrangler 配置校验 |
 | `internal/config` | 唯一应用配置的加载、默认值、校验和部署目录解析 |

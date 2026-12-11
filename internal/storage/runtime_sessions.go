@@ -108,13 +108,6 @@ func (s *Store) RuntimePropagation(ctx context.Context, pool, worker, environmen
 	return out, nil
 }
 
-// LegacyRuntimeActive bounds compatibility publishing to a rolling upgrade.
-func (s *Store) LegacyRuntimeActive(ctx context.Context) (bool, error) {
-	var active bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM worker_runtime_acks WHERE updated_at>now()-interval '15 seconds')`).Scan(&active)
-	return active, err
-}
-
 func (s *Store) PruneRuntimeResourceAcks(ctx context.Context, pod, session string, refs []domain.ResourceRef) error {
 	keys := make([]string, 0, len(refs))
 	for _, ref := range refs {

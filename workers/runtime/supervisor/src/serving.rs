@@ -29,7 +29,6 @@ const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 pub struct Settings {
     pub compute_hosts: HashSet<String>,
     pub management_token: String,
-    pub last_ack_grant: Mutex<Option<(Cursor, Instant)>>,
     pub cold: ColdLoads,
 }
 
@@ -46,12 +45,6 @@ impl ColdLoads {
             .unwrap()
             .retain(|_, (owner, _, _)| owner != slot);
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Cursor {
-    epoch: String,
-    revision: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -193,26 +186,16 @@ fn chunk_body(mut input: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn cursor(response: &LocalResponse) -> Option<Cursor> {
+fn config_epoch(response: &LocalResponse) -> Option<&str> {
     let epoch = response.headers.get("x-krun-config-epoch")?;
-    if epoch.len() != 32 || !epoch.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    Some(Cursor {
-        epoch: epoch.to_owned(),
-        revision: response
-            .headers
-            .get("x-krun-config-revision")?
-            .parse()
-            .ok()?,
-    })
+    (epoch.len() == 32 && epoch.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then_some(epoch.as_str())
 }
 
 pub async fn probe_ready(address: SocketAddr) -> bool {
     request(address, "/ready")
         .await
-        .and_then(|response| cursor(&response))
-        .is_some()
+        .is_some_and(|response| config_epoch(&response).is_some())
 }
 
 fn sockets(pool: &Pool) -> Vec<(String, String, ChildSockets)> {
@@ -226,7 +209,7 @@ fn sockets(pool: &Pool) -> Vec<(String, String, ChildSockets)> {
         .collect()
 }
 
-async fn converged(pool: &Pool) -> Option<(Cursor, Vec<u8>)> {
+async fn converged(pool: &Pool) -> Option<Vec<u8>> {
     let sockets = sockets(pool);
     if sockets.len() != pool.slots.len() {
         return None;
@@ -236,15 +219,21 @@ async fn converged(pool: &Pool) -> Option<(Cursor, Vec<u8>)> {
         probes.spawn(request(socket.management, "/ready"));
     }
     let first = probes.join_next().await?.ok()??;
-    let mut oldest = (cursor(&first)?, first.body);
+    let epoch = config_epoch(&first)?.to_owned();
+    let mut oldest = first.body;
+    let stale_millis = |body: &[u8]| -> f64 {
+        serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|value| value.get("stale_ms")?.as_f64())
+            .unwrap_or(f64::INFINITY)
+    };
     while let Some(probe) = probes.join_next().await {
         let response = probe.ok()??;
-        let current = cursor(&response)?;
-        if current.epoch != oldest.0.epoch {
+        if config_epoch(&response)? != epoch {
             return None;
         }
-        if current.revision < oldest.0.revision {
-            oldest = (current, response.body);
+        if stale_millis(&response.body) > stale_millis(&oldest) {
+            oldest = response.body;
         }
     }
     Some(oldest)
@@ -268,7 +257,7 @@ pub async fn readiness(session: &mut Session, pool: &Pool) -> Result<()> {
     });
     let applied = if sampled { converged(pool).await } else { None };
     let (status, body) = match applied {
-        Some((_, body)) => (200, body),
+        Some(body) => (200, body),
         None => (
             503,
             br#"{"error":"runtime configuration not converged"}"#.to_vec(),
@@ -376,50 +365,6 @@ pub async fn report_cpu(session: &mut Session, pool: &Pool) -> Result<()> {
     crate::respond(session, status, String::new(), false).await
 }
 
-pub async fn grant_ack(session: &mut Session, pool: &Pool) -> Result<()> {
-    let settings = pool.serving.as_ref().expect("serving coordinator");
-    if !authorized(session, settings) {
-        return crate::respond(session, 403, String::new(), false).await;
-    }
-    let headers = &session.req_header().headers;
-    let requested = headers
-        .get("x-krun-config-epoch")
-        .and_then(|value| value.to_str().ok())
-        .zip(
-            headers
-                .get("x-krun-config-revision")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse().ok()),
-        )
-        .map(|(epoch, revision)| Cursor {
-            epoch: epoch.to_owned(),
-            revision,
-        });
-    let granted = if let Some((actual, _)) = converged(pool).await
-        && requested.as_ref() == Some(&actual)
-    {
-        let mut last = settings.last_ack_grant.lock().unwrap();
-        if last
-            .as_ref()
-            .is_some_and(|(cursor, at)| cursor == &actual && at.elapsed() < Duration::from_secs(3))
-        {
-            false
-        } else {
-            *last = Some((actual, Instant::now()));
-            true
-        }
-    } else {
-        false
-    };
-    crate::respond(
-        session,
-        if granted { 200 } else { 409 },
-        String::new(),
-        false,
-    )
-    .await
-}
-
 pub fn management_address(pool: &Pool, host: &str) -> Option<SocketAddr> {
     let slots = &pool.slots[..pool.ordinary];
     let hash = host.bytes().fold(0x811c9dc5u32, |hash, byte| {
@@ -459,7 +404,10 @@ pub async fn metrics(pool: &Pool) -> String {
                     config
                         .entry(series.to_owned())
                         .and_modify(|current| {
-                            *current = if series == "krun_runtime_config_fresh" {
+                            *current = if matches!(
+                                series,
+                                "krun_runtime_config_fresh" | "krun_runtime_config_converged"
+                            ) {
                                 current.min(value)
                             } else {
                                 current.max(value)
@@ -478,18 +426,9 @@ pub async fn metrics(pool: &Pool) -> String {
         }
     }
     if complete != pool.slots.len() || config.get("krun_runtime_config_fresh") != Some(&1.0) {
-        for name in ["fresh", "ack_current", "converged"] {
+        for name in ["fresh", "converged"] {
             config.insert(format!("krun_runtime_config_{name}"), 0.0);
         }
-    }
-    if config
-        .get("krun_runtime_config_revision_lag")
-        .copied()
-        .unwrap_or_default()
-        > 0.0
-    {
-        config.insert("krun_runtime_config_ack_current".into(), 0.0);
-        config.insert("krun_runtime_config_converged".into(), 0.0);
     }
     for (name, value) in config {
         writeln!(samples, "{name} {value}").unwrap();

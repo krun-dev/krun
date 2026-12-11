@@ -39,8 +39,6 @@ flowchart LR
 2. Gateway 位于独立 namespace，使用 HTTP listener，默认端口 8080，hostname 留空。
    `allowedRoutes` 允许 `app.kubernetes.io/part-of: krun` 的 namespace，且 Gateway 必须
    `Programmed=True`。公司 HTTPS 入口保留完整 Host，转发到 Gateway Service。
-   若 listener 为其他 HTTP 端口，可在主配置 `workers.gateways[].base` 指定其集群
-   Service origin，例如 `http://krun-internal.kgateway-system.svc:80`，不能使用 SSH 地址。
    数据面 Service 名须与 Gateway 名一致，Pod 带
    `gateway.networking.k8s.io/gateway-name: <Gateway 名>` 标签，网络策略需据此放行。
    selfManaged Gateway 的 Service/数据面由公司另行部署，单独创建 Gateway 对象并不会提供入口。
@@ -184,6 +182,8 @@ go run ./cmd/krun-server rotate-runtime-config-epoch --config "$KRUN_CONFIG"
 `0001_initial.sql`，新库由控制面初始化；旧测试数据不属于此迁移链，使用新的空库初始化。
 迁移失败时检查 SQL 与迁移记录，完成修复后再发布。
 
+文件名带 `_maintenance_` 的迁移按[维护窗口迁移流程](../../docs/storage.md#在维护窗口执行迁移)执行。
+
 ## 三入口集群测试配置
 
 在 `config/example.yaml` 的 `workers.gateways`、`domains`、`runtime_pools` 和
@@ -192,8 +192,7 @@ go run ./cmd/krun-server rotate-runtime-config-epoch --config "$KRUN_CONFIG"
 `deployment.console_gateway: office` 可将控制台 API 挂到 Office Gateway；
 默认复用业务 Pod 校验，需要独立 validator 时设置 `workers.validator_pool` 为对应池 ID。
 业务 HTTPRoute 在控制面运行后协调产生。
-Gateway 的 base 是同名 Service 的预期集群地址。部署方负责 Gateway
-及其 Service；selfManaged Gateway 若暂未创建 Service，必须在实际验收前补齐。
+部署方负责 Gateway 及其同名 Service。selfManaged Gateway 若暂未创建 Service，必须在实际验收前补齐。
 不使用 hostNetwork。仅有 Gateway `Programmed=True` 不表示外部入口已可访问。
 
 静态发布平台可使用 `test/krun/console` 作为 OSS 对象 key 前缀。将静态构建产物

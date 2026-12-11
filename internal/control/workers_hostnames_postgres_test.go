@@ -86,32 +86,26 @@ func TestManagedHostnameOwnershipAndRuntimeProjection(t *testing.T) {
 	do(http.MethodPut, base+"/"+host, admin, `{"expected_revision":2,"routes":[]}`, 409, "REVISION_CONFLICT")
 
 	controller := &workerapp.Controller{Config: cfg, Service: s.workerApplication(nil)}
-	publish := func() int64 {
+	publish := func() {
 		t.Helper()
-		revision, err := controller.PublishConfigDelta(ctx)
-		if err != nil {
+		if _, err := controller.PublishRuntimeResources(ctx); err != nil {
 			t.Fatal(err)
 		}
-		return revision
 	}
-	first := publish()
+	publish()
 	pool, err := cfg.DomainRuntimePool(suffix.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	routeSet := func() []domain.EdgeConfigRoute {
 		t.Helper()
-		projection, _, err := store.RuntimeConfigRoute(ctx, host, pool.ID)
+		_, projection, err := s.runtimeApplication().OverrideRoute(ctx, host, pool.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return projection.Routes
 	}
 	initial := routeSet()
-	wire, err := s.runtimeApplication().Route(ctx, host, pool.ID)
-	if err != nil || len(wire.Routes) != 0 || len(wire.ManagedRoutes) != len(initial) {
-		t.Fatalf("managed routes must be invisible to legacy runtimes: %+v %v", wire, err)
-	}
 	if len(initial) != 3 || initial[0].Match != "exact" || initial[2].Path != "/api" || initial[2].Worker != secondWorker {
 		t.Fatalf("incorrect shared route set: %+v", initial)
 	}
@@ -127,27 +121,9 @@ func TestManagedHostnameOwnershipAndRuntimeProjection(t *testing.T) {
 	if len(after) != 3 || after[2].Enabled || !after[0].Enabled || !after[1].Enabled {
 		t.Fatalf("incorrect rules after target update: %+v", after)
 	}
-	deltas, _, _, err := store.ConfigRevisionsSince(ctx, first, 10)
-	if err != nil || len(deltas) != 1 {
-		t.Fatalf("delta: %+v %v", deltas, err)
-	}
-	var ops []domain.EdgeConfigOp
-	if err := json.Unmarshal(deltas[0].Ops, &ops); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, op := range ops {
-		if op.Host == host && op.RouteKey == "prefix:/api" && op.Type == "route_upsert" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("managed route key missing from feed: %+v", ops)
-	}
-
 	do(http.MethodDelete, base+"/"+host+"?revision=1", admin, "", 204, "")
 	publish()
-	_, _, err = store.RuntimeConfigRoute(ctx, host, pool.ID)
+	_, _, err = s.runtimeApplication().OverrideRoute(ctx, host, pool.ID)
 	var apiErr *domain.APIError
 	if !errors.As(err, &apiErr) || apiErr.Kind != domain.ErrorNotFound {
 		t.Fatalf("retired Host still in projection: %v", err)
@@ -484,13 +460,13 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projection := workerapp.EdgeConfigFromState(state, s.Config.Workers)
+	projection := workerapp.RuntimeBindingsFromState(state, s.Config.Workers)
 	want := map[string]string{
 		host: "production", custom: "production",
 		"pr-123." + custom: "pr-123", "pr-123." + previewOnly: "pr-123",
 		"fix-demo." + custom: "fix-demo", "fix-demo." + previewOnly: "fix-demo",
 	}
-	for _, route := range projection.Routes {
+	for _, route := range projection {
 		if route.Worker != "svc-a" {
 			continue
 		}

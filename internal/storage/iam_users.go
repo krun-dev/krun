@@ -23,7 +23,7 @@ func writeUsers(ctx context.Context, tx ormTransaction, before, after map[string
 			}
 			continue
 		}
-		query := tx.orm.NewUpdate().Model(&row).Column("source", "subject", "external_id", "name", "email", "email_verified", "status", "auth_version", "updated_at").Value("updated_at", "now()").WherePK().
+		query := tx.orm.NewUpdate().Model(&row).Column("source", "subject", "external_id", "name", "email", "email_verified", "status", "auth_version").WherePK().
 			Where("auth_version = ?", previous.AuthVersion).Where("source = ?", previous.Source).Where("subject = ?", previous.Subject).Where("external_id = ?", previous.ExternalID).Where("name = ?", previous.Name).Where("email = ?", previous.Email).Where("email_verified = ?", previous.EmailVerified).Where("status = ?", previous.Status)
 		if err := userCAS(ctx, "User changed", query); err != nil {
 			return err

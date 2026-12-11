@@ -14,9 +14,8 @@ import (
 // affected rules in a single revision, even if the dirty queue splits workers.
 const managedConfigScope = `WITH touched_hosts AS (
 	SELECT host FROM krun_worker_hostname_routes WHERE worker_id=ANY($1)
-	UNION SELECT host FROM worker_config_routes WHERE worker_id=ANY($1) AND route_key<>''
+	UNION SELECT host FROM worker_runtime_bindings WHERE worker_id=ANY($1) AND route_key<>''
 ) `
-const configRouteInScope = `(r.worker_id=ANY($1) OR (r.route_key<>'' AND r.host IN (SELECT host FROM touched_hosts)))`
 
 func edgeManagedHostnames(ctx context.Context, tx pgx.Tx, ids []string) ([]domain.ManagedHostname, error) {
 	return collectManagedHostnames(ctx, tx, managedConfigScope+`
@@ -119,17 +118,13 @@ func (s *Store) saveManagedHostnames(ctx context.Context, items []domain.Managed
 		return item, err
 	}
 
-	// All callers acquire hostname locks in lexical order. Worker dirty rows
-	// are marked in one order after all hostname locks have been acquired.
+	// All callers acquire hostname locks in lexical order.
 	for i, candidate := range items {
 		item, err = saveManagedHostnameRow(ctx, tx, candidate, expected[i])
 		if err != nil {
 			return item, err
 		}
 		items[i] = item
-	}
-	if err = markManagedHostnameWorkers(ctx, tx, items); err != nil {
-		return item, err
 	}
 	for _, item := range items {
 		if err = writeManagedHostnameRoutes(ctx, tx, item); err != nil {
@@ -142,7 +137,6 @@ func (s *Store) saveManagedHostnames(ctx context.Context, items []domain.Managed
 	if err = tx.Commit(ctx); err != nil {
 		return item, err
 	}
-	s.SignalConfig()
 	return item, nil
 }
 
@@ -176,27 +170,6 @@ func saveManagedHostnameRow(ctx context.Context, tx pgx.Tx, item domain.ManagedH
 	}
 
 	return item, nil
-}
-
-func markManagedHostnameWorkers(ctx context.Context, tx pgx.Tx, items []domain.ManagedHostname) error {
-	hosts := make([]string, 0, len(items))
-	workers := []string{}
-	for _, item := range items {
-		hosts = append(hosts, item.Host)
-		for _, route := range item.Routes {
-			if route.Worker != "" {
-				workers = append(workers, route.Worker)
-			}
-		}
-	}
-	_, err := tx.Exec(ctx, `
-		INSERT INTO worker_config_dirty(worker_id)
-		SELECT worker_id FROM (
-			SELECT unnest($2::text[]) AS worker_id
-			UNION SELECT worker_id FROM krun_worker_hostname_routes WHERE host=ANY($1) AND worker_id<>''
-		) dirty ORDER BY worker_id
-		ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq')`, hosts, workers)
-	return err
 }
 
 func writeManagedHostnameRoutes(ctx context.Context, tx pgx.Tx, item domain.ManagedHostname) error {

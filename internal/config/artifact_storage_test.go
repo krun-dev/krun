@@ -36,8 +36,7 @@ artifact_storage:
 	store := cfg.ArtifactStorage
 	if !cfg.ArtifactUsesSTS() || cfg.ArtifactCredentials().Type != "tos_assume_role" ||
 		store.BuilderEndpoint != store.Endpoint || store.RuntimeEndpoint != store.Endpoint ||
-		store.AddressingStyle != "virtual" || store.BucketMode != "external" ||
-		store.ConfigBaseURL != "https://artifacts.tos-s3-cn-beijing.ivolces.com/company/test/artifacts/config" {
+		store.AddressingStyle != "virtual" || store.BucketMode != "external" {
 		t.Fatal("STS credentials or endpoint defaults did not resolve")
 	}
 	for _, test := range []struct{ name, input string }{

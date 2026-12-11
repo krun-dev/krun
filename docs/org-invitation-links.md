@@ -79,7 +79,7 @@ token 使用 `internal/securetoken` 生成 256 bit 随机值，数据库只保�
 | 表 | 内容 |
 | --- | --- |
 | `krun_org_invitation_links` | 一链接一行；角色、定向对象、唯一 token 摘要、人数上限/计数、生命周期、revision；角色 CHECK 仅 member/viewer，人数 CHECK 1–100，定向对象互斥 |
-| `krun_org_invitation_redemptions` | 一次成功加入一行；主键 `(invitation_id,user_id)`，加入时间；无额外身份资料或 token |
+| `krun_org_invitation_redemptions` | 一次成功加入一行；主键 `(invitation_id,user_id)`；无额外身份资料或 token |
 | `krun_users.email_verified` | 当前登录所确认的邮箱验证标记；默认 false |
 
 创建以组织 revision CAS 协调 10 条有效链接上限。接受用有界小事务，以邀请 revision、未撤销、未过期、未满额为条件认领一个名额；校验当前账号，插入 redemption、成员和直接角色授权，同时写成功审计。任何一步失败全部回滚。不使用外键、全局锁或 `SELECT FOR UPDATE`。

@@ -32,7 +32,6 @@ func seedRuntimeResourceSite(t *testing.T) (*Store, *appconfig.WorkersConfig, *w
 	store := postgresTestStore(t)
 	seedPerformanceSites(t, store, 2)
 	config := workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})
-	config.RuntimeConfig.Protocol = 2
 	config.RuntimePools[0].RuntimeToken = "fixture-resource-runtime-token"
 	config.RuntimePools[0].ManagementToken = "fixture-resource-management-token"
 	if err := config.RuntimeConfig.Validate(); err != nil {
@@ -47,7 +46,7 @@ func seedRuntimeResourceSite(t *testing.T) (*Store, *appconfig.WorkersConfig, *w
 		}
 	}
 	controller := &workerapp.Controller{Service: (&Server{Store: store}).workerApplication(nil), Config: config, Replica: "resource-test"}
-	if _, err := controller.PublishConfig(context.Background()); err != nil {
+	if _, err := controller.PublishRuntimeResources(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var host string
@@ -55,6 +54,36 @@ func seedRuntimeResourceSite(t *testing.T) (*Store, *appconfig.WorkersConfig, *w
 		t.Fatal(err)
 	}
 	return store, config, controller, host
+}
+
+func TestPostgresServiceBindingUsesPublishedRuntimeRoute(t *testing.T) {
+	store, _, _, host := seedRuntimeResourceSite(t)
+	ctx := t.Context()
+	binding := domain.WorkerServiceBinding{Worker: "site-000002", Environment: "production"}
+	target, err := store.ServiceBindingTarget(ctx, "tenant", "", binding)
+	if err != nil || target.Host != host || target.Pool != "default" {
+		t.Fatalf("service target: %+v %v", target, err)
+	}
+	binding.Version = "version-b"
+	target, err = store.ServiceBindingTarget(ctx, "tenant", "", binding)
+	if err != nil || target.Version != binding.Version || target.Host != host {
+		t.Fatalf("fixed service target: %+v %v", target, err)
+	}
+	if _, err := store.ServiceBindingTarget(ctx, "another-tenant", "", binding); err == nil {
+		t.Fatal("cross-organization service target accepted")
+	}
+	binding.Version = "missing"
+	if _, err := store.ServiceBindingTarget(ctx, "tenant", "", binding); err == nil {
+		t.Fatal("missing immutable service target accepted")
+	}
+	binding.Version = ""
+	db := postgresTestPool(store)
+	if _, err := db.Exec(ctx, `UPDATE krun_worker_environments SET enabled=false WHERE worker_id=$1 AND env_name=$2`, binding.Worker, binding.Environment); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ServiceBindingTarget(ctx, "tenant", "", binding); err == nil {
+		t.Fatal("disabled service target accepted while its hostname is still published")
+	}
 }
 
 func TestPostgresRuntimeResourcesSeparateDeploymentFromBindings(t *testing.T) {
@@ -100,11 +129,7 @@ func TestPostgresRuntimeResourcesSeparateDeploymentFromBindings(t *testing.T) {
 	if err != nil || projection.Routes[0].Version != "version-b" {
 		t.Fatalf("current state not read: %+v %v", projection, err)
 	}
-	var head string
-	if err = postgresTestPool(store).QueryRow(ctx, `SELECT value FROM krun_meta WHERE key='worker_config_head'`).Scan(&head); err != nil || head != "0" {
-		t.Fatalf("v2 touched global head: %q %v", head, err)
-	}
-	if _, err = controller.PublishConfig(ctx); err != nil {
+	if _, err = controller.PublishRuntimeResources(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = store.RuntimeResources(ctx, "other", refs); err == nil {
@@ -238,7 +263,7 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 	if _, err := postgresTestPool(store).Exec(ctx, `UPDATE krun_worker_environments SET version_id='version-b' WHERE worker_id='site-000002'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := controller.PublishConfig(ctx); err != nil {
+	if _, err := controller.PublishRuntimeResources(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -385,21 +410,21 @@ func TestPostgresVersionURLWaitsForServingPreparationWithoutSwitchingDeployment(
 	if err != nil || !owned {
 		t.Fatalf("claim: %v %v", owned, err)
 	}
-	if won, err := store.CommitVersionURL(ctx, claim, true); err != nil || !won {
+	if won, err := store.CommitVersionURL(ctx, claim); err != nil || !won {
 		t.Fatalf("commit: %v %v", won, err)
 	}
 	var state string
 	if err = postgresTestPool(store).QueryRow(ctx, `SELECT state FROM krun_worker_operations WHERE operation_id='upload-url'`).Scan(&state); err != nil || state != "committed" {
 		t.Fatalf("URL was available before preparation: %s %v", state, err)
 	}
-	if _, err = controller.PublishConfig(ctx); err != nil {
+	if _, err = controller.PublishRuntimeResources(ctx); err != nil {
 		t.Fatal(err)
 	}
 	target, err := store.PinOperationResourceGeneration(ctx, "upload-url", "default")
 	if err != nil || target.Generation == 0 {
 		t.Fatalf("URL not pinned: %+v %v", target, err)
 	}
-	if err = store.ConfirmResourceVersionURL(ctx, "upload-url", "default", domain.EdgeConfigCursor{Epoch: target.Epoch, Revision: target.Generation}); err != nil {
+	if err = store.ConfirmResourceVersionURL(ctx, "upload-url", "default", target); err != nil {
 		t.Fatal(err)
 	}
 	var selected string
@@ -437,7 +462,7 @@ func TestPostgresResourceDeploymentRequiresAllPositiveWeightServingProbes(t *tes
 			_, _ = w.Write([]byte(`{}`))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"pod_uid": "pod-serving", "pool": "default", "config_epoch": epoch, "config_protocol": 2, "version_id": input["version_id"], "target_generation": input["generation"]})
+		_ = json.NewEncoder(w).Encode(map[string]any{"pod_uid": "pod-serving", "pool": "default", "config_epoch": epoch, "version_id": input["version_id"], "target_generation": input["generation"]})
 	}))
 	defer management.Close()
 	var expandPool atomic.Bool
@@ -494,7 +519,7 @@ func TestPostgresResourceDeploymentRequiresAllPositiveWeightServingProbes(t *tes
 	// skips the serving Pod. Retry without waiting for the schedule in this test.
 	for range 32 {
 		clear(probed)
-		if _, err = postgresTestPool(store).Exec(ctx, `UPDATE krun_worker_operations SET reconcile_after=now(),edge_revision=999,edge_pool='default' WHERE operation_id='probe-release'`); err != nil {
+		if _, err = postgresTestPool(store).Exec(ctx, `UPDATE krun_worker_operations SET reconcile_after=now() WHERE operation_id='probe-release'`); err != nil {
 			t.Fatal(err)
 		}
 		if err = controller.ProcessOperation(ctx, op, *state.Workers, true); err != nil {
@@ -508,11 +533,11 @@ func TestPostgresResourceDeploymentRequiresAllPositiveWeightServingProbes(t *tes
 		}
 	}
 	if err = postgresTestPool(store).QueryRow(ctx, `SELECT state FROM krun_worker_operations WHERE operation_id='probe-release'`).Scan(&status); err != nil || status != "available" {
-		t.Fatalf("serving probes did not confirm without legacy ACK: %s %v", status, err)
+		t.Fatalf("operation state=%s err=%v", status, err)
 	}
-	var legacy, resource int64
-	if err = postgresTestPool(store).QueryRow(ctx, `SELECT edge_revision,resource_generation FROM krun_worker_operations WHERE operation_id='probe-release'`).Scan(&legacy, &resource); err != nil || legacy != 999 || resource < 1 {
-		t.Fatalf("v2 target overwrote legacy cursor: legacy=%d resource=%d err=%v", legacy, resource, err)
+	var resource int64
+	if err = postgresTestPool(store).QueryRow(ctx, `SELECT resource_generation FROM krun_worker_operations WHERE operation_id='probe-release'`).Scan(&resource); err != nil || resource < 1 {
+		t.Fatalf("resource target=%d err=%v", resource, err)
 	}
 
 }

@@ -26,7 +26,6 @@ runtime_files=(
   workers/runtime/entry.js
   workers/runtime/assets.js
   workers/runtime/cache.js
-  workers/runtime/storage.js
   workers/runtime/package.json
   workers/runtime/package-lock.json
 )

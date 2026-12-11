@@ -58,7 +58,7 @@ func TestWorkerSecretsPersistEncryptedAndRelational(t *testing.T) {
 		t.Fatalf("relational bindings not reloaded: env=%v version=%v", environment.SecretVersions, loaded.Workers.Versions[version.ID].SecretVersions)
 	}
 	var topologyBefore, topologyAfter string
-	if err = postgresTestPool(store).QueryRow(ctx, `SELECT COALESCE(max(generation),0)::text FROM worker_config_dirty`).Scan(&topologyBefore); err != nil {
+	if err = postgresTestPool(store).QueryRow(ctx, `SELECT COALESCE(sum(generation),0)::text FROM worker_runtime_route_dirty`).Scan(&topologyBefore); err != nil {
 		t.Fatal(err)
 	}
 	// PostgreSQL and the JSON snapshot clone may represent the same instant with
@@ -68,7 +68,7 @@ func TestWorkerSecretsPersistEncryptedAndRelational(t *testing.T) {
 	if err = store.Update(ctx, PartitionWorkers, func(*State) error { return nil }); err != nil {
 		t.Fatalf("unchanged secret metadata rejected: %v", err)
 	}
-	if err = postgresTestPool(store).QueryRow(ctx, `SELECT COALESCE(max(generation),0)::text FROM worker_config_dirty`).Scan(&topologyAfter); err != nil {
+	if err = postgresTestPool(store).QueryRow(ctx, `SELECT COALESCE(sum(generation),0)::text FROM worker_runtime_route_dirty`).Scan(&topologyAfter); err != nil {
 		t.Fatal(err)
 	}
 	if topologyAfter != topologyBefore {

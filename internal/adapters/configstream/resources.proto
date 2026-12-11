@@ -1,5 +1,5 @@
 syntax = "proto3";
-package krun.runtime.v2;
+package krun.runtime;
 
 // Each binary WebSocket message is a Frame. Oversize server frames are split
 // into bounded chunk frames and assembled before decoding/installing anything.

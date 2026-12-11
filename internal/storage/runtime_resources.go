@@ -310,6 +310,13 @@ func retainedIDs(retained []domain.RetainedWorkerVersion) []string {
 	return out
 }
 
+type WorkerConfigPriorityKey struct{}
+
+type DirtyWorker struct {
+	ID         string
+	Generation int64
+}
+
 func (s *Store) RuntimeRouteDirty(ctx context.Context, limit int) ([]DirtyWorker, error) {
 	priority, _ := ctx.Value(WorkerConfigPriorityKey{}).(string)
 	query := `SELECT worker_id,generation FROM worker_runtime_route_dirty ORDER BY worker_id LIMIT $1`

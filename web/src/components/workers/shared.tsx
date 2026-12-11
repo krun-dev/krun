@@ -33,14 +33,13 @@ export const artifactIcons: Record<string, typeof Check> = {
 //   历史   → muted: superseded, no attention needed
 //   未发布/不可用 → no color at all
 //   失败   → destructive (shared with buttons/errors)
-export const deployColors: Record<string, string> = {
+export const artifactColors: Record<string, string> = {
   当前: "text-primary",
   历史: "text-muted-foreground",
   未发布: "text-muted-foreground/60",
   生效中: "text-amber-600 dark:text-amber-500",
   不可用: "text-muted-foreground/60",
 };
-export const artifactColors = deployColors;
 export const stepStates: Record<string, string> = {
   pending: "等待执行",
   running: "处理中",

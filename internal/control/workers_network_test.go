@@ -49,8 +49,8 @@ func catalogConfig() *appconfig.WorkersConfig {
 		},
 
 		Gateways: []appconfig.WorkerGateway{
-			{ID: "internal", Name: "workers-mvp", Namespace: "kgateway-system", Section: "private", Base: "http://127.0.0.1:38080"},
-			{ID: "external", Name: "workers-public", Namespace: "kgateway-system", Section: "public", Base: "http://127.0.0.1:38081"},
+			{ID: "internal", Name: "workers-mvp", Namespace: "kgateway-system", Section: "private"},
+			{ID: "external", Name: "workers-public", Namespace: "kgateway-system", Section: "public"},
 		},
 		Domains: []appconfig.WorkerDomain{
 			{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test", Label: "办公网络", Access: "private", Gateway: "internal", Labels: map[string]string{"exposure": "internal"}, Default: true},
@@ -643,12 +643,12 @@ func TestWorkerConfigProjectionCoversEveryDomain(t *testing.T) {
 	ws := st.Workers.Workers["svc-a"]
 	ws.Domains = []string{"internal", "external"}
 	st.Workers.Workers["svc-a"] = ws
-	p := workerapp.EdgeConfigFromState(st, workerProjectionConfig([]appconfig.WorkerDomain{
+	p := workerapp.RuntimeBindingsFromState(st, workerProjectionConfig([]appconfig.WorkerDomain{
 		{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test", Access: "private"},
 		{ID: "external", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers-out.example.test", Access: "public"},
 	}))
-	hosts := make([]string, 0, len(p.Routes))
-	for _, route := range p.Routes {
+	hosts := make([]string, 0, len(p))
+	for _, route := range p {
 		hosts = append(hosts, route.Host)
 	}
 	sort.Strings(hosts)
@@ -679,8 +679,8 @@ func TestWorkerConfigProjectionRequiresDurablePlacement(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	projection := workerapp.EdgeConfigFromState(st, config)
-	if len(projection.Routes) != 0 || len(projection.Versions) != 0 {
+	projection := workerapp.RuntimeBindingsFromState(st, config)
+	if len(projection) != 0 {
 		t.Fatalf("service without placement entered runtime projection: %+v", projection)
 	}
 }
@@ -1017,12 +1017,13 @@ func TestProcessOperationValidationMembers(t *testing.T) {
 			if err := controller.ProcessOperation(context.Background(), op, state, true); err != nil {
 				t.Fatal(err)
 			}
-			latest, _, err := store.ConfigState(context.Background())
+			var bindings int
+			err = postgresTestPool(store).QueryRow(context.Background(), "SELECT count(*) FROM worker_runtime_bindings").Scan(&bindings)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if latest != 0 {
-				t.Fatalf("uncommitted operation published edge config revision %d", latest)
+			if bindings != 0 {
+				t.Fatalf("uncommitted operation published runtime bindings: %d", bindings)
 			}
 			expectedCalls := 1
 			if mode == "old-image" || mode == "no-members" || mode == "no-validator" {

@@ -66,8 +66,6 @@ type WorkerHistory = domain.WorkerHistory
 
 type WorkerIdempotency = domain.WorkerIdempotency
 
-type WorkerAck = domain.WorkerAck
-
 type WorkerState = domain.WorkerState
 
 type WorkerRepositoryConnection = domain.WorkerRepositoryConnection
@@ -79,12 +77,6 @@ type WorkerRepositorySource = domain.WorkerRepositorySource
 type WorkerBuildRepository = domain.WorkerBuildRepository
 
 type encryptedWorkerSecret = domain.EncryptedWorkerSecret
-
-type workerConfigRoute = domain.EdgeConfigRoute
-
-type workerConfigProjection = domain.EdgeConfigProjection
-
-type workerConfigOp = domain.EdgeConfigOp
 
 type APIError = domain.APIError
 

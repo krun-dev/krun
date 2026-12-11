@@ -43,7 +43,6 @@ type Controller struct {
 	AssetCache   map[string]WorkerCachedAssets
 	// Edge config publication is coordinated by a durable revision CAS; every
 	// replica may race without electing a process-wide leader.
-	configMu sync.Mutex
 
 	configBucket bool
 
@@ -104,35 +103,6 @@ func WorkerReplicaID() string {
 }
 
 func (w *Controller) Run(ctx context.Context) {
-	compatibilityDone := make(chan struct{})
-	go func() {
-		defer close(compatibilityDone)
-		if w.Config.RuntimeConfig.Protocol != 2 {
-			return
-		}
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				bounded, cancel := context.WithTimeout(ctx, 8*time.Second)
-				active, err := w.Service.Store.LegacyRuntimeActive(bounded)
-				if err == nil && active {
-					w.configMu.Lock()
-					_, err = w.PublishConfigDelta(bounded)
-					w.configMu.Unlock()
-				}
-				cancel()
-				if err != nil && ctx.Err() == nil {
-					fmt.Println("workers legacy compatibility:", err)
-				}
-			}
-		}
-	}()
-	defer func() { <-compatibilityDone }()
-
 	gcDone := make(chan struct{})
 	go func() {
 		defer close(gcDone)
@@ -183,7 +153,7 @@ func (w *Controller) Run(ctx context.Context) {
 func (w *Controller) Reconcile(ctx context.Context) error {
 	var failures []error
 
-	if _, e := w.PublishConfig(ctx); e != nil {
+	if _, e := w.PublishRuntimeResources(ctx); e != nil {
 		failures = append(failures, e)
 	}
 

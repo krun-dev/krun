@@ -13,9 +13,6 @@ func (s *Service) WorkerPropagation(ctx context.Context, st *domain.State, p aut
 	if err != nil {
 		return nil, Read, err
 	}
-	if s.Config.Workers.RuntimeConfig.Protocol != 2 {
-		return nil, Read, domain.Invalid("CONFIG_PROTOCOL_REQUIRED", "Resource configuration protocol is not enabled")
-	}
 	placement, ok := domain.ActiveWorkerPlacement(st.Workers, target.ID)
 	if !ok {
 		return nil, Read, domain.Unavailable("PLACEMENT_UNAVAILABLE", "Runtime placement unavailable")

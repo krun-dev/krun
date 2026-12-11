@@ -9,7 +9,7 @@ import (
 )
 
 // MigrateSchema applies pending SQL migrations explicitly and reports changes.
-// Online safety depends on the compatibility of the migration SQL.
+// Migrations named _maintenance_ require all running control planes to stop first.
 func MigrateSchema(ctx context.Context, dsn string) (bool, error) {
 	pool, err := openPostgresPool(ctx, dsn)
 	if err != nil {

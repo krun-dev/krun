@@ -159,8 +159,6 @@ type WorkerGateway struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	Section   string `json:"section"`
-	// Base is retained for compatibility with existing configurations; it is unused.
-	Base string `json:"base"`
 }
 
 type WorkerDomainType string

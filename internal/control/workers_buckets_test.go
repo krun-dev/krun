@@ -115,13 +115,13 @@ func TestStorageCredentialAuthorizationAndDisable(t *testing.T) {
 	if public.Code != 404 {
 		t.Fatal("credential endpoint is exposed on the public listener")
 	}
-	validatorRequest := httptest.NewRequest(http.MethodGet, "/api/internal/workers/config/snapshot", nil)
+	validatorRequest := httptest.NewRequest(http.MethodGet, "/api/internal/workers/config/watch", nil)
 	validatorRequest.Header.Set("Authorization", "Bearer "+pool.ValidatorToken)
 	validatorRequest.Header.Set("X-Runtime-Pool", pool.ID)
 	validatorResponse := httptest.NewRecorder()
 	s.serveInternal(validatorResponse, validatorRequest)
-	if validatorResponse.Code != 200 {
-		t.Fatal("validator identity was not recognized for validation reads")
+	if validatorResponse.Code != http.StatusForbidden {
+		t.Fatal("validator credential enabled a serving subscription")
 	}
 	call := func(path, token, pool string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, nil)

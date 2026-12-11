@@ -140,15 +140,13 @@ func Render(workers *config.WorkersConfig, pool config.WorkerRuntimePool, contro
 		"__CONTROL_EXTERNAL__", controlExternal,
 		"__STORAGE_ALLOW__", strings.Join(allowed, ","),
 		"__POOL__", quote(pool.ID),
-		"__CONFIG_PROTOCOL__", quote(fmt.Sprint(workers.RuntimeConfig.Protocol)),
 		"__LOADER_ID__", quote(loader),
-		"__CONFIG_BASE__", quote(workers.ArtifactStorage.ConfigBaseURL+"/pools/"+pool.ID),
 		"__STORAGE_BINDINGS__", storageBindings(workers, pool),
 		"__OBJECT_STORAGE_BINDINGS__", bindings,
 		"__OBJECT_STORAGE_SERVICES__", services,
 	)
 	text := replacer.Replace(string(raw))
-	if !validator && workers.RuntimeConfig.Protocol == 2 {
+	if !validator {
 		controlURL := "http://" + controlAddress
 		if origin != nil {
 			controlURL = origin.String()
@@ -164,7 +162,7 @@ func Render(workers *config.WorkersConfig, pool config.WorkerRuntimePool, contro
 			}
 		}
 		agent, err := json.Marshal(map[string]any{
-			"control_url": strings.TrimSuffix(controlURL, "/") + "/api/internal/workers/config/v2/watch",
+			"control_url": strings.TrimSuffix(controlURL, "/") + "/api/internal/workers/config/watch",
 			"pool":        pool.ID, "token_file": "/secrets/KRUN_RUNTIME_TOKEN", "pod_file": "/pod/uid", "limits": limits,
 			"static_hosts": staticHosts,
 		})
@@ -246,16 +244,8 @@ func storageBindings(workers *config.WorkersConfig, pool config.WorkerRuntimePoo
 		domains[domain.StaticDomain] = prefix
 	}
 	raw, _ := json.Marshal(domains)
-	if workers.ArtifactUsesSTS() {
-		return fmt.Sprintf(`
-          (name = "CONFIG_STORAGE_STS", text = "1"),
-          (name = "STATIC_DOMAINS", text = %s),`, quote(string(raw)))
-	}
 	return fmt.Sprintf(`
-          (name = "STORAGE_ACCESS_KEY", text = embed "/storage/access"),
-          (name = "STORAGE_SECRET_KEY", text = embed "/storage/secret"),
-          (name = "STORAGE_REGION", text = %s),
-          (name = "STATIC_DOMAINS", text = %s),`, quote(workers.ArtifactStorage.Region), quote(string(raw)))
+          (name = "STATIC_DOMAINS", text = %s),`, quote(string(raw)))
 }
 
 func quote(value string) string {

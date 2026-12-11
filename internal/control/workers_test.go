@@ -435,7 +435,7 @@ func TestWorkerRoutesReportUnconfiguredInsteadOfMissing(t *testing.T) {
 func TestWorkerRuntimeChannelRequiresCredentialAndPool(t *testing.T) {
 	s, _, _ := workerTestServer(t)
 	token := s.Config.Workers.DefaultRuntimePool().RuntimeToken
-	r := httptest.NewRequest("GET", "/api/internal/workers/config/snapshot", nil)
+	r := httptest.NewRequest("GET", "/api/internal/workers/config/watch", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	if s.workerRuntimeAllowed(r) {
 		t.Fatal("missing pool accepted")
@@ -448,10 +448,10 @@ func TestWorkerRuntimeChannelRequiresCredentialAndPool(t *testing.T) {
 	if s.workerRuntimeAllowed(r) {
 		t.Fatal("foreign pool accepted")
 	}
-	if r := request(s, http.MethodGet, "/api/internal/workers/config/snapshot", "", ""); r.Code != 404 {
+	if r := request(s, http.MethodGet, "/api/internal/workers/config/watch", "", ""); r.Code != 404 {
 		t.Fatal("internal endpoint must not be reachable on the public mux:", r.Code)
 	}
-	if r := request(s, http.MethodGet, "/internal/workers/config/snapshot", "", ""); r.Code != 404 {
+	if r := request(s, http.MethodGet, "/internal/workers/config/watch", "", ""); r.Code != 404 {
 		t.Fatal("root-level internal path must stay unreachable:", r.Code)
 	}
 }

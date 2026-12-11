@@ -734,7 +734,6 @@ impl ProxyHttp for Proxy {
                 return Ok(true);
             }
             match session.req_header().uri.path() {
-                "/ack" => serving::grant_ack(session, &self.pool).await?,
                 "/cpu-report" => serving::report_cpu(session, &self.pool).await?,
                 "/cold/reserve" | "/cold/release" => {
                     serving::cold_load(session, &self.pool).await?
@@ -1557,7 +1556,6 @@ fn main() {
                     .unwrap_or_else(|| "/secrets/KRUN_MANAGEMENT_TOKEN".into()),
             )
             .expect("read runtime management token"),
-            last_ack_grant: Default::default(),
             cold: Default::default(),
         }),
         in_flight_limits: group_limits(

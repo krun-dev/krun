@@ -8,7 +8,6 @@ CREATE SEQUENCE IF NOT EXISTS krun_revision_seq;
 INSERT INTO krun_meta (key, value) VALUES
 	('revision','0'),
 	('bootstrapped','0'),
-	('worker_config_head','0'),
 	('worker_config_epoch',replace(gen_random_uuid()::text,'-',''))
 ON CONFLICT (key) DO NOTHING;
 
@@ -58,9 +57,7 @@ CREATE TABLE IF NOT EXISTS krun_users (
 	email        text NOT NULL DEFAULT '',
 	email_verified boolean NOT NULL DEFAULT false,
 	status       text NOT NULL DEFAULT 'active',
-	auth_version integer NOT NULL DEFAULT 1,
-	created_at   timestamptz NOT NULL DEFAULT now(),
-	updated_at   timestamptz NOT NULL DEFAULT now()
+	auth_version integer NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_users_identity ON krun_users (source, subject);
 CREATE UNIQUE INDEX IF NOT EXISTS krun_users_external_id ON krun_users (source, external_id) WHERE external_id <> '';
@@ -87,7 +84,6 @@ CREATE TABLE IF NOT EXISTS krun_org_sources (
 CREATE TABLE IF NOT EXISTS krun_members (
 	org_id     text NOT NULL,
 	user_id    text NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (org_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS krun_members_user ON krun_members (user_id);
@@ -198,11 +194,15 @@ CREATE INDEX IF NOT EXISTS krun_api_keys_workspace ON krun_api_keys(workspace_id
 CREATE INDEX IF NOT EXISTS krun_api_keys_owner ON krun_api_keys (owner_user_id);
 CREATE INDEX IF NOT EXISTS krun_api_keys_org ON krun_api_keys (org_id);
 
-CREATE TABLE IF NOT EXISTS krun_api_key_hashes (
-	key_id text PRIMARY KEY,
-	hash   text NOT NULL
+CREATE TABLE IF NOT EXISTS krun_api_key_credentials (
+	key_id     text NOT NULL,
+	hash       text NOT NULL,
+	expires_at timestamptz,
+	PRIMARY KEY (key_id, hash)
 );
-CREATE INDEX IF NOT EXISTS krun_api_key_hashes_hash ON krun_api_key_hashes (hash);
+CREATE UNIQUE INDEX IF NOT EXISTS krun_api_key_credentials_current ON krun_api_key_credentials (key_id) WHERE expires_at IS NULL;
+CREATE INDEX IF NOT EXISTS krun_api_key_credentials_hash ON krun_api_key_credentials (hash);
+CREATE INDEX IF NOT EXISTS krun_api_key_credentials_expiry ON krun_api_key_credentials (expires_at) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS krun_invitations (
 	source     text NOT NULL,
@@ -235,7 +235,6 @@ CREATE INDEX IF NOT EXISTS krun_org_invitation_links_expiry ON krun_org_invitati
 CREATE TABLE IF NOT EXISTS krun_org_invitation_redemptions (
 	invitation_id text NOT NULL,
 	user_id text NOT NULL,
-	joined_at timestamptz NOT NULL,
 	PRIMARY KEY (invitation_id, user_id)
 );
 
@@ -310,7 +309,6 @@ CREATE TABLE IF NOT EXISTS krun_rate_limits (
 	PRIMARY KEY (scope, key_hash, window_start)
 );
 CREATE INDEX IF NOT EXISTS krun_rate_limits_window ON krun_rate_limits (window_start);
-
 
 CREATE SEQUENCE IF NOT EXISTS krun_repository_token_revision_seq;
 
@@ -636,11 +634,11 @@ CREATE TABLE IF NOT EXISTS krun_worker_operations (
 	version_id         text NOT NULL DEFAULT '',
 	expected_revision  integer NOT NULL DEFAULT 0,
 	config_revision    integer NOT NULL DEFAULT 0,
-	edge_revision      bigint NOT NULL DEFAULT 0,
+
  resource_generation bigint NOT NULL DEFAULT 0,
  resource_epoch text NOT NULL DEFAULT '',
  resource_pool text NOT NULL DEFAULT '',
-	edge_pool          text NOT NULL DEFAULT '',
+
 	deployment_revision   integer NOT NULL DEFAULT 0,
 	error              text NOT NULL DEFAULT '',
 	steps              jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -676,12 +674,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_idempotency (
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS krun_worker_idempotency_age ON krun_worker_idempotency (created_at);
-
-CREATE TABLE IF NOT EXISTS worker_config_revisions (
-	config_revision bigint PRIMARY KEY,
-	digest          text NOT NULL,
-	created_at      timestamptz NOT NULL DEFAULT now()
-);
 
 CREATE TABLE IF NOT EXISTS krun_worker_retained_assets (
  pending_seconds integer NOT NULL DEFAULT 0,
@@ -719,55 +711,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_hostname_routes (
 );
 CREATE INDEX IF NOT EXISTS krun_worker_hostname_routes_worker ON krun_worker_hostname_routes(worker_id, host);
 
-CREATE TABLE IF NOT EXISTS worker_config_routes (
- route_key text NOT NULL DEFAULT '',
- match_type text NOT NULL DEFAULT '' CHECK (match_type IN ('', 'exact', 'prefix')),
- script_name text NOT NULL DEFAULT '',
- env_name text NOT NULL DEFAULT '',
- public boolean NOT NULL DEFAULT false,
- retained_versions jsonb NOT NULL DEFAULT '[]'::jsonb,
- candidate_version_id text NOT NULL DEFAULT '',
- candidate_weight integer NOT NULL DEFAULT 0 CHECK (candidate_weight BETWEEN 0 AND 100000),
- expires_at timestamptz,
- worker_id text NOT NULL,
- shard text NOT NULL CHECK(shard ~ '^[0-9a-f]{2}$'),
-	host       text NOT NULL,
-	pool       text NOT NULL,
-	path       text NOT NULL DEFAULT '',
-	enabled    boolean NOT NULL,
-	version_id text NOT NULL DEFAULT '',
-	PRIMARY KEY (host, route_key)
-);
-
-CREATE TABLE IF NOT EXISTS worker_config_versions (
-	version_id text NOT NULL,
-	pool       text NOT NULL,
-	payload    jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
-	PRIMARY KEY (version_id, pool)
-);
-
-CREATE TABLE IF NOT EXISTS worker_config_ops (
-	config_revision bigint NOT NULL,
-	ordinal         integer NOT NULL CHECK (ordinal >= 0),
-	pool            text NOT NULL,
-	op_type         text NOT NULL CHECK (op_type IN ('version_put','route_upsert','route_delete')),
-	host            text NOT NULL DEFAULT '',
-	route_key       text NOT NULL DEFAULT '',
-	version_id      text NOT NULL DEFAULT '',
-	payload         jsonb CHECK (payload IS NULL OR jsonb_typeof(payload) = 'object'),
-	PRIMARY KEY (config_revision, ordinal),
-	CHECK (
-		(op_type='version_put' AND host='' AND version_id<>'' AND payload IS NOT NULL AND payload->>'id'=version_id)
-		OR (op_type='route_upsert' AND host<>'' AND payload IS NOT NULL AND payload->>'host'=host AND COALESCE(payload->>'version','')=version_id)
-		OR (op_type='route_delete' AND host<>'' AND version_id='' AND payload IS NULL)
-	)
-);
-
-CREATE INDEX IF NOT EXISTS worker_config_routes_worker ON worker_config_routes(worker_id);
-CREATE INDEX IF NOT EXISTS worker_config_routes_candidate ON worker_config_routes(candidate_version_id,pool) WHERE candidate_version_id<>'';
-CREATE INDEX IF NOT EXISTS worker_config_routes_version ON worker_config_routes(version_id,pool);
-CREATE INDEX IF NOT EXISTS worker_config_routes_shard ON worker_config_routes(pool,shard,host);
-CREATE INDEX IF NOT EXISTS worker_config_ops_pool ON worker_config_ops(pool,config_revision,ordinal);
 CREATE INDEX IF NOT EXISTS krun_worker_versions_artifact ON krun_worker_versions(artifact_id,worker_id);
 CREATE INDEX IF NOT EXISTS krun_resources_page ON krun_resources(org_id,kind,resource_id);
 CREATE INDEX IF NOT EXISTS krun_worker_idempotency_prefix ON krun_worker_idempotency(idem_key text_pattern_ops);
@@ -775,8 +718,7 @@ CREATE INDEX IF NOT EXISTS krun_worker_builds_schedulable ON krun_worker_builds(
 CREATE INDEX IF NOT EXISTS krun_worker_operations_schedulable ON krun_worker_operations(reconcile_after,created_at) WHERE state NOT IN ('succeeded','failed','available','superseded');
 CREATE TABLE IF NOT EXISTS worker_asset_objects(
  object_key text PRIMARY KEY,
- artifact_id text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now()
+ artifact_id text NOT NULL
 );
 CREATE INDEX IF NOT EXISTS worker_asset_objects_artifact ON worker_asset_objects(artifact_id,object_key);
 CREATE SEQUENCE IF NOT EXISTS worker_dirty_seq;
@@ -799,53 +741,16 @@ CREATE INDEX IF NOT EXISTS krun_worker_operations_version ON krun_worker_operati
 CREATE INDEX IF NOT EXISTS krun_worker_builds_artifact ON krun_worker_builds(artifact_id);
 CREATE INDEX IF NOT EXISTS krun_worker_environment_secrets_version ON krun_worker_environment_secrets(secret_version_id);
 CREATE INDEX IF NOT EXISTS krun_worker_version_secrets_version ON krun_worker_version_secrets(secret_version_id);
-CREATE TABLE IF NOT EXISTS worker_config_dirty (
- worker_id text PRIMARY KEY,
- generation bigint NOT NULL DEFAULT nextval('worker_dirty_seq')
-);
-CREATE INDEX IF NOT EXISTS worker_config_dirty_generation ON worker_config_dirty(generation,worker_id);
-CREATE TABLE IF NOT EXISTS worker_config_checkpoints (
- pool text NOT NULL,
- shard text NOT NULL,
- revision bigint NOT NULL,
- published_revision bigint NOT NULL DEFAULT 0,
- PRIMARY KEY(pool,shard)
-);
-CREATE OR REPLACE FUNCTION krun_mark_worker_config_dirty() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION krun_mark_resource_retention() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF TG_OP<>'INSERT' THEN
-  INSERT INTO worker_config_dirty(worker_id) VALUES(OLD.worker_id) ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');
- END IF;
- IF TG_OP<>'DELETE' THEN
-  INSERT INTO worker_config_dirty(worker_id) VALUES(NEW.worker_id) ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');
+ IF OLD.kind='worker' THEN
+  INSERT INTO worker_retention_scopes(worker_id) VALUES(OLD.resource_id)
+  ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');
  END IF;
  RETURN NULL;
 END $$;
-CREATE OR REPLACE TRIGGER version_url_update_dirty AFTER UPDATE OF version_url ON krun_worker_versions
- FOR EACH ROW WHEN (OLD.version_url IS DISTINCT FROM NEW.version_url) EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE TRIGGER version_url_delete_dirty AFTER DELETE ON krun_worker_versions
- FOR EACH ROW WHEN (OLD.version_url) EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE TRIGGER workers_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_workers FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE TRIGGER worker_env_config_dirty AFTER INSERT OR DELETE OR UPDATE OF enabled,version_id,candidate_version_id,candidate_weight ON krun_worker_environments FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE TRIGGER worker_domains_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_worker_domains FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE TRIGGER worker_placements_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_worker_placements FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
-CREATE OR REPLACE FUNCTION krun_mark_resource_config_dirty() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
- IF TG_OP<>'INSERT' AND OLD.kind='worker' THEN INSERT INTO worker_retention_scopes(worker_id) VALUES(OLD.resource_id) ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');INSERT INTO worker_config_dirty(worker_id) VALUES(OLD.resource_id) ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');END IF;
- IF TG_OP<>'DELETE' AND NEW.kind='worker' THEN INSERT INTO worker_config_dirty(worker_id) VALUES(NEW.resource_id) ON CONFLICT(worker_id) DO UPDATE SET generation=nextval('worker_dirty_seq');END IF;
- RETURN NULL;
-END $$;
-CREATE OR REPLACE TRIGGER resource_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_resources FOR EACH ROW EXECUTE FUNCTION krun_mark_resource_config_dirty();
-CREATE TABLE IF NOT EXISTS worker_runtime_acks (
-	pod_uid    text NOT NULL,
-	config_epoch text NOT NULL,
-	pool       text NOT NULL,
-	revision   bigint NOT NULL,
-	updated_at timestamptz NOT NULL,
-	PRIMARY KEY (pod_uid,config_epoch)
-);
-
-CREATE OR REPLACE TRIGGER deployment_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_worker_deployments FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
+CREATE OR REPLACE TRIGGER resource_retention AFTER UPDATE OR DELETE ON krun_resources
+ FOR EACH ROW EXECUTE FUNCTION krun_mark_resource_retention();
 
 CREATE TABLE IF NOT EXISTS krun_oauth_authorizations (
  auth_hash text PRIMARY KEY,
@@ -918,7 +823,6 @@ CREATE TABLE IF NOT EXISTS krun_worker_version_r2 (
 );
 CREATE INDEX IF NOT EXISTS krun_worker_version_r2_bucket ON krun_worker_version_r2(bucket_id);
 
-CREATE OR REPLACE TRIGGER retained_assets_config_dirty AFTER INSERT OR UPDATE OR DELETE ON krun_worker_retained_assets FOR EACH ROW EXECUTE FUNCTION krun_mark_worker_config_dirty();
 CREATE TABLE IF NOT EXISTS krun_worker_cleanup (
  worker_id text PRIMARY KEY,
  org_id text NOT NULL,
@@ -936,7 +840,6 @@ CREATE TABLE IF NOT EXISTS worker_runtime_generations (
  resource_id text NOT NULL,
  incarnation text NOT NULL DEFAULT replace(gen_random_uuid()::text,'-',''),
  generation bigint NOT NULL DEFAULT 2 CHECK(generation>0),
- changed_at timestamptz NOT NULL DEFAULT now(),
  deleted_at timestamptz,
  PRIMARY KEY(kind,resource_id)
 );
@@ -992,7 +895,7 @@ BEGIN
  VALUES(k,id,CASE WHEN removed THEN now() END)
  ON CONFLICT(kind,resource_id) DO UPDATE SET generation=worker_runtime_generations.generation+1,
  incarnation=CASE WHEN recreated OR (worker_runtime_generations.deleted_at IS NOT NULL AND NOT removed) THEN replace(gen_random_uuid()::text,'-','') ELSE worker_runtime_generations.incarnation END,
- changed_at=now(),deleted_at=excluded.deleted_at RETURNING generation INTO g;
+ deleted_at=excluded.deleted_at RETURNING generation INTO g;
  INSERT INTO worker_runtime_notifications(kind,resource_id,generation) VALUES(k,id,g)
  ON CONFLICT(kind,resource_id) DO UPDATE SET generation=excluded.generation,claimed_by='',claimed_at=NULL;
 END $$;
@@ -1131,10 +1034,3 @@ CREATE TABLE IF NOT EXISTS krun_workspace_transfers (
  expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS krun_workspace_transfers_expiry ON krun_workspace_transfers(expires_at);
-CREATE TABLE IF NOT EXISTS krun_previous_key_credentials (
- hash text PRIMARY KEY,
- key_id text NOT NULL,
- expires_at timestamptz NOT NULL
-);
-CREATE INDEX IF NOT EXISTS krun_previous_key_credentials_key ON krun_previous_key_credentials(key_id);
-CREATE INDEX IF NOT EXISTS krun_previous_key_credentials_expiry ON krun_previous_key_credentials(expires_at);

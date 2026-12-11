@@ -1,4 +1,3 @@
-import { fetchConfiguration } from "./storage.js";
 import {
   normalizePath,
   compileRules,
@@ -136,7 +135,7 @@ export class Metrics extends WorkerEntrypoint {
     }
 
     const samples = [
-      ...configMetricSamples(this.env),
+      ...configMetricSamples(),
       "# TYPE krun_worker_log_records_dropped_total counter",
       `krun_worker_log_records_dropped_total ${droppedLogRecords}`,
       "# HELP krun_execution_slot_loaded Number of Loader entries tracked by the serving runtime.",
@@ -207,7 +206,7 @@ async function storageGrant(env, props) {
   }
   const epoch = props.config_epoch;
   requireConfigView(epoch);
-  const key = view.epoch + "\0" + props.version_id + "\0" + props.binding + "\0" + props.bucket_id;
+  const key = configEpoch + "\0" + props.version_id + "\0" + props.binding + "\0" + props.bucket_id;
   const cached = storageGrants.get(key);
   if (
     cached &&
@@ -369,28 +368,13 @@ function storageResponse(request, response) {
   return new Response(stream, response);
 }
 
-// Bootstrap reads the configuration revision. Routes load on demand, and a
-// long-poll applies incremental updates to the cached routes.
-let view = { epoch: "", revision: 0, headRevision: null, routes: new Map(), versions: new Map() };
-const versionRefs = new Map();
+let configEpoch = "";
 const routeDescriptors = new WeakMap();
-const routeVersions = new Map();
-const routeFlights = new Map();
-const routeMisses = new Map();
-const ROUTE_CACHE_MAX = 4096;
-// Sync age affects observability and retirement, not admission of known traffic.
-const CONFIG_FRESHNESS_MS = 60_000;
-const CONFIG_ACK_MAX_STALE_MS = 10_000;
 const agentBundles = new Map();
 let agentBundleBytes = 0;
 let lastAgentProof = 0;
 let lastAgentCurrent = false;
-let usingResourceProtocol = false;
 let agentFreshnessMillis = 5000;
-
-function resourceProtocol(env) {
-  return env.CONFIG_PROTOCOL === "2";
-}
 
 async function agentJSON(env, path, headers = {}) {
   const response = await env.POOL_COORDINATOR.fetch("http://pool-coordinator/config/" + path, {
@@ -406,7 +390,6 @@ async function agentJSON(env, path, headers = {}) {
 }
 
 function applyAgentHead(head) {
-  usingResourceProtocol = true;
   if (
     Number.isSafeInteger(head.verify_millis) &&
     head.verify_millis >= 100 &&
@@ -414,11 +397,22 @@ function applyAgentHead(head) {
   ) {
     agentFreshnessMillis = head.verify_millis;
   }
-  if (!viewLoaded || head.config_epoch !== view.epoch) {
-    applyConfigHead(head);
+  if (!/^[0-9a-f]{32}$/.test(head.config_epoch)) {
+    throw new Error("invalid configuration epoch");
+  }
+  if (head.config_epoch !== configEpoch) {
+    for (const entry of servingWorkers.values()) {
+      entry.assetManifest = null;
+    }
+    servingWorkers.clear();
+    storageGrants.clear();
+    readGrants.clear();
+    manifests.clear();
     agentBundles.clear();
     agentBundleBytes = 0;
     lastAgentProof = 0;
+    lastSync = 0;
+    configEpoch = head.config_epoch;
   }
   lastAgentCurrent = head.config_current === true;
   configSyncHealthy = head.config_sync_healthy === true && head.config_fresh === true;
@@ -431,23 +425,30 @@ function applyAgentHead(head) {
   }
 }
 
-async function resolveAgentRoute(env, host, url, request) {
+async function resolveRoute(env, host, url, request) {
   const handle = request?.headers.get("x-krun-config-handle");
   let bundle = handle && agentBundles.get(handle);
   if (!bundle) {
-    const data =
-      handle && /^[a-f0-9]{64}$/.test(handle)
-        ? await agentJSON(env, "bundle/" + handle)
-        : await agentJSON(env, "resolve", {
-            "x-krun-host": host,
-            "x-krun-path": url?.pathname || "/",
-          });
+    let data;
+    try {
+      data =
+        handle && /^[a-f0-9]{64}$/.test(handle)
+          ? await agentJSON(env, "bundle/" + handle)
+          : await agentJSON(env, "resolve", {
+              "x-krun-host": host,
+              "x-krun-path": url?.pathname || "/",
+            });
+    } catch (error) {
+      if (error.status === 404) return null;
+      if (error.status === 400) return { invalidPath: true };
+      throw error;
+    }
     if (data.route?.host !== host || !data.handle || !/^[a-f0-9]{32}$/.test(data.config_epoch)) {
       throw new Error("invalid local configuration bundle");
     }
-    if (data.config_epoch !== view.epoch) {
+    if (data.config_epoch !== configEpoch) {
       applyAgentHead(await agentJSON(env, "head"));
-      if (data.config_epoch !== view.epoch) throw new Error("local configuration epoch changed");
+      if (data.config_epoch !== configEpoch) throw new Error("local configuration epoch changed");
     }
     const descriptors = routeVersionDescriptors(data.route, (id) => data.versions?.[id]);
     data.route.config_generation = data.target_generation;
@@ -467,7 +468,7 @@ async function resolveAgentRoute(env, host, url, request) {
       agentBundles.delete(key);
     }
   }
-  if (bundle.epoch !== view.epoch) throw new Error("local configuration epoch mismatch");
+  if (bundle.epoch !== configEpoch) throw new Error("local configuration epoch mismatch");
   return bundle.route;
 }
 
@@ -482,12 +483,10 @@ async function followAgent(env) {
     await sleep(1000);
   }
 }
-let viewLoaded = false;
 let booting = null;
 let started = false;
 let lastSync = 0;
 let configSyncHealthy = false;
-let lastAcceptedAck = null;
 let lastLoop = 0;
 const servingWorkers = new Map();
 const loadedWorkers = new Map();
@@ -832,7 +831,6 @@ async function platformResponse(env, path, init = {}, timeout = 2000) {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${env.RUNTIME_TOKEN}`);
   headers.set("x-runtime-pool", env.RUNTIME_POOL || "default");
-  if (resourceProtocol(env)) headers.set("x-krun-config-protocol", "2");
 
   if (init.body) {
     headers.set("content-type", "application/json");
@@ -861,71 +859,6 @@ async function platform(env, path, init = {}) {
   return response.json();
 }
 
-// Refresh during normal polling so the object store can still serve a
-// checkpoint when a route lookup temporarily cannot reach the control plane.
-async function checkpointGrant(env, refreshBefore = 5000) {
-  const epoch = view.epoch;
-  const key = epoch + "\0checkpoints";
-  const cached = readGrants.get(key);
-  if (usableReadGrant(cached) && Date.parse(cached.lease_until) > Date.now() + refreshBefore) {
-    return cached;
-  }
-  const grant = await platform(env, "/config/credentials?epoch=" + encodeURIComponent(epoch), {
-    method: "POST",
-  });
-  if (view.epoch !== epoch || !usableReadGrant(grant)) {
-    throw new Error("Checkpoint read grant unavailable");
-  }
-  lruPut(readGrants, key, grant, 1024);
-  return grant;
-}
-
-async function fetchCheckpoint(env, url, timeout) {
-  if (env.CONFIG_STORAGE_STS !== "1") {
-    return fetchConfiguration(env, url, timeout);
-  }
-  const epoch = view.epoch;
-  const base = env.CONFIG_BASE + "/epochs/" + epoch + "/";
-  if (!url.startsWith(base)) {
-    throw new Error("configuration URL outside checkpoint scope");
-  }
-  const name = url.slice(base.length);
-  if (!/^shards\/[a-f0-9]{2}\/(latest\.json|[0-9]+\.json\.gz)$/.test(name)) {
-    throw new Error("invalid checkpoint object name");
-  }
-  const grant = await checkpointGrant(env);
-  if (epoch !== view.epoch) {
-    throw new Error("checkpoint epoch changed");
-  }
-  const signed = await signRequest(grant, "GET", grant.prefix + name);
-  return fetch(signed.url, {
-    method: signed.method,
-    headers: signed.headers,
-    redirect: "manual",
-    signal: AbortSignal.timeout(timeout),
-  });
-}
-
-async function requestJSON(env, url, timeout) {
-  const response = await fetchCheckpoint(env, url, timeout);
-
-  if (!response.ok) {
-    throw new Error("config " + response.status);
-  }
-
-  return response.json();
-}
-
-async function requestBytes(env, url, timeout) {
-  const response = await fetchCheckpoint(env, url, timeout);
-
-  if (!response.ok) {
-    throw new Error("config " + response.status);
-  }
-
-  return new Uint8Array(await response.arrayBuffer());
-}
-
 async function gunzip(raw) {
   return new Uint8Array(
     await new Response(
@@ -934,144 +867,51 @@ async function gunzip(raw) {
   );
 }
 
-function applyConfigHead(head, pool) {
-  if (head?.lazy_routes !== true) {
-    throw new Error("unsupported config head");
-  }
-
-  if (pool && head.pool && head.pool !== pool) {
-    throw new Error("snapshot pool mismatch");
-  }
-  if (
-    !/^[0-9a-f]{32}$/.test(head.config_epoch) ||
-    !Number.isSafeInteger(head.config_revision) ||
-    head.config_revision < 0
-  ) {
-    throw new Error("invalid config cursor");
-  }
-
-  if (head.config_epoch !== view.epoch) {
-    for (const entry of servingWorkers.values()) {
-      entry.assetManifest = null;
-    }
-    servingWorkers.clear();
-    storageGrants.clear();
-    readGrants.clear();
-    manifests.clear();
-  }
-  view = {
-    epoch: head.config_epoch,
-    revision: head.config_revision,
-    headRevision: head.config_revision,
-    routes: new Map(),
-    versions: new Map(),
-  };
-  versionRefs.clear();
-  routeVersions.clear();
-  routeMisses.clear();
-  viewLoaded = true;
-  markConfigSynced();
-  lastAcceptedAck = null;
-
-  return view;
-}
-
-function invalidateConfig() {
-  viewLoaded = false;
-  lastSync = 0;
-  configSyncHealthy = false;
-}
-
-function markConfigSynced() {
-  lastSync = performance.now();
-  configSyncHealthy = true;
-}
-
-function configDenied(status) {
-  return status === 401 || status === 403;
-}
-
 function configFresh(now) {
-  return (
-    viewLoaded &&
-    (!usingResourceProtocol || configSyncHealthy) &&
-    now - lastSync < (usingResourceProtocol ? agentFreshnessMillis : CONFIG_FRESHNESS_MS)
-  );
+  return configEpoch !== "" && configSyncHealthy && now - lastSync < agentFreshnessMillis;
 }
 
-function configMetricSamples(env) {
+function configMetricSamples() {
   const now = performance.now();
   const fresh = configFresh(now);
-  const lag = view.headRevision === null ? null : view.headRevision - view.revision;
-  const currentACK =
-    !resourceProtocol(env) &&
-    viewLoaded &&
-    lastAcceptedAck?.revision === view.revision &&
-    now - lastAcceptedAck.time <= CONFIG_ACK_MAX_STALE_MS;
-  const converged = resourceProtocol(env)
-    ? fresh && lastAgentCurrent
-    : fresh && lag === 0 && currentACK;
   const samples = [
     "# HELP krun_runtime_config_fresh Whether the local configuration is within the freshness threshold.",
     "# TYPE krun_runtime_config_fresh gauge",
     `krun_runtime_config_fresh ${Number(fresh)}`,
-    "# HELP krun_runtime_config_ack_current Whether the control plane recently accepted an ACK for the applied revision.",
-    "# TYPE krun_runtime_config_ack_current gauge",
-    `krun_runtime_config_ack_current ${Number(currentACK)}`,
-    "# HELP krun_runtime_config_converged Whether the subscribed configuration is fresh and acknowledged; v1 also requires the global head.",
+    "# HELP krun_runtime_config_converged Whether the subscribed configuration is fresh and acknowledged.",
     "# TYPE krun_runtime_config_converged gauge",
-    `krun_runtime_config_converged ${Number(converged)}`,
+    `krun_runtime_config_converged ${Number(fresh && lastAgentCurrent)}`,
   ];
-  if (viewLoaded) {
+  if (configEpoch) {
     samples.push(
       "# HELP krun_runtime_config_sync_age_seconds Time since the last successful configuration sync.",
       "# TYPE krun_runtime_config_sync_age_seconds gauge",
       `krun_runtime_config_sync_age_seconds ${(now - lastSync) / 1000}`,
     );
   }
-  if (fresh && lag !== null) {
-    samples.push(
-      "# HELP krun_runtime_config_revision_lag Revisions remaining to the head last reported by the configuration feed.",
-      "# TYPE krun_runtime_config_revision_lag gauge",
-      `krun_runtime_config_revision_lag ${lag}`,
-    );
-  }
   return samples;
 }
 
-function requireConfigView(epoch = view.epoch) {
-  // Transport failures retain the last confirmed view. Only an explicit reset,
-  // epoch mismatch or configuration authorization denial fences that view.
-  if (!viewLoaded) {
+function requireConfigView(epoch = configEpoch) {
+  if (!configEpoch) {
     throw new Error("platform configuration is unconfirmed");
   }
-  if (view.epoch !== epoch) {
+  if (configEpoch !== epoch) {
     throw new Error("platform configuration epoch changed");
   }
 }
 
-async function bootstrapFromControl(env) {
-  if (resourceProtocol(env)) {
-    const head = await agentJSON(env, "head");
-    applyAgentHead(head);
-    return view;
-  }
-  const head = await platform(env, "/config/snapshot");
-
-  return applyConfigHead(head, env.RUNTIME_POOL || "default");
-}
-
 function ensureBootstrap(env) {
-  if (viewLoaded) {
-    return Promise.resolve(view);
+  if (configEpoch) {
+    return;
   }
-
   if (!booting) {
-    booting = bootstrapFromControl(env).finally(() => {
-      booting = null;
-    });
+    booting = agentJSON(env, "head")
+      .then(applyAgentHead)
+      .finally(() => {
+        booting = null;
+      });
   }
-
   return booting;
 }
 
@@ -1109,459 +949,15 @@ function routeVersionDescriptors(route, getVersion) {
   return descriptors;
 }
 
-function referenceRoute(route, descriptors) {
-  routeDescriptors.set(route, descriptors);
-  for (const [id, version] of descriptors) {
-    view.versions.set(id, version);
-    versionRefs.set(id, (versionRefs.get(id) || 0) + 1);
-  }
-}
-
-function unreferenceRoute(route) {
-  for (const id of routeVersionIDs(route)) {
-    const count = (versionRefs.get(id) || 0) - 1;
-    if (count > 0) {
-      versionRefs.set(id, count);
-    } else {
-      versionRefs.delete(id);
-      view.versions.delete(id);
-    }
-  }
-}
-
-function applyBatch(batch) {
-  if (batch.config_epoch !== view.epoch) {
-    return false;
-  }
-  if (!viewLoaded || Number(batch.from) !== view.revision) {
-    return false;
-  }
-  const revision = Number(batch.to);
-  const headRevision = batch.config_head_revision ?? null;
-  if (
-    !Number.isSafeInteger(revision) ||
-    revision <= view.revision ||
-    (headRevision !== null && (!Number.isSafeInteger(headRevision) || headRevision < revision))
-  ) {
-    return false;
-  }
-
-  // Resolve descriptors before changing indexes, so a malformed batch cannot
-  // leave a partial view or alter any descriptor held by an in-flight request.
-  const ops = batch.ops || [];
-  const supplied = new Map();
-  const updates = new Map();
-  for (const op of ops) {
-    if (op.type === "version_put" && op.version?.id) {
-      supplied.set(op.version.id, op.version);
-    } else if (
-      (op.type !== "route_upsert" && op.type !== "route_delete") ||
-      !op.host ||
-      (op.type === "route_upsert" &&
-        (op.route?.host !== op.host ||
-          (op.route.match ? op.route.match + ":" + op.route.path : "") !== (op.route_key || "")))
-    ) {
-      throw new Error("invalid config op " + op.type);
-    }
-  }
-
-  for (const op of ops) {
-    if (op.type === "version_put") {
-      continue;
-    }
-    const host = op.host.toLowerCase();
-    if (!view.routes.has(host) || (routeVersions.get(host) || 0) > revision) {
-      continue;
-    }
-    if (!op.route_key && op.type === "route_upsert") {
-      updates.set(
-        op,
-        routeVersionDescriptors(op.route, (id) => supplied.get(id) || view.versions.get(id)),
-      );
-    }
-  }
-
-  for (const op of ops) {
-    if (op.type === "version_put") {
-      if (versionRefs.has(op.version.id)) {
-        view.versions.set(op.version.id, op.version);
-      }
-      continue;
-    }
-    const host = op.host.toLowerCase();
-    const old = view.routes.get(host);
-    routeMisses.delete(host);
-    if (!old || (routeVersions.get(host) || 0) > revision) {
-      continue;
-    }
-    if (op.route_key) {
-      // Reload the complete host at one revision, including unchanged paths.
-      forgetRoute(host);
-      continue;
-    }
-    unreferenceRoute(old);
-    if (op.type === "route_delete") {
-      view.routes.delete(host);
-      routeVersions.delete(host);
-    } else {
-      view.routes.set(host, op.route);
-      routeVersions.set(host, revision);
-      referenceRoute(op.route, updates.get(op));
-    }
-  }
-
-  view.revision = revision;
-  view.headRevision = headRevision;
-  markConfigSynced();
-
-  return true;
-}
-
-function forgetRoute(host) {
-  const route = view.routes.get(host);
-  view.routes.delete(host);
-  routeVersions.delete(host);
-
-  for (const entry of Array.isArray(route) ? route : route ? [route] : []) {
-    unreferenceRoute(entry);
-  }
-}
-
-function matchManagedPath(routes, url) {
-  const raw = url.pathname;
-  if (/\/\/|%(?![0-9a-f]{2})|%(?:2f|5c|25|0[0-9a-f]|1[0-9a-f]|7f)/i.test(raw)) {
-    return { invalidPath: true };
-  }
-  const path = raw.replace(/%([0-9a-f]{2})/gi, (escape, hex) => {
-    const character = String.fromCharCode(parseInt(hex, 16));
-    return /^[a-z0-9._~-]$/i.test(character) ? character : escape.toUpperCase();
-  });
-  if (path.split("/").some((segment) => segment === "." || segment === "..")) {
-    return { invalidPath: true };
-  }
-  let best = null;
-  for (const route of routes) {
-    if (route.match === "exact" && path === route.path) {
-      return route;
-    }
-    if (
-      route.match === "prefix" &&
-      (route.path === "/" || path === route.path || path.startsWith(route.path + "/")) &&
-      (!best || route.path.length > best.path.length)
-    ) {
-      best = route;
-    }
-  }
-  return best;
-}
-
-async function resolveRoute(env, host, url, request) {
-  if (resourceProtocol(env)) return resolveAgentRoute(env, host, url, request);
-  const routes = await resolveHostRoutes(env, host);
-  if (!Array.isArray(routes)) {
-    return routes;
-  }
-  return url ? matchManagedPath(routes, url) : null;
-}
-
-async function resolveHostRoutes(env, host) {
-  const cached = view.routes.get(host);
-
-  if (cached) {
-    view.routes.delete(host);
-    view.routes.set(host, cached);
-
-    return cached;
-  }
-
-  if ((routeMisses.get(host) || 0) > Date.now()) {
-    return null;
-  }
-
-  const epoch = view.epoch;
-  return coalesce(routeFlights, epoch + "\0" + host, async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (!viewLoaded || view.epoch !== epoch) {
-        throw new Error("route lookup epoch changed");
-      }
-      const before = view;
-      const revision = before.revision;
-      let snapshot;
-      let fromStorage = false;
-
-      try {
-        const response = await platformResponse(
-          env,
-          "/config/routes/" + encodeURIComponent(host),
-          {},
-          2000,
-        );
-
-        if (configDenied(response.status) && before === view) {
-          invalidateConfig();
-          throw new Error("route lookup authorization rejected");
-        }
-
-        if (response.status === 404) {
-          if (before !== view || revision !== view.revision || !viewLoaded) {
-            continue;
-          }
-          if (response.headers.get("x-krun-config-epoch") !== epoch) {
-            invalidateConfig();
-            throw new Error("route lookup epoch mismatch");
-          }
-          const reported = response.headers.get("x-krun-config-revision");
-          if (
-            reported === null ||
-            !Number.isSafeInteger(Number(reported)) ||
-            Number(reported) < revision
-          ) {
-            throw new Error("route lookup revision is stale");
-          }
-          lruPut(routeMisses, host, Date.now() + 2000, 1024);
-
-          return null;
-        }
-
-        if (!response.ok) {
-          throw new Error("route lookup " + response.status);
-        }
-
-        snapshot = await response.json();
-      } catch (e) {
-        if (!env.CONFIG_BASE || before !== view || !viewLoaded) {
-          throw e;
-        }
-
-        const shard = (await sha256(host)).slice(0, 2);
-        const prefix = env.CONFIG_BASE + "/epochs/" + epoch + "/";
-        let latest;
-
-        try {
-          latest = await requestJSON(env, prefix + "shards/" + shard + "/latest.json", 2000);
-        } catch {
-          throw e;
-        }
-
-        const expected = "shards/" + shard + "/" + latest.config_revision + ".json.gz";
-        if (
-          latest.config_epoch !== epoch ||
-          !Number.isSafeInteger(latest.config_revision) ||
-          latest.config_revision < revision ||
-          latest.snapshot !== expected
-        ) {
-          throw new Error("route shard cursor mismatch");
-        }
-        const raw = await requestBytes(env, prefix + expected, 5000);
-
-        if ((await sha256(raw)) !== latest.sha256) {
-          throw new Error("route shard digest mismatch");
-        }
-
-        snapshot = JSON.parse(decoder.decode(await gunzip(raw)));
-        if (snapshot.config_revision !== latest.config_revision) {
-          throw new Error("route shard revision mismatch");
-        }
-        fromStorage = true;
-      }
-
-      if (snapshot.pool !== (env.RUNTIME_POOL || "default")) {
-        throw new Error("route lookup pool mismatch");
-      }
-
-      if (before !== view || revision !== view.revision || !viewLoaded) {
-        continue;
-      }
-      if (snapshot.config_epoch !== epoch || view.epoch !== epoch) {
-        if (!fromStorage && view.epoch === epoch) {
-          invalidateConfig();
-        }
-        throw new Error("route lookup epoch mismatch");
-      }
-      if (!Number.isSafeInteger(snapshot.config_revision) || snapshot.config_revision < revision) {
-        throw new Error("route lookup revision is stale");
-      }
-
-      const routes = [...(snapshot.routes || []), ...(snapshot.managed_routes || [])].filter(
-        (route) => route.host === host,
-      );
-
-      if (routes.length === 0) {
-        lruPut(routeMisses, host, Date.now() + 2000, 1024);
-
-        return null;
-      }
-
-      const managed = routes.every(
-        (route) =>
-          (route.match === "exact" || route.match === "prefix") && route.path?.startsWith("/"),
-      );
-      if (!managed && (routes.length !== 1 || routes[0].match)) {
-        throw new Error("invalid host route set");
-      }
-      const descriptors = routes.map((route) =>
-        routeVersionDescriptors(route, (id) => snapshot.versions?.[id]),
-      );
-      const value = managed ? routes : routes[0];
-
-      forgetRoute(host);
-      view.routes.set(host, value);
-      routeVersions.set(host, snapshot.config_revision);
-      routes.forEach((route, index) => referenceRoute(route, descriptors[index]));
-
-      while (view.routes.size > ROUTE_CACHE_MAX) {
-        forgetRoute(view.routes.keys().next().value);
-      }
-
-      return value;
-    }
-
-    throw new Error("route changed during cold lookup");
-  });
-}
-
-async function sendAck(env) {
-  const acknowledged = view;
-  const revision = acknowledged.revision;
-  try {
-    if (env.POOL_SLOT && env.POOL_SLOT !== "krun-unassigned-slot") {
-      const grant = await env.POOL_COORDINATOR.fetch("http://pool-coordinator/ack", {
-        headers: {
-          authorization: `Bearer ${env.MANAGEMENT_TOKEN}`,
-          "x-krun-config-epoch": acknowledged.epoch,
-          "x-krun-config-revision": String(revision),
-        },
-        signal: AbortSignal.timeout(1000),
-      });
-      if (!grant.ok || acknowledged !== view || revision !== view.revision) {
-        return;
-      }
-    }
-    await platform(env, "/ack", {
-      method: "POST",
-      body: JSON.stringify({
-        pod: env.POD_NAME,
-        pod_uid: env.POD_UID,
-        pool: env.RUNTIME_POOL || "default",
-        config_epoch: acknowledged.epoch,
-        revision,
-      }),
-    });
-    if (viewLoaded && acknowledged === view && revision >= (lastAcceptedAck?.revision ?? 0)) {
-      lastAcceptedAck = { revision, time: performance.now() };
-    }
-  } catch (e) {
-    if (acknowledged === view) {
-      configSyncHealthy = false;
-      if (e.status === 409 || configDenied(e.status)) {
-        invalidateConfig();
-      }
-    }
-  }
-}
-
-// One long-poll per Pod. 5s waits keep ack heartbeats fresh without the old
-// 500ms full-snapshot polling loop.
-async function follow(env) {
-  let backoff = 1000;
-  let lastAck = 0;
-  let lastCheckpointCheck = 0;
-
-  while (true) {
-    lastLoop = Date.now();
-
-    try {
-      await ensureBootstrap(env);
-
-      if (env.CONFIG_STORAGE_STS === "1" && Date.now() - lastCheckpointCheck > 30000) {
-        lastCheckpointCheck = Date.now();
-        await checkpointGrant(env, 60000).catch(() => {});
-      }
-
-      if (Date.now() - lastAck > 5000) {
-        await sendAck(env);
-        lastAck = Date.now();
-        if (!viewLoaded) {
-          continue;
-        }
-      }
-
-      const polled = view;
-      const since = polled.revision;
-      const response = await platformResponse(
-        env,
-        `/config/changes?since=${since}&epoch=${polled.epoch}&wait=5s`,
-        {},
-        30000,
-      );
-      if (polled !== view || since !== view.revision || !viewLoaded) {
-        continue;
-      }
-
-      if (response.status === 204) {
-        if (response.headers.get("x-krun-config-epoch") !== polled.epoch) {
-          invalidateConfig();
-          continue;
-        }
-        polled.headRevision = polled.revision;
-        markConfigSynced();
-        await sleep(250);
-        backoff = 1000;
-        continue;
-      }
-
-      if (response.status === 409) {
-        invalidateConfig();
-        await ensureBootstrap(env);
-        lastAck = 0;
-        backoff = 1000;
-        continue;
-      }
-
-      if (!response.ok) {
-        if (configDenied(response.status)) {
-          invalidateConfig();
-        }
-        throw new Error("config changes " + response.status);
-      }
-
-      const batch = await response.json();
-      if (polled !== view || since !== view.revision || !viewLoaded) {
-        continue;
-      }
-
-      let applied = false;
-      try {
-        applied = applyBatch(batch);
-      } catch (e) {
-        invalidateConfig();
-        throw e;
-      }
-
-      if (!applied) {
-        invalidateConfig();
-        await ensureBootstrap(env);
-      }
-
-      backoff = 1000;
-    } catch (e) {
-      configSyncHealthy = false;
-      await sleep(backoff);
-      backoff = Math.min(backoff * 2, 15000);
-    }
-  }
-}
-
 function ensureStarted(env, ctx) {
-  usingResourceProtocol = resourceProtocol(env);
-  // A cancelled waitUntil callback may never run follow()'s finally; restart a
+  // A cancelled waitUntil callback may never run the follow loop's finally; restart a
   // loop that has made no progress for two minutes.
   if (started && Date.now() - lastLoop < 120000) {
     return;
   }
 
   started = true;
-  const loop = (resourceProtocol(env) ? followAgent(env) : follow(env)).finally(() => {
+  const loop = followAgent(env).finally(() => {
     started = false;
   });
 
@@ -1585,7 +981,7 @@ function usableReadGrant(grant) {
 }
 
 async function readGrant(env, key, endpoint, initial) {
-  key = view.epoch + "\0" + key;
+  key = configEpoch + "\0" + key;
   const cached = readGrants.get(key);
   if (usableReadGrant(cached)) {
     lruPut(readGrants, key, cached, 1024);
@@ -1661,7 +1057,7 @@ async function assetManifest(env, version) {
     return loaded;
   }
 
-  const key = view.epoch + "\0" + version.id;
+  const key = configEpoch + "\0" + version.id;
   const cached = manifests.get(key);
 
   if (cached) {
@@ -1817,7 +1213,6 @@ export class VersionAssets extends WorkerEntrypoint {
 }
 const bindingName = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const reservedBindings = new Set([
-  "CONFIG_PROTOCOL",
   "POOL_COORDINATOR",
   "POOL_SLOT",
   "PLATFORM",
@@ -1825,14 +1220,9 @@ const reservedBindings = new Set([
   "RUNTIME_TOKEN",
   "RUNTIME_POOL",
   "MANAGEMENT_TOKEN",
-  "CONFIG_BASE",
-  "CONFIG_STORAGE_STS",
   "POD_NAME",
   "POD_UID",
   "ASSETS_CACHE_MAX",
-  "STORAGE_ACCESS_KEY",
-  "STORAGE_SECRET_KEY",
-  "STORAGE_REGION",
   "STATIC_DOMAINS",
 ]);
 const magicBindings = new Set(["__proto__", "prototype", "constructor"]);
@@ -2990,23 +2380,8 @@ async function historicalAssetResponse(env, route, selected, request, url, epoch
 
   // Another Pod may already serve the new HTML. Resolve only hashed asset
   // misses against the current route without changing this request's selection.
-  const latest = await platform(env, "/config/routes/" + encodeURIComponent(route.host));
+  const updated = await resolveRoute(env, route.host, url);
   requireConfigView(epoch);
-  if (
-    latest.config_epoch !== epoch ||
-    latest.pool !== (env.RUNTIME_POOL || "default") ||
-    !Number.isSafeInteger(latest.config_revision) ||
-    latest.config_revision < view.revision
-  ) {
-    return null;
-  }
-  const matching =
-    (route.match ? latest.managed_routes : latest.routes)?.filter(
-      (item) => item.host === route.host,
-    ) || [];
-  const updated = route.match
-    ? matchManagedPath(matching, url)
-    : matching.find((item) => !item.match);
   if (
     !updated?.enabled ||
     updated.worker_id !== route.worker_id ||
@@ -3018,7 +2393,7 @@ async function historicalAssetResponse(env, route, selected, request, url, epoch
   for (const id of local) {
     ids.delete(id);
   }
-  const updatedDescriptors = routeVersionDescriptors(updated, (id) => latest.versions?.[id]);
+  const updatedDescriptors = routeDescriptors.get(updated);
   return readHistoricalAsset(env, request, url, ids, updatedDescriptors);
 }
 
@@ -3216,7 +2591,7 @@ export class Private extends WorkerEntrypoint {
       ensureStarted(this.env, this.ctx);
       await ensureBootstrap(this.env);
       requireConfigView();
-      let epoch = view.epoch;
+      let epoch = configEpoch;
       if (Object.hasOwn(staticDomains, url.hostname)) {
         const response = await staticDomainResponse(
           this.env,
@@ -3229,7 +2604,7 @@ export class Private extends WorkerEntrypoint {
       }
 
       const route = await resolveRoute(this.env, url.hostname.toLowerCase(), url, request);
-      if (resourceProtocol(this.env)) epoch = view.epoch;
+      epoch = configEpoch;
       requireConfigView(epoch);
 
       if (route?.invalidPath) {
@@ -3268,7 +2643,7 @@ export class Private extends WorkerEntrypoint {
 export class Management extends WorkerEntrypoint {
   async fetch(request) {
     // The readiness probe starts the follow loop, so an idle Pod still converges
-    // and acks new config revisions even when it receives no business traffic.
+    // even when the Pod receives no business traffic.
     const validatorOnly = this.env.VALIDATOR_ONLY === "true";
 
     if (!validatorOnly) {
@@ -3286,8 +2661,7 @@ export class Management extends WorkerEntrypoint {
 
     try {
       if (path === "/config-probe") {
-        if (validatorOnly || !resourceProtocol(this.env))
-          return json({ error: "unsupported protocol" }, 409);
+        if (validatorOnly) return json({ error: "denied" }, 403);
         const input = await request.json();
         if (typeof input.host !== "string" || input.host.length > 253)
           return json({ error: "invalid host" }, 400);
@@ -3297,7 +2671,7 @@ export class Management extends WorkerEntrypoint {
           input.host,
           new URL("http://" + input.host + (input.path || "/")),
         );
-        const epoch = view.epoch;
+        const epoch = configEpoch;
         requireConfigView(epoch);
         if (
           !route?.enabled ||
@@ -3329,7 +2703,6 @@ export class Management extends WorkerEntrypoint {
           pod_uid: this.env.POD_UID,
           pool: this.env.RUNTIME_POOL || "default",
           config_epoch: epoch,
-          config_protocol: 2,
           target_generation: route.config_generation,
           version_id: descriptor.id,
         });
@@ -3344,9 +2717,9 @@ export class Management extends WorkerEntrypoint {
         }
         await ensureBootstrap(this.env);
         requireConfigView();
-        let epoch = view.epoch;
+        let epoch = configEpoch;
         const route = await resolveRoute(this.env, host);
-        if (resourceProtocol(this.env)) epoch = view.epoch;
+        epoch = configEpoch;
         requireConfigView(epoch);
         if (!route?.enabled || (route.expires_at && Date.parse(route.expires_at) <= Date.now())) {
           return json({ error: "service target unavailable" }, 404);
@@ -3423,14 +2796,11 @@ export class Management extends WorkerEntrypoint {
         hyperdrive_protocol: this.env.HYPERDRIVE_DIRECT_EGRESS ? 2 : 0,
         pod_uid: this.env.POD_UID,
         pool: this.env.RUNTIME_POOL || "default",
-        config_epoch: view.epoch,
-        config_protocol: resourceProtocol(this.env) ? 2 : 1,
+        config_epoch: configEpoch,
         config_fresh: configFresh(performance.now()),
-        revision: view.revision,
         stale_ms: performance.now() - lastSync,
       });
-      response.headers.set("x-krun-config-epoch", view.epoch);
-      response.headers.set("x-krun-config-revision", String(view.revision));
+      response.headers.set("x-krun-config-epoch", configEpoch);
       return response;
     } catch (e) {
       const dependency = String(e.message).startsWith("platform");

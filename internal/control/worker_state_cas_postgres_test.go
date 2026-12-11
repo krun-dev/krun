@@ -2,21 +2,18 @@ package control
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage"
 )
 
 func confirmOperationAtCurrentEpoch(store *Store, ctx context.Context, id, pool string, revision int64) error {
-	cursor, err := store.ConfigPosition(ctx)
+	epoch, _, err := store.RuntimeGenerations(ctx, nil)
 	if err != nil {
 		return err
 	}
-	cursor.Revision = revision
-	return store.ConfirmOperation(ctx, id, pool, cursor)
+	return store.ConfirmOperation(ctx, id, pool, storage.RuntimeOperationTarget{Epoch: epoch, Generation: revision})
 }
 
 func addOperationTestPlacement(st *State, op WorkerOperation) {
@@ -103,7 +100,7 @@ func TestPostgresOperationRejectsExpiredClaimAfterTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	const edge = 5
-	if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET edge_revision=$2,edge_pool='default' WHERE operation_id=$1`, op.ID, edge); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET resource_generation=$2,resource_pool='default',resource_epoch=(SELECT value FROM krun_meta WHERE key='worker_config_epoch') WHERE operation_id=$1`, op.ID, edge); err != nil {
 		t.Fatal(err)
 	}
 	if err := confirmOperationAtCurrentEpoch(store, ctx, op.ID, "default", 4); err != nil {
@@ -135,7 +132,7 @@ func TestPostgresOperationConfirmationRequiresCurrentDeployment(t *testing.T) {
 	ctx := t.Context()
 	pool := postgresTestPool(store)
 	op := WorkerOperation{ID: "op-ack", Worker: "svc-ack", Organization: "org-ack", Environment: "production",
-		Version: "rel-ack", State: "committed", Kind: "publish", DeploymentRevision: 1, EdgeRevision: 5, Created: now(),
+		Version: "rel-ack", State: "committed", Kind: "publish", DeploymentRevision: 1, Created: now(),
 		Steps: []WorkerStep{{Name: "artifact"}, {Name: "candidate"}, {Name: "commit"}, {Name: "synchronize"}}}
 	if err := store.Update(ctx, PartitionWorkers, func(st *State) error {
 		st.Workers.Workers[op.Worker] = Worker{Worker: op.Worker, Organization: op.Organization,
@@ -146,10 +143,10 @@ func TestPostgresOperationConfirmationRequiresCurrentDeployment(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET edge_pool='default' WHERE operation_id=$1`, op.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET resource_generation=5,resource_pool='default',resource_epoch=(SELECT value FROM krun_meta WHERE key='worker_config_epoch') WHERE operation_id=$1`, op.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := confirmOperationAtCurrentEpoch(store, ctx, op.ID, "default", int64(op.EdgeRevision)); err != nil {
+	if err := confirmOperationAtCurrentEpoch(store, ctx, op.ID, "default", 5); err != nil {
 		t.Fatal(err)
 	}
 	var state string
@@ -186,7 +183,7 @@ func TestPostgresRollbackSupersedesUnconfirmedPublish(t *testing.T) {
 		if ok, err := store.CommitOperation(ctx, claim); err != nil || !ok {
 			t.Fatalf("commit %s: ok=%t err=%v", id, ok, err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET edge_revision=$2,edge_pool='default' WHERE operation_id=$1`, id, edge); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE krun_worker_operations SET resource_generation=$2,resource_pool='default',resource_epoch=(SELECT value FROM krun_meta WHERE key='worker_config_epoch') WHERE operation_id=$1`, id, edge); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -242,7 +239,7 @@ func TestPostgresEnvironmentRemovalSupersedesCommittedDeployment(t *testing.T) {
 			}
 			op := WorkerOperation{ID: "op-preview", Worker: "svc-preview", Organization: "org-preview",
 				Environment: "preview", Version: "rel-preview", State: "committed", Kind: "publish",
-				DeploymentRevision: 1, EdgeRevision: 5, Created: now()}
+				DeploymentRevision: 1, Created: now()}
 			if err := store.Update(ctx, PartitionWorkers, func(st *State) error {
 				st.Workers.Workers[op.Worker] = Worker{Worker: op.Worker, Organization: op.Organization,
 					Environments: map[string]WorkerEnvironment{
@@ -294,126 +291,6 @@ func TestPostgresEnvironmentRemovalSupersedesCommittedDeployment(t *testing.T) {
 				t.Fatalf("retired environment deployment accepted a late ACK: %+v", got)
 			}
 		})
-	}
-}
-
-func TestPostgresOperationPinsPublishedEdgeRevision(t *testing.T) {
-	store := postgresTestStore(t)
-	ctx := t.Context()
-	pool := postgresTestPool(store)
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO krun_workers(worker_id,org_id) VALUES('worker','org');
-		INSERT INTO krun_worker_placements(worker_id,pool_id,org_id,network_profile,role,state)
-			VALUES('worker','default','org','default','primary','active');
-		INSERT INTO krun_worker_environments(worker_id,env_name,enabled,version_id,deployment_revision)
-			VALUES('worker','production',true,'rel-edge',1);
-		INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,state,version_id,deployment_revision)
-			VALUES('op-edge','publish','org','worker','production','committed','rel-edge',1);
-		UPDATE krun_meta SET value='10' WHERE key='worker_config_head';
-	`); err != nil {
-		t.Fatal(err)
-	}
-	// Another observer can still be holding 10 when the publisher clears the
-	// worker's dirty generation. Its stale head must never become an ACK target.
-	if got, err := store.PinOperationEdgeRevision(ctx, "op-edge", "default"); err != nil || got != 0 {
-		t.Fatalf("dirty worker pinned an edge revision: revision=%d err=%v", got, err)
-	}
-	dirty, err := store.DirtyWorkers(ctx)
-	if err != nil || len(dirty) != 1 {
-		t.Fatalf("dirty workers: %v err=%v", dirty, err)
-	}
-	version := domain.WorkerVersion{ID: "rel-edge", Worker: "worker", Organization: "org", Environment: "production"}
-	route := domain.EdgeConfigRoute{Worker: "worker", Host: "worker.example.test", Version: version.ID, Pool: "default", Enabled: true}
-	revision, won, err := store.AppendConfigDelta(ctx, 10, dirty, []domain.EdgeConfigOp{
-		{Type: "version_put", Pool: "default", Version: &version},
-		{Type: "route_upsert", Pool: "default", Host: route.Host, Route: &route},
-	})
-	if err != nil || !won || revision != 11 {
-		t.Fatalf("publish target: revision=%d won=%t err=%v", revision, won, err)
-	}
-	if got, err := store.PinOperationEdgeRevision(ctx, "op-edge", "wrong-pool"); err != nil || got != 0 {
-		t.Fatalf("unpublished pool pinned an edge revision: revision=%d err=%v", got, err)
-	}
-	first, err := store.PinOperationEdgeRevision(ctx, "op-edge", "default")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first != 11 {
-		t.Fatalf("first edge revision = %d, want 11", first)
-	}
-	// Model unrelated config churn after this operation committed. Its durable
-	// acknowledgement target must stay at the first containing revision.
-	if _, err := pool.Exec(ctx, `UPDATE krun_meta SET value='37' WHERE key='worker_config_head'`); err != nil {
-		t.Fatal(err)
-	}
-	second, err := store.PinOperationEdgeRevision(ctx, "op-edge", "default")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second != 11 {
-		t.Fatalf("edge revision followed global head: got %d, want 11", second)
-	}
-	var stored int64
-	if err = pool.QueryRow(ctx, `SELECT edge_revision FROM krun_worker_operations WHERE operation_id='op-edge'`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != 11 {
-		t.Fatalf("stored edge revision = %d, want 11", stored)
-	}
-
-	move, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer move.Rollback(ctx)
-	if _, err := move.Exec(ctx, `UPDATE krun_worker_placements SET pool_id='pool-b' WHERE worker_id='worker'`); err != nil {
-		t.Fatal(err)
-	}
-	ackCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	err = confirmOperationAtCurrentEpoch(store, ackCtx, "op-edge", "default", 11)
-	cancel()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("confirmation did not wait for the in-flight placement move: err=%v", err)
-	}
-	if err := move.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := store.PinOperationEdgeRevision(ctx, "op-edge", "default"); err != nil || got != 0 {
-		t.Fatalf("old pool still owns the ACK target: revision=%d err=%v", got, err)
-	}
-	if got, err := store.PinOperationEdgeRevision(ctx, "op-edge", "pool-b"); err != nil || got != 0 {
-		t.Fatalf("new pool accepted the old pool's revision: revision=%d err=%v", got, err)
-	}
-	if err := confirmOperationAtCurrentEpoch(store, ctx, "op-edge", "default", 11); err != nil {
-		t.Fatal(err)
-	}
-	dirty, err = store.DirtyWorkers(ctx)
-	if err != nil || len(dirty) != 1 {
-		t.Fatalf("dirty workers after pool move: %v err=%v", dirty, err)
-	}
-	route.Pool = "pool-b"
-	revision, won, err = store.AppendConfigDelta(ctx, 37, dirty, []domain.EdgeConfigOp{
-		{Type: "version_put", Pool: "pool-b", Version: &version},
-		{Type: "route_upsert", Pool: "pool-b", Host: route.Host, Route: &route},
-	})
-	if err != nil || !won || revision != 38 {
-		t.Fatalf("publish in new pool: revision=%d won=%t err=%v", revision, won, err)
-	}
-	if got, err := store.PinOperationEdgeRevision(ctx, "op-edge", "pool-b"); err != nil || got != 38 {
-		t.Fatalf("new pool did not pin its projection: revision=%d err=%v", got, err)
-	}
-	if err := confirmOperationAtCurrentEpoch(store, ctx, "op-edge", "pool-b", 37); err != nil {
-		t.Fatal(err)
-	}
-	var state string
-	if err := pool.QueryRow(ctx, `SELECT state FROM krun_worker_operations WHERE operation_id='op-edge'`).Scan(&state); err != nil || state != "committed" {
-		t.Fatalf("older ACK confirmed the move: state=%q err=%v", state, err)
-	}
-	if err := confirmOperationAtCurrentEpoch(store, ctx, "op-edge", "pool-b", 38); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, `SELECT state FROM krun_worker_operations WHERE operation_id='op-edge'`).Scan(&state); err != nil || state != "available" {
-		t.Fatalf("current ACK did not confirm the move: state=%q err=%v", state, err)
 	}
 }
 

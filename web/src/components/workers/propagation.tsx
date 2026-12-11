@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, APIError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
 import { Badge } from "@/components/ui/badge";
 
@@ -18,13 +18,11 @@ export type Propagation = {
 export function PropagationStatus({ base, environment }: { base: string; environment: string }) {
   const [value, setValue] = useState<Propagation | null>(null);
   const [error, setError] = useState("");
-  const [legacy, setLegacy] = useState(false);
   useEffect(() => {
     let disposed = false;
     let loading = false;
     setValue(null);
     setError("");
-    setLegacy(false);
     async function refresh() {
       if (loading) return;
       loading = true;
@@ -38,8 +36,7 @@ export function PropagationStatus({ base, environment }: { base: string; environ
         }
       } catch (e) {
         if (!disposed) {
-          if (e instanceof APIError && e.code === "CONFIG_PROTOCOL_REQUIRED") setLegacy(true);
-          else setError(errorMessage(e));
+          setError(errorMessage(e));
         }
       } finally {
         loading = false;
@@ -52,7 +49,6 @@ export function PropagationStatus({ base, environment }: { base: string; environ
       window.clearInterval(timer);
     };
   }, [base, environment]);
-  if (legacy) return null;
   return (
     <section
       className="mt-4 rounded-md border p-3 text-sm"

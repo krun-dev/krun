@@ -1,3 +1,4 @@
+import { configHead, configBundle, serveConfigFixture } from "./config-coordinator-fixture.mjs";
 import { fixtureConfigEpoch } from "./entry-source.mjs";
 import { fixtureRead, readObjectURL } from "./read-grant.mjs";
 import assert from "node:assert/strict";
@@ -58,8 +59,6 @@ function tar(files) {
 }
 const sharedValidator = process.argv.includes("--shared-validator");
 const supervisor = process.env.KRUN_TEST_SUPERVISOR;
-const resourceAgent = process.env.KRUN_TEST_RESOURCE_AGENT === "1";
-assert.ok(!resourceAgent || supervisor, "resource agent smoke requires KRUN_TEST_SUPERVISOR");
 assert.ok(!(supervisor && sharedValidator), "supervisor is only for serving runtimes");
 let servingAcknowledgements = 0;
 const sharedSource = `import {env, WorkerEntrypoint} from 'cloudflare:workers';
@@ -531,7 +530,7 @@ const platform = http.createServer((request, response) => {
     new URL(request.url, "http://127.0.0.1:" + platform.address().port),
     request.method,
   );
-  if (url.pathname.includes("/config/") || url.pathname.endsWith("/ack")) {
+  if (url.pathname.startsWith("/config/")) {
     servingRequests++;
   }
   if (url.pathname.includes("/static-assets/") && url.pathname.endsWith("/credentials")) {
@@ -555,45 +554,25 @@ const platform = http.createServer((request, response) => {
     response.end(archive);
     return;
   }
-  if (url.pathname.endsWith("/config/snapshot")) {
-    response.end(
-      JSON.stringify({
-        pool: "default",
-        config_epoch: fixtureConfigEpoch,
-        config_revision: 1,
-        lazy_routes: true,
-      }),
+  if (url.pathname === "/config/head") {
+    serveConfigFixture(response, configHead());
+    return;
+  }
+  if (url.pathname === "/config/resolve") {
+    const host = request.headers["x-krun-host"];
+    serveConfigFixture(
+      response,
+      configBundle(
+        {
+          host,
+          worker_id: descriptor.worker_id,
+          environment: descriptor.environment,
+          enabled: true,
+          version: descriptor.id,
+        },
+        { [descriptor.id]: descriptor },
+      ),
     );
-    return;
-  }
-  if (url.pathname.includes("/config/routes/")) {
-    response.end(
-      JSON.stringify({
-        pool: "default",
-        config_epoch: fixtureConfigEpoch,
-        config_revision: 1,
-        routes: [
-          {
-            host: url.pathname.endsWith("/127.0.0.1") ? "127.0.0.1" : "fixture.test",
-            enabled: true,
-            version: descriptor.id,
-          },
-        ],
-        versions: { [descriptor.id]: descriptor },
-      }),
-    );
-    return;
-  }
-  if (url.pathname.endsWith("/config/changes")) {
-    setTimeout(() => {
-      response.writeHead(204, { "x-krun-config-epoch": fixtureConfigEpoch });
-      response.end();
-    }, 200);
-    return;
-  }
-  if (url.pathname.endsWith("/ack")) {
-    servingAcknowledgements++;
-    response.end("{}");
     return;
   }
   if (url.pathname.endsWith("/assets")) {
@@ -619,7 +598,7 @@ const platform = http.createServer((request, response) => {
   response.end("{}");
 });
 let resourceStream = null;
-if (resourceAgent) {
+if (supervisor) {
   const { resourceStreamFixture } = await import("./resource-stream-fixture.mjs");
   resourceStream = resourceStreamFixture(
     platform,
@@ -664,7 +643,6 @@ const moduleNames = [
   "assets.js",
   "service.js",
   "cache.js",
-  "storage.js",
   ...["binding", "metadata", "xml", "signature", "signer"].map((name) => "storage/" + name + ".js"),
 ];
 const modules = moduleNames
@@ -709,8 +687,7 @@ const privateSocket = sharedValidator
   : `,(name="private",address="127.0.0.1:${port}",http=(),service=(name="entry",entrypoint="Private"))`;
 const executionBindings = supervisor
   ? ',(name="POOL_SLOT",text="krun-unassigned-slot"),(name="POOL_COORDINATOR",service="pool-coordinator")'
-  : "";
-const resourceBindings = resourceAgent ? ', (name="CONFIG_PROTOCOL",text="2")' : "";
+  : ',(name="POOL_COORDINATOR",service="platform")';
 const executionService = supervisor
   ? `(name="pool-coordinator",external=(address="127.0.0.1:${coordinatorPort}",http=())),`
   : "";
@@ -719,7 +696,7 @@ const config = `using W=import "/workerd/workerd.capnp";
 const config :W.Config=(services=[
  (name="entry",worker=(modules=[${modules}],compatibilityDate="2026-09-28",compatibilityFlags=["experimental","enable_ctx_exports","enable_request_signal","request_signal_passthrough"],bindings=[${sources},(name="CACHE_SOURCE",text=embed ${JSON.stringify(path.join(root, "cache.js"))}),
  (name="LOADER",workerLoader=(id="r2-smoke")),(name="PLATFORM",service="platform"),(name="POD_UID",text="uid"),(name="POD_NAME",text="pod"),(name="RUNTIME_POOL",text="${sharedValidator ? "validation" : "default"}"),(name="RUNTIME_TOKEN",text="${sharedValidator ? "validator-only-token" : "test"}"),(name="MANAGEMENT_TOKEN",text="test-management"),
- ${objectBindings},(name="STATIC_DOMAINS",text=${staticDomains})${executionBindings}${resourceBindings}],globalOutbound="network")),
+ ${objectBindings},(name="STATIC_DOMAINS",text=${staticDomains})${executionBindings}],globalOutbound="network")),
  (name="platform",external=(address="127.0.0.1:${platformPort}",http=())),
  ${sharedValidator ? "" : objectService + ","}
  ${executionService}
@@ -728,7 +705,7 @@ const config :W.Config=(services=[
 // Use JSON escaping for the nested text binding instead of Cap'n Proto escapes.
 const configPath = path.join(directory, "runtime.capnp");
 let renderedConfig = config;
-if (resourceAgent) {
+if (supervisor) {
   const tokenFile = path.join(directory, "runtime-token");
   const podFile = path.join(directory, "pod-uid");
   writeFileSync(tokenFile, "test", { mode: 0o600 });
@@ -736,7 +713,7 @@ if (resourceAgent) {
   renderedConfig =
     "# krun-config-agent " +
     JSON.stringify({
-      control_url: `http://127.0.0.1:${platformPort}/api/internal/workers/config/v2/watch`,
+      control_url: `http://127.0.0.1:${platformPort}/api/internal/workers/config/watch`,
       pool: "default",
       token_file: tokenFile,
       pod_file: podFile,
@@ -859,7 +836,7 @@ try {
   if (supervisor) {
     const response = await fetch(`http://127.0.0.1:${managementPort}/ready`);
     assert.equal(response.status, 200, output);
-    assert.equal((await response.json()).revision, resourceAgent ? 0 : 1);
+    assert.equal((await response.json()).config_epoch, fixtureConfigEpoch);
   }
   if (sharedValidator) {
     const readyResponse = await fetch(`http://127.0.0.1:${managementPort}/ready`);
@@ -1225,7 +1202,7 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.ok(servingAcknowledgements > 0, output);
-    if (resourceAgent) {
+    {
       const probe = await fetch(`http://127.0.0.1:${managementPort}/config-probe`, {
         method: "POST",
         headers: { authorization: "Bearer test-management", "content-type": "application/json" },

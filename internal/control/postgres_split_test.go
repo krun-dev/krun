@@ -315,7 +315,7 @@ func TestPostgresWorkerPreviewSetCASPreventsConcurrentLimitOverflow(t *testing.T
 func workerDirtyGenerationForTest(t *testing.T, store *Store) int64 {
 	t.Helper()
 	var generation int64
-	if err := postgresTestPool(store).QueryRow(context.Background(), `SELECT last_value FROM worker_dirty_seq`).Scan(&generation); err != nil {
+	if err := postgresTestPool(store).QueryRow(context.Background(), `SELECT COALESCE(sum(generation),0) FROM worker_runtime_route_dirty`).Scan(&generation); err != nil {
 		t.Fatal(err)
 	}
 	return generation
@@ -336,49 +336,6 @@ func assertOneWorkerCASWinner(t *testing.T, errs <-chan error) {
 	}
 	if succeeded != 1 || conflicted != 1 {
 		t.Fatalf("succeeded=%d conflicted=%d", succeeded, conflicted)
-	}
-}
-
-func TestPostgresConfigRevisionCASIsExclusive(t *testing.T) {
-	store := postgresTestStore(t)
-	ctx := context.Background()
-	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO worker_config_dirty(worker_id) VALUES('site-cas')`); err != nil {
-		t.Fatal(err)
-	}
-	dirty, err := store.DirtyWorkers(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	type result struct {
-		won bool
-		err error
-	}
-	start := make(chan struct{})
-	results := make(chan result, 2)
-	for range 2 {
-		go func() {
-			<-start
-			_, won, err := store.AppendConfigDelta(ctx, 0, dirty, []workerConfigOp{{Type: "route_upsert", Pool: "default", Host: "site.workers.test", Route: &workerConfigRoute{Worker: "site-cas", Host: "site.workers.test", Pool: "default"}}})
-			results <- result{won, err}
-		}()
-	}
-	close(start)
-	winners := 0
-	for range 2 {
-		r := <-results
-		if r.err != nil {
-			t.Fatal(r.err)
-		}
-		if r.won {
-			winners++
-		}
-	}
-	if winners != 1 {
-		t.Fatalf("CAS winners=%d", winners)
-	}
-	head, _, err := store.ConfigState(ctx)
-	if err != nil || head != 1 {
-		t.Fatalf("head=%d err=%v", head, err)
 	}
 }
 

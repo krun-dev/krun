@@ -8,14 +8,12 @@ const directory = mkdtempSync(join(tmpdir(), "krun-resource-config-"));
 try {
   writeFileSync(
     join(directory, "entry.mjs"),
-    loadRuntimeSource() + "\nexport { applyAgentHead, resolveAgentRoute, configMetricSamples };\n",
+    loadRuntimeSource() + "\nexport { applyAgentHead, resolveRoute, configMetricSamples };\n",
   );
   const entry = await import("file://" + join(directory, "entry.mjs"));
   const handle = "b".repeat(64);
   const head = {
     config_epoch: fixtureConfigEpoch,
-    config_revision: 0,
-    lazy_routes: true,
     config_sync_healthy: true,
     config_fresh: true,
     config_current: true,
@@ -45,7 +43,6 @@ try {
   };
   let calls = 0;
   const env = {
-    CONFIG_PROTOCOL: "2",
     MANAGEMENT_TOKEN: "fixture-management",
     POOL_COORDINATOR: {
       async fetch(url, init) {
@@ -60,23 +57,17 @@ try {
   const request = new Request("http://site.test/", {
     headers: { "x-krun-config-handle": handle },
   });
-  const first = await entry.resolveAgentRoute(env, "site.test", new URL(request.url), request);
+  const first = await entry.resolveRoute(env, "site.test", new URL(request.url), request);
   assert.equal(first.version, "fixed-version");
   assert.equal(first.config_generation, 42);
   for (let i = 0; i < 1000; i++) {
-    assert.equal(
-      await entry.resolveAgentRoute(env, "site.test", new URL(request.url), request),
-      first,
-    );
+    assert.equal(await entry.resolveRoute(env, "site.test", new URL(request.url), request), first);
   }
   assert.equal(calls, 1, "hot handles must avoid additional local RPCs");
-  assert.ok(entry.configMetricSamples(env).includes("krun_runtime_config_converged 1"));
+  assert.ok(entry.configMetricSamples().includes("krun_runtime_config_converged 1"));
   entry.applyAgentHead({ ...head, config_sync_healthy: false, config_fresh: false });
-  assert.ok(entry.configMetricSamples(env).includes("krun_runtime_config_converged 0"));
-  assert.equal(
-    await entry.resolveAgentRoute(env, "site.test", new URL(request.url), request),
-    first,
-  );
+  assert.ok(entry.configMetricSamples().includes("krun_runtime_config_converged 0"));
+  assert.equal(await entry.resolveRoute(env, "site.test", new URL(request.url), request), first);
   // A new epoch clears handles; the old bundle cannot silently re-enter it.
   entry.applyAgentHead({ ...head, config_epoch: "c".repeat(32) });
   env.POOL_COORDINATOR.fetch = async (url) =>
@@ -84,7 +75,7 @@ try {
       new URL(url).pathname === "/config/head" ? { ...head, config_epoch: "c".repeat(32) } : bundle,
     );
   await assert.rejects(
-    entry.resolveAgentRoute(env, "site.test", new URL(request.url), request),
+    entry.resolveRoute(env, "site.test", new URL(request.url), request),
     /epoch changed/,
   );
   console.log(

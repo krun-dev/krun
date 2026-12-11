@@ -145,48 +145,6 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 	}
 }
 
-func TestRuntimeCheckpointCredentialsAreScopedToServingPoolAndEpoch(t *testing.T) {
-	s, store, _ := workerTestServer(t)
-	cfg := s.Config.Workers
-	cfg.ArtifactStorage.Credentials.Mode = "sts"
-	cfg.ArtifactStorage.Prefix = "private/artifacts"
-	cfg.ArtifactStorage.RuntimeEndpoint = "https://storage.example.com"
-	cfg.RuntimePools[0].ValidatorToken = "fixture-validator-token"
-	pool := cfg.RuntimePools[0]
-	recorder := &readCredentialRecorder{}
-	s.workers = &workerapp.Controller{Config: cfg, ReadCredentials: recorder}
-
-	head, err := store.ConfigPosition(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := func(token, poolID, epoch string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/api/internal/workers/config/credentials?epoch="+epoch, nil)
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("X-Runtime-Pool", poolID)
-		out := httptest.NewRecorder()
-		s.serveInternal(out, r)
-		return out
-	}
-	if got := request(pool.ValidatorToken, pool.ID, head.Epoch); got.Code != http.StatusForbidden {
-		t.Fatalf("validator grant status = %d", got.Code)
-	}
-	if got := request(pool.RuntimeToken, "other-pool", head.Epoch); got.Code != http.StatusForbidden {
-		t.Fatalf("cross-pool grant status = %d", got.Code)
-	}
-	if got := request(pool.RuntimeToken, pool.ID, "stale"); got.Code != http.StatusConflict {
-		t.Fatalf("stale epoch grant status = %d", got.Code)
-	}
-	if got := request(pool.RuntimeToken, pool.ID, head.Epoch); got.Code != http.StatusOK ||
-		got.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("unexpected serving grant response: %d", got.Code)
-	}
-	expected := "private/artifacts/" + workerapp.WorkerPoolConfigPrefix(pool.ID, head.Epoch)
-	if len(recorder.scopes) != 1 || recorder.scopes[0].Access != domain.StorageRead || recorder.scopes[0].Prefix != expected {
-		t.Fatalf("incorrect checkpoint scopes: %v", recorder.scopes)
-	}
-}
-
 func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 	store := postgresTestStore(t)
 	server, _, _ := workerTestServer(t)
@@ -210,9 +168,16 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `
-		INSERT INTO worker_config_routes (worker_id, shard, host, pool, enabled, version_id)
-		VALUES ('svc-a', 'ab', 'svc.private.example.test', $1, true, 'release'),
-		       ('svc-a', 'ab', 'svc.public.example.test', $1, false, 'release')`, pool.ID)
+		WITH environment AS (
+			INSERT INTO krun_worker_environments (worker_id, env_name, version_id, enabled)
+			VALUES ('svc-a', 'production', 'release', true)
+		), placement AS (
+			INSERT INTO krun_worker_placements (worker_id, pool_id, org_id, network_profile, role, state)
+			VALUES ('svc-a', $1, 'org-a', 'default', 'primary', 'active')
+		)
+		INSERT INTO worker_runtime_bindings (worker_id, host, pool, enabled, env_name, public)
+		VALUES ('svc-a', 'svc.private.example.test', $1, true, 'production', false),
+		       ('svc-a', 'svc.public.example.test', $1, false, 'production', true)`, pool.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +194,7 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 	if status := requestGrant(); status != http.StatusNotFound || len(recorder.scopes) != 0 {
 		t.Fatalf("private-only artifact reached the public static origin: %d", status)
 	}
-	if _, err := db.Exec(ctx, "UPDATE worker_config_routes SET enabled=true WHERE host='svc.public.example.test'"); err != nil {
+	if _, err := db.Exec(ctx, "UPDATE worker_runtime_bindings SET enabled=true WHERE host='svc.public.example.test'"); err != nil {
 		t.Fatal(err)
 	}
 	if status := requestGrant(); status != http.StatusOK || len(recorder.scopes) != 1 {

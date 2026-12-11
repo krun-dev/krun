@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"github.com/krun-dev/krun/internal/runtimeconfig"
 	"testing"
 
 	appconfig "github.com/krun-dev/krun/internal/config"
@@ -37,12 +38,12 @@ func TestPostgresDeploymentCommitPublishesPinnedRouteAndProtectsVersion(t *testi
 		t.Fatalf("unchanged deployment lost instant equality: %v", err)
 	}
 	config := workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})
-	projection, err := workerapp.LoadWorkerConfigProjection(ctx, store, []string{version.Worker}, config)
+	projection, err := loadRouteProjection(ctx, store, []string{version.Worker}, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(projection.Routes) != 2 {
-		t.Fatalf("current plus pinned routes: %+v", projection.Routes)
+	if len(projection) != 2 {
+		t.Fatalf("current plus pinned routes: %+v", projection)
 	}
 	if _, err = postgresTestPool(store).Exec(ctx, `UPDATE krun_worker_versions SET created_at=now()-'40 days'::interval WHERE version_id=$1`, version.ID); err != nil {
 		t.Fatal(err)
@@ -107,20 +108,18 @@ func TestPostgresGradualDeploymentQueueAndProjection(t *testing.T) {
 		t.Fatalf("commit = %v, %v", committed, err)
 	}
 	config := workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})
-	projection, err := workerapp.LoadWorkerConfigProjection(ctx, store, []string{worker}, config)
-	if err != nil || len(projection.Routes) != 1 || projection.Routes[0].CandidateWeight != 125 {
-		t.Fatalf("wrong split route: %+v %v", projection.Routes, err)
+	projection, err := loadRouteProjection(ctx, store, []string{worker}, config)
+	if err != nil || len(projection) != 1 {
+		t.Fatalf("wrong split route: %+v %v", projection, err)
 	}
-	if _, ok := projection.Versions["candidate"]; !ok {
-		t.Fatal("projection is missing the candidate descriptor")
+	controller := &workerapp.Controller{Config: config, Service: (&Server{Store: store}).workerApplication(nil)}
+	if _, err := controller.PublishRuntimeResources(ctx); err != nil {
+		t.Fatal(err)
 	}
-	ops := workerapp.DiffWorkerConfig(nil, projection)
-	if _, ok, err := store.AppendConfigDelta(ctx, 0, nil, ops); err != nil || !ok {
-		t.Fatalf("publish: %v %v", ok, err)
-	}
-	route := projection.Routes[0]
-	loaded, _, err := store.RuntimeConfigRoute(ctx, route.Host, route.Pool)
-	if err != nil || len(loaded.Routes) != 1 || loaded.Routes[0].Candidate != "candidate" ||
+	route := projection[0]
+	application := runtimeconfig.Service{Store: store}
+	_, loaded, err := application.OverrideRoute(ctx, route.Host, route.Pool)
+	if err != nil || len(loaded.Routes) != 1 || loaded.Routes[0].Candidate != "candidate" || loaded.Routes[0].CandidateWeight != 125 ||
 		loaded.Versions["candidate"].ID != "candidate" {
 		t.Fatalf("cold route lost candidate: %+v %v", loaded, err)
 	}

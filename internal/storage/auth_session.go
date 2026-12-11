@@ -4,12 +4,11 @@ import (
 	"context"
 	sql "database/sql"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"time"
 
-	models "github.com/krun-dev/krun/internal/storage/models"
-
+	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 const seenThrottle = 30 * time.Second
@@ -31,11 +30,10 @@ func (s *Store) APIKeyCredential(ctx context.Context, hash string) (string, int,
 	}
 	var id string
 	var revision int
-	err := s.pool.QueryRow(ctx, `SELECT k.key_id,k.revision FROM krun_api_keys k JOIN (
-		SELECT key_id FROM krun_api_key_hashes WHERE hash=$1
-		UNION ALL
-		SELECT key_id FROM krun_previous_key_credentials WHERE hash=$1 AND expires_at>now()
-	) c USING(key_id) LIMIT 1`, hash).Scan(&id, &revision)
+	err := s.pool.QueryRow(ctx, `SELECT k.key_id,k.revision
+		FROM krun_api_key_credentials c JOIN krun_api_keys k USING(key_id)
+		WHERE c.hash=$1 AND (c.expires_at IS NULL OR c.expires_at>now())
+		ORDER BY c.expires_at NULLS FIRST, c.key_id LIMIT 1`, hash).Scan(&id, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", 0, false, nil
 	}

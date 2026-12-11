@@ -2,8 +2,10 @@ package control
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/krun-dev/krun/internal/domain"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
@@ -39,7 +41,8 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	route, err := s.runtimeApplication().Route(r.Context(), in.Host, pool.ID)
+	epoch, route, err := s.runtimeApplication().OverrideRoute(r.Context(), strings.ToLower(in.Host), pool.ID)
+	route.Routes = slices.DeleteFunc(route.Routes, func(route domain.EdgeConfigRoute) bool { return route.Match != "" })
 	if err != nil || len(route.Routes) != 1 {
 		s.writeError(w, r, forbidden())
 		return
@@ -92,5 +95,5 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.json(w, 200, map[string]any{"allowed": true, "config_epoch": route.Epoch, "route": target, "versions": route.Versions})
+	s.json(w, 200, map[string]any{"allowed": true, "config_epoch": epoch, "route": target, "versions": route.Versions})
 }

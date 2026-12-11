@@ -53,24 +53,3 @@ type EdgeConfigProjection struct {
 	Routes   []EdgeConfigRoute        `json:"routes"`
 	Versions map[string]WorkerVersion `json:"versions"`
 }
-
-type EdgeConfigOp struct {
-	Type     string           `json:"type"`
-	Pool     string           `json:"pool"`
-	Host     string           `json:"host,omitempty"`
-	RouteKey string           `json:"route_key,omitempty"`
-	Route    *EdgeConfigRoute `json:"route,omitempty"`
-	Version  *WorkerVersion   `json:"version,omitempty"`
-}
-
-type EdgeConfigRevision struct {
-	Revision int64
-	Digest   string
-	Ops      []byte
-	Created  time.Time
-}
-
-type EdgeConfigCursor struct {
-	Epoch    string `json:"config_epoch"`
-	Revision int64  `json:"config_revision"`
-}

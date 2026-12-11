@@ -36,22 +36,12 @@ func (o renderOptions) secretResources() map[string]any {
 			},
 		}),
 	}
-	if !o.workers.ArtifactUsesSTS() {
-		secrets = append(secrets, kubernetesResource("Secret", "workers-storage", map[string]any{
-			"type": "Opaque",
-			"stringData": map[string]string{
-				"access": o.workers.ArtifactStorage.Credentials.AccessKeyID,
-				"secret": o.workers.ArtifactStorage.Credentials.SecretAccessKey,
-			},
-		}))
-	}
 
 	return resourceList(secrets)
 }
 
 func (o renderOptions) runtimePodPatch() map[string]any {
-	// The patch preserves pod identity and runtime credentials. Storage
-	// credentials are mounted separately for signed runtime reads.
+	// The patch preserves pod identity and runtime credentials.
 	volumes := []any{
 		map[string]any{
 			"name": "config",
@@ -108,17 +98,6 @@ func (o renderOptions) runtimePodPatch() map[string]any {
 			"secret": map[string]any{"secretName": o.workers.WorkerLogReceiver.SecretName, "items": []any{map[string]string{"key": "ingest-token", "path": "token"}}},
 		})
 		mounts = append(mounts, map[string]any{"name": "worker-log-auth", "mountPath": "/worker-log", "readOnly": true})
-	}
-
-	if !o.workers.ArtifactUsesSTS() {
-		volumes = append(volumes,
-			map[string]any{
-				"name": "storage",
-				"secret": map[string]string{
-					"secretName": "workers-storage",
-				},
-			})
-		mounts = append(mounts, map[string]any{"name": "storage", "mountPath": "/storage", "readOnly": true})
 	}
 
 	mounts = append(mounts, map[string]any{"name": "supervisor-tmp", "mountPath": "/tmp"})

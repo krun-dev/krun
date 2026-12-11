@@ -34,19 +34,13 @@ func TestRenderedServingAndValidatorStartInRealWorkerd(t *testing.T) {
 			epoch := strings.Repeat("a", 32)
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
-				if strings.Contains(r.URL.Path, "/changes") {
-					w.Header().Set("X-Krun-Config-Epoch", epoch)
-					w.WriteHeader(204)
-					return
-				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"pool":"internal-a","config_epoch":"`+epoch+`","config_revision":1,"lazy_routes":true,"routes":[],"versions":{}}`)
+				_, _ = io.WriteString(w, `{"pool":"internal-a","config_epoch":"`+epoch+`","config_fresh":true,"config_sync_healthy":true,"config_current":true}`)
 			}))
 			defer backend.Close()
 			cfg := &config.WorkersConfig{
 				ArtifactStorage: config.WorkerArtifactStorageConfig{
-					Region:        "us-east-1",
-					ConfigBaseURL: backend.URL + "/config",
+					Region: "us-east-1",
 				},
 
 				ObjectStorage: &config.WorkerObjectStorageConfig{
@@ -97,8 +91,6 @@ func TestRenderedServingAndValidatorStartInRealWorkerd(t *testing.T) {
 				"secrets/KRUN_RUNTIME_TOKEN",
 				"secrets/KRUN_MANAGEMENT_TOKEN",
 				"worker-log/token",
-				"storage/access",
-				"storage/secret",
 			} {
 				target := filepath.Join(directory, name)
 				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
@@ -109,6 +101,7 @@ func TestRenderedServingAndValidatorStartInRealWorkerd(t *testing.T) {
 				}
 				text = strings.ReplaceAll(text, `"/`+name+`"`, quote(target))
 			}
+			text = strings.ReplaceAll(text, "127.0.0.1:8085", backend.Listener.Addr().String())
 			text = strings.ReplaceAll(text, `"/app/`, `"`+filepath.ToSlash(filepath.Join(root, "workers", "runtime"))+`/`)
 			filename := filepath.Join(directory, "runtime.capnp")
 			if err := os.WriteFile(filename, []byte(text), 0600); err != nil {

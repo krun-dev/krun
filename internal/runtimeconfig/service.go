@@ -1,12 +1,10 @@
 // Package runtimeconfig serves the runtime read model and acknowledgements.
-// Transport credentials and long-poll connection handling belong to HTTP.
+// Transport credentials and WebSocket connection handling belong to HTTP.
 package runtimeconfig
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
-	"time"
 
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 	appconfig "github.com/krun-dev/krun/internal/config"
@@ -20,52 +18,6 @@ type Service struct {
 	Config      *appconfig.WorkersConfig
 	Store       *storage.Store
 	Controller  *workerapp.Controller
-}
-
-type ChangeBatch struct {
-	Epoch        string                `json:"config_epoch"`
-	HeadRevision int64                 `json:"config_head_revision"`
-	From         int64                 `json:"from"`
-	To           int64                 `json:"to"`
-	Ops          []domain.EdgeConfigOp `json:"ops"`
-}
-type Changes struct {
-	Resync bool
-	Batch  *ChangeBatch
-}
-
-func (s *Service) ReadChanges(ctx context.Context, pool, epoch string, since int64) (Changes, error) {
-	revisions, floor, head, err := s.Store.ConfigRevisionsSince(context.WithValue(ctx, storage.WorkerRuntimeFeedPoolKey{}, pool), since, 100)
-	if err != nil {
-		return Changes{}, err
-	}
-	if epoch != head.Epoch || since > head.Revision || since > 0 && since < floor {
-		return Changes{Resync: true}, nil
-	}
-	if len(revisions) == 0 {
-		return Changes{}, nil
-	}
-	if since == 0 || revisions[0].Revision != since+1 {
-		return Changes{Resync: true}, nil
-	}
-	ops := []domain.EdgeConfigOp{}
-	for _, revision := range revisions {
-		batch := []domain.EdgeConfigOp{}
-		if err := json.Unmarshal(revision.Ops, &batch); err != nil {
-			return Changes{}, err
-		}
-		ops = append(ops, workerapp.EdgeConfigOpsForPool(batch, pool)...)
-	}
-	if len(ops) > 2000 {
-		return Changes{Resync: true}, nil
-	}
-	return Changes{Batch: &ChangeBatch{
-		Epoch:        head.Epoch,
-		HeadRevision: head.Revision,
-		From:         since,
-		To:           revisions[len(revisions)-1].Revision,
-		Ops:          ops,
-	}}, nil
 }
 
 type Artifact struct {
@@ -113,13 +65,6 @@ func (s *Service) Secrets(ctx context.Context, version, pool string) (Secrets, e
 	}
 	return Secrets{Version: version, Digest: digest, Values: values}, nil
 }
-func (s *Service) Ack(ctx context.Context, pool string, in domain.WorkerAck) error {
-	if in.Pool != pool || in.Pod == "" || in.UID == "" {
-		return domain.Invalid("ACK_INVALID", "Pod UID and pool required")
-	}
-	in.Time = time.Now().UTC()
-	return s.Store.RecordAck(ctx, in)
-}
 
 type Assets struct {
 	Storage *domain.StorageReadGrant            `json:"-"`
@@ -161,21 +106,17 @@ func (s *Service) AssetCredentials(ctx context.Context, version, poolID string) 
 	return s.Controller.ReadGrant(ctx, rel.Organization, artifact.ID, key)
 }
 
-func (s *Service) Route(ctx context.Context, host, pool string) (workerapp.EdgeConfigSnapshot, error) {
-	host = strings.ToLower(host)
-	if len(host) > domain.RuntimeRouteHostMaxBytes || strings.ContainsAny(host, "/\\: ") {
-		return workerapp.EdgeConfigSnapshot{}, domain.NotFound()
+// OverrideRoute resolves a host for exact-version authorization from the resource graph.
+func (s *Service) OverrideRoute(ctx context.Context, host, pool string) (string, domain.EdgeConfigProjection, error) {
+	if len(host) == 0 || len(host) > domain.RuntimeRouteHostMaxBytes || strings.ContainsAny(host, "/\\") {
+		return "", domain.EdgeConfigProjection{}, domain.NotFound()
 	}
-	if s.Config.RuntimeConfig.Protocol == 2 {
-		epoch, resources, err := s.Store.RuntimeResources(ctx, pool, []domain.ResourceRef{{Kind: "route", ID: pool + "/" + host}})
-		if err != nil {
-			return workerapp.EdgeConfigSnapshot{}, err
-		}
-		projection, err := ResourceSnapshot(resources)
-		return workerapp.NewEdgeConfigSnapshot(pool, domain.EdgeConfigCursor{Epoch: epoch}, projection), err
+	epoch, resources, err := s.Store.RuntimeResources(ctx, pool, []domain.ResourceRef{{Kind: "route", ID: pool + "/" + host}})
+	if err != nil {
+		return "", domain.EdgeConfigProjection{}, err
 	}
-	projection, position, err := s.Store.RuntimeConfigRoute(ctx, host, pool)
-	return workerapp.NewEdgeConfigSnapshot(pool, position, projection), err
+	projection, err := ResourceSnapshot(resources)
+	return epoch, projection, err
 }
 
 // StaticAssetCredentials authorizes the same pub/int visibility as the static

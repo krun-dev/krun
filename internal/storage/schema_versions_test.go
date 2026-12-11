@@ -165,6 +165,158 @@ func TestPostgresMigrationLockDoesNotBlockMetadataWrites(t *testing.T) {
 	}
 }
 
+func TestPostgresRemoveUnusedColumns(t *testing.T) {
+	ctx := t.Context()
+	schema := testpgx.NewSchema(t, "krun_unused_columns")
+	pool, err := openPostgresPool(ctx, schema.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	migrations, err := sqlMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := migrations[:10]
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := createMigrationLedger(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPendingMigrations(ctx, tx, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO krun_users(user_id, source, subject, name) VALUES ('user', 'local', 'subject', 'Saved user');
+		INSERT INTO krun_members(org_id, user_id) VALUES ('org', 'user');
+		INSERT INTO krun_org_invitation_redemptions(invitation_id, user_id, joined_at) VALUES ('invite', 'user', now());
+		INSERT INTO worker_asset_objects(object_key, artifact_id) VALUES ('asset', 'artifact');
+		SELECT krun_runtime_touch('version', 'saved-version');
+		CREATE VIEW generation_timestamp AS SELECT changed_at FROM worker_runtime_generations;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{}); err == nil {
+		store.Close()
+		t.Fatal("opened a database with pending maintenance")
+	}
+	if applied, err := MigrateSchema(ctx, schema.DSN); err == nil || applied {
+		t.Fatalf("migration removed a column required by a view: applied=%v err=%v", applied, err)
+	}
+	var stamp time.Time
+	if err := pool.QueryRow(ctx, `SELECT updated_at FROM krun_users WHERE user_id='user'`).Scan(&stamp); err != nil || stamp.IsZero() {
+		t.Fatalf("failed migration altered user metadata: timestamp=%v err=%v", stamp, err)
+	}
+	if _, err := pool.Exec(ctx, `DROP VIEW generation_timestamp`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := MigrateSchema(ctx, schema.DSN); err != nil || !applied {
+		t.Fatalf("migration: applied=%v err=%v", applied, err)
+	}
+
+	store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := pool.Exec(ctx, `SELECT krun_runtime_touch('version', 'saved-version')`); err != nil {
+		t.Fatal(err)
+	}
+	var name, member, redemption, artifact string
+	var generation int
+	err = pool.QueryRow(ctx, `
+		SELECT u.name, m.user_id, r.invitation_id, a.artifact_id, g.generation
+		FROM krun_users u
+		JOIN krun_members m ON m.user_id=u.user_id AND m.org_id='org'
+		JOIN krun_org_invitation_redemptions r ON r.user_id=u.user_id
+		JOIN worker_asset_objects a ON a.object_key='asset'
+		JOIN worker_runtime_generations g ON g.kind='version' AND g.resource_id='saved-version'
+		WHERE u.user_id='user'`).Scan(&name, &member, &redemption, &artifact, &generation)
+	if err != nil || name != "Saved user" || member != "user" || redemption != "invite" || artifact != "artifact" || generation != 3 {
+		t.Fatalf("stored data after migration: user=%q member=%q invitation=%q artifact=%q generation=%d err=%v",
+			name, member, redemption, artifact, generation, err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := checkServingMigrationLedger(ctx, tx, before); err == nil {
+		t.Fatal("maintenance migration accepted by the previous schema baseline")
+	}
+}
+
+func TestPostgresMergeAPIKeyCredentials(t *testing.T) {
+	ctx := t.Context()
+	schema := testpgx.NewSchema(t, "krun_merge_key_credentials")
+	pool, err := openPostgresPool(ctx, schema.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	migrations, err := sqlMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := createMigrationLedger(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPendingMigrations(ctx, tx, migrations[:12]); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
+	if _, err := tx.Exec(ctx, `INSERT INTO krun_api_keys(key_id,owner_user_id,scope_kind,name,prefix,policy,revision)
+		VALUES ('key','user','personal','fixture','prefix','{}',7);
+		INSERT INTO krun_api_key_hashes(key_id,hash) VALUES ('key','current');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO krun_previous_key_credentials(key_id,hash,expires_at)
+		VALUES ('key','previous',$1), ('key','current',$1), ('key','expired',now()-interval '1 hour')`, until); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := MigrateSchema(ctx, schema.DSN); err != nil || !applied {
+		t.Fatalf("migration: applied=%v err=%v", applied, err)
+	}
+
+	store, err := Open(ctx, schema.DSN, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, hash := range []string{"current", "previous"} {
+		id, revision, found, err := store.APIKeyCredential(ctx, hash)
+		if err != nil || !found || id != "key" || revision != 7 {
+			t.Fatalf("%s lookup: key=%q revision=%d found=%v err=%v", hash, id, revision, found, err)
+		}
+	}
+	if _, _, found, err := store.APIKeyCredential(ctx, "expired"); err != nil || found {
+		t.Fatalf("expired lookup: found=%v err=%v", found, err)
+	}
+	var current, historical int
+	var expiry time.Time
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expires_at IS NULL),
+		count(*) FILTER (WHERE expires_at IS NOT NULL), max(expires_at) FILTER (WHERE hash='previous')
+		FROM krun_api_key_credentials WHERE key_id='key'`).Scan(&current, &historical, &expiry); err != nil ||
+		current != 1 || historical != 2 || !expiry.Equal(until) {
+		t.Fatalf("credential migration: current=%d history=%d expiry=%v err=%v", current, historical, expiry, err)
+	}
+}
+
 func TestPostgresMigrateCurrentOrMissingLedger(t *testing.T) {
 	ctx := context.Background()
 	schema := testpgx.NewSchema(t, "krun_migration_explicit")

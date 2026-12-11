@@ -17,6 +17,7 @@ var migrationFiles embed.FS
 
 var migrationName = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]+\.sql$`)
 var onlineMigrationName = regexp.MustCompile(`^([0-9]{4})_online_from_([0-9]{4})_[a-z0-9_]+\.sql$`)
+var maintenanceMigrationName = regexp.MustCompile(`^[0-9]{4}_maintenance_[a-z0-9_]+\.sql$`)
 var migrationChecksum = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type sqlMigration struct {
@@ -47,11 +48,11 @@ func sqlMigrations() ([]sqlMigration, error) {
 		if m.version != i+1 {
 			return nil, fmt.Errorf("migration versions must be consecutive from 0001: %s", m.name)
 		}
-		// Every incremental migration declares its supported baseline.
-		if m.version > 1 {
+		// Maintenance migrations have no supported older serving binary.
+		if m.version > 1 && !maintenanceMigrationName.MatchString(m.name) {
 			match := onlineMigrationName.FindStringSubmatch(m.name)
 			if match == nil {
-				return nil, fmt.Errorf("migration must declare online compatibility: %s", m.name)
+				return nil, fmt.Errorf("migration must declare online compatibility or require maintenance: %s", m.name)
 			}
 			minimum, _ := strconv.Atoi(match[2])
 			if minimum < 1 || minimum >= m.version {
@@ -163,7 +164,7 @@ func checkServingMigrationLedger(ctx context.Context, tx pgx.Tx, migrations []sq
 	return nil
 }
 
-// checkCurrentSchema verifies the SQL history, or the fingerprint of a legacy database.
+// checkCurrentSchema verifies the migration ledger for an existing database.
 func checkCurrentSchema(ctx context.Context, tx pgx.Tx, migrations []sqlMigration) error {
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass(format('%I.krun_schema_migrations', current_schema())) IS NOT NULL`).Scan(&exists); err != nil {

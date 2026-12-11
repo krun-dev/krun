@@ -273,7 +273,7 @@ service('backend', [9001])
 def serving_config(pool):
  static_domains={"static.workers.test": "int", "static.public-workers.test": "pub"} if pool == 'default' else {}
  agent={
-  'control_url':'http://backend:9001/api/internal/workers/config/v2/watch',
+  'control_url':'http://backend:9001/api/internal/workers/config/watch',
   'pool':pool,
   'token_file':'/secrets/KRUN_RUNTIME_TOKEN',
   'pod_file':'/pod/uid',
@@ -295,7 +295,6 @@ const config :W.Config = (
    (name="assets.js",esModule=embed "/app/assets.js"),
    (name="service.js",esModule=embed "/app/service.js"),
    (name="cache.js",esModule=embed "/app/cache.js"),
-   (name="storage.js",esModule=embed "/app/storage.js"),
    (name="storage/signature.js",esModule=embed "/app/storage/signature.js"),
    (name="storage/signer.js",esModule=embed "/app/storage/signer.js"),
    (name="storage/metadata.js",esModule=embed "/app/storage/metadata.js"),
@@ -315,11 +314,6 @@ const config :W.Config = (
    (name="RUNTIME_TOKEN",text=embed "/secrets/KRUN_RUNTIME_TOKEN"),
    (name="MANAGEMENT_TOKEN",text=embed "/secrets/KRUN_MANAGEMENT_TOKEN"),
    (name="RUNTIME_POOL",text="{pool}"),
-   (name="CONFIG_PROTOCOL",text="2"),
-   (name="CONFIG_BASE",text="http://minio:9000/{bucket}/config/pools/{pool}"),
-   (name="STORAGE_ACCESS_KEY",text=embed "/secrets/KRUN_S3_ACCESS"),
-   (name="STORAGE_SECRET_KEY",text=embed "/secrets/KRUN_S3_SECRET"),
-   (name="STORAGE_REGION",text="us-east-1"),
    (name="STATIC_DOMAINS",text={json.dumps(json.dumps(static_domains))}),
    (name="ASSETS_CACHE_MAX",text="67108864")
   ],globalOutbound="storage")),
@@ -341,7 +335,6 @@ const config :W.Config = (
    (name="assets.js",esModule=embed "/app/assets.js"),
    (name="service.js",esModule=embed "/app/service.js"),
    (name="cache.js",esModule=embed "/app/cache.js"),
-   (name="storage.js",esModule=embed "/app/storage.js"),
    (name="storage/signature.js",esModule=embed "/app/storage/signature.js"),
    (name="storage/signer.js",esModule=embed "/app/storage/signer.js"),
    (name="storage/metadata.js",esModule=embed "/app/storage/metadata.js"),

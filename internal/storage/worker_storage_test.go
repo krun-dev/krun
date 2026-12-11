@@ -51,15 +51,8 @@ func TestPostgresR2BindingsAndRuntimeAuthorization(t *testing.T) {
 	if _, err := s.RuntimeBucket(ctx, "version-r2", "FORGED", "default"); err == nil {
 		t.Fatal("forged binding allowed")
 	}
-	projection, err := s.EdgeConfigState(ctx, []string{"svc-r2"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version := projection.Workers.Versions["version-r2"]; version.CreatedBy != "author-id" || version.CreatedByName != "Version Author" {
-		t.Fatalf("config projection lost author: %+v", version)
-	}
-	if projection.Workers.Versions["version-r2"].R2Bindings["IMAGES"] != ref {
-		t.Fatal("configuration projection lost R2 binding")
+	if version := loaded.Workers.Versions["version-r2"]; version.CreatedBy != "author-id" || version.CreatedByName != "Version Author" {
+		t.Fatalf("version lost author: %+v", version)
 	}
 	if err := s.Update(ctx, PartitionWorkers, func(st *domain.State) error {
 		b := st.Workers.Buckets["bucket-r2"]

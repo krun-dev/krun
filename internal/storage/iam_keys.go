@@ -3,12 +3,13 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage/models"
-	"time"
 )
 
-// Metadata and the private authentication hash remain separate models/tables.
+// The metadata CAS serializes credential mutations for each API Key.
 func writeAPIKeys(ctx context.Context, tx ormTransaction, before, after *domain.State) error {
 	for id, key := range after.Keys {
 		previous, existed := before.Keys[id]
@@ -36,27 +37,28 @@ func writeAPIKeys(ctx context.Context, tx ormTransaction, before, after *domain.
 		if err := ormCAS(ctx, "Key changed", tx.orm.NewDelete().Model(&row).WherePK().Where("revision = ?", previous.Revision)); err != nil {
 			return err
 		}
-		hash := models.APIKeyHash{KeyID: id}
-		if _, err := tx.orm.NewDelete().Model(&hash).WherePK().Exec(ctx); err != nil {
+		if _, err := tx.orm.NewDelete().Model((*models.APIKeyCredential)(nil)).Where("key_id = ?", id).Exec(ctx); err != nil {
 			return err
-		}
-	}
-	for id, until := range after.PendingKeyRotation {
-		if _, err := tx.Exec(ctx, `DELETE FROM krun_previous_key_credentials WHERE key_id=$1`, id); err != nil {
-			return err
-		}
-		if !until.IsZero() {
-			if _, err := tx.Exec(ctx, `INSERT INTO krun_previous_key_credentials(hash,key_id,expires_at) SELECT hash,key_id,$2 FROM krun_api_key_hashes WHERE key_id=$1`, id, until); err != nil {
-				return err
-			}
 		}
 	}
 	for id, hash := range after.KeyHashes {
+		if until, rotating := after.PendingKeyRotation[id]; rotating {
+			if _, err := tx.Exec(ctx, `DELETE FROM krun_api_key_credentials WHERE key_id=$1 AND expires_at IS NOT NULL`, id); err != nil {
+				return err
+			}
+			if !until.IsZero() {
+				if _, err := tx.Exec(ctx, `UPDATE krun_api_key_credentials SET expires_at=$2
+					WHERE key_id=$1 AND expires_at IS NULL AND hash<>$3`, id, until, hash); err != nil {
+					return err
+				}
+			}
+		}
 		if previous, exists := before.KeyHashes[id]; exists && previous == hash {
 			continue
 		}
-		row := models.APIKeyHash{KeyID: id, Hash: hash}
-		if _, err := tx.orm.NewInsert().Model(&row).On("CONFLICT (key_id) DO UPDATE").Set("hash = EXCLUDED.hash").Returning("NULL").Exec(ctx); err != nil {
+		row := models.APIKeyCredential{KeyID: id, Hash: hash}
+		if _, err := tx.orm.NewInsert().Model(&row).On("CONFLICT (key_id) WHERE expires_at IS NULL DO UPDATE").
+			Set("hash = EXCLUDED.hash").Returning("NULL").Exec(ctx); err != nil {
 			return err
 		}
 	}

@@ -54,17 +54,15 @@ type OidcDirectorySetting struct {
 
 type User struct {
 	bun.BaseModel `bun:"table:krun_users,alias:krun_users"`
-	UserID        string    `bun:"user_id,pk"`
-	Source        string    `bun:"source"`
-	Subject       string    `bun:"subject"`
-	ExternalID    string    `bun:"external_id"`
-	Name          string    `bun:"name"`
-	Email         string    `bun:"email"`
-	EmailVerified bool      `bun:"email_verified"`
-	Status        string    `bun:"status"`
-	AuthVersion   int       `bun:"auth_version"`
-	CreatedAt     time.Time `bun:"created_at"`
-	UpdatedAt     time.Time `bun:"updated_at"`
+	UserID        string `bun:"user_id,pk"`
+	Source        string `bun:"source"`
+	Subject       string `bun:"subject"`
+	ExternalID    string `bun:"external_id"`
+	Name          string `bun:"name"`
+	Email         string `bun:"email"`
+	EmailVerified bool   `bun:"email_verified"`
+	Status        string `bun:"status"`
+	AuthVersion   int    `bun:"auth_version"`
 }
 
 type Organization struct {
@@ -87,9 +85,8 @@ type OrgSource struct {
 
 type Member struct {
 	bun.BaseModel `bun:"table:krun_members,alias:krun_members"`
-	OrgID         string    `bun:"org_id,pk"`
-	UserID        string    `bun:"user_id,pk"`
-	CreatedAt     time.Time `bun:"created_at"`
+	OrgID         string `bun:"org_id,pk"`
+	UserID        string `bun:"user_id,pk"`
 }
 
 type Group struct {
@@ -177,10 +174,11 @@ type APIKey struct {
 	CreatedAt     time.Time       `bun:"created_at"`
 }
 
-type APIKeyHash struct {
-	bun.BaseModel `bun:"table:krun_api_key_hashes,alias:krun_api_key_hashes"`
-	KeyID         string `bun:"key_id,pk"`
-	Hash          string `bun:"hash"`
+type APIKeyCredential struct {
+	bun.BaseModel `bun:"table:krun_api_key_credentials,alias:krun_api_key_credentials"`
+	KeyID         string     `bun:"key_id,pk"`
+	Hash          string     `bun:"hash,pk"`
+	ExpiresAt     *time.Time `bun:"expires_at"`
 }
 
 type Invitation struct {
@@ -209,9 +207,8 @@ type OrgInvitationLink struct {
 
 type OrgInvitationRedemption struct {
 	bun.BaseModel `bun:"table:krun_org_invitation_redemptions,alias:krun_org_invitation_redemptions"`
-	InvitationID  string    `bun:"invitation_id,pk"`
-	UserID        string    `bun:"user_id,pk"`
-	JoinedAt      time.Time `bun:"joined_at"`
+	InvitationID  string `bun:"invitation_id,pk"`
+	UserID        string `bun:"user_id,pk"`
 }
 
 type EmailSendLock struct {
@@ -302,11 +299,4 @@ type WorkspaceTransfer struct {
 	Revision          int       `bun:"revision"`
 	Digest            string    `bun:"digest"`
 	ExpiresAt         time.Time `bun:"expires_at"`
-}
-
-type PreviousKeyCredential struct {
-	bun.BaseModel `bun:"table:krun_previous_key_credentials,alias:krun_previous_key_credentials"`
-	Hash          string    `bun:"hash,pk"`
-	KeyID         string    `bun:"key_id"`
-	ExpiresAt     time.Time `bun:"expires_at"`
 }

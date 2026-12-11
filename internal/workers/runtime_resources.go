@@ -2,8 +2,6 @@ package workers
 
 import (
 	"context"
-
-	"github.com/krun-dev/krun/internal/domain"
 )
 
 // PublishRuntimeResources materializes only stable hostname bindings. Version
@@ -18,38 +16,7 @@ func (w *Controller) PublishRuntimeResources(ctx context.Context) (int64, error)
 		if err != nil {
 			return 0, err
 		}
-		projection := EdgeConfigFromState(state, w.Config)
-		rules := map[string]bool{}
-		for _, host := range state.Workers.ManagedHostnames {
-			for _, rule := range host.Routes {
-				rules[host.Host+"\x00"+rule.Match+":"+rule.Path] = rule.Enabled
-			}
-		}
-		bindings := make([]domain.RuntimeRouteBinding, 0, len(projection.Routes))
-		for _, route := range projection.Routes {
-			fixed := route.Expires != nil
-			if fixed {
-				if route.ScriptName == "" {
-					route.ScriptName = state.Resources[route.Worker].Locator
-				}
-				if version, ok := projection.Versions[route.Version]; ok {
-					route.Environment = version.Environment
-				}
-			} else {
-				if route.Environment == "" {
-					route.Environment = "production"
-				}
-				route.Version = ""
-			}
-			route.Candidate = ""
-			route.CandidateWeight = 0
-			route.Retained = nil
-			route.Enabled = true
-			if route.Match != "" {
-				route.Enabled = rules[route.Host+"\x00"+route.Key()]
-			}
-			bindings = append(bindings, domain.RuntimeRouteBinding{EdgeConfigRoute: route, Fixed: fixed})
-		}
+		bindings := RuntimeBindingsFromState(state, w.Config)
 		if _, err := w.Service.Store.PublishRuntimeBindings(ctx, item, bindings); err != nil {
 			return 0, err
 		}
