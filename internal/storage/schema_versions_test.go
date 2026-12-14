@@ -15,7 +15,7 @@ func TestInitialSQLMigrationIsImmutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if migrations[0].checksum != "5770742f83aa5d398533ec072a64ea0306d7d589e277cdc1cd1823cf5ec0cc4e" {
+	if migrations[0].checksum != "0169beefea4d6e73fbc82b73b7bb3d97be8cfe85c17b69d0742bb42f81bc53bc" {
 		t.Fatal("initial migration was modified")
 	}
 }

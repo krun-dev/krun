@@ -42,16 +42,6 @@ type IdentityProvider struct {
 	Namespace     string `bun:"namespace"`
 }
 
-type OidcDirectorySetting struct {
-	bun.BaseModel `bun:"table:krun_oidc_directory_settings,alias:krun_oidc_directory_settings"`
-	ProviderID    string          `bun:"provider_id,pk"`
-	SourceID      string          `bun:"source_id,pk"`
-	Revision      int             `bun:"revision"`
-	Enabled       bool            `bun:"enabled"`
-	Settings      json.RawMessage `bun:"settings,type:jsonb"`
-	UserIDClaim   *string         `bun:"user_id_claim"`
-}
-
 type User struct {
 	bun.BaseModel `bun:"table:krun_users,alias:krun_users"`
 	UserID        string `bun:"user_id,pk"`

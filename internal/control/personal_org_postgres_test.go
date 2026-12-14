@@ -41,7 +41,7 @@ func TestPersonalOrganizationOnLogin(t *testing.T) {
 		ExternalID: "zouruibj",
 		Name:       "Zou Rui",
 		Email:      "zouruibj@example.com",
-	}, "sess-on-1", "", nil); err != nil {
+	}, "sess-on-1", ""); err != nil {
 		t.Fatalf("first login with personal_organization enabled: %v", err)
 	}
 
