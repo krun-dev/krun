@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Loading, PageHeader } from "./common";
 import { DataTable, ErrorState, useData } from "./management";
-import { OIDCDirectorySettings } from "./oidc-directory-settings";
 import { RuntimePoolManifests } from "./runtime-pool-manifests";
 
 type RuntimePool = {
@@ -164,9 +163,8 @@ export default function SystemConfigPage({ refresh }: { refresh: number }) {
     <>
       <PageHeader
         title={t("系统配置")}
-        description={t("管理 OIDC 目录同步，查看 Workers 的资源池和网络配置。")}
+        description={t("查看 Workers 的资源池和网络配置。")}
       />
-      <OIDCDirectorySettings refresh={refresh} />
       {loading ? (
         <Loading />
       ) : error ? (

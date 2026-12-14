@@ -174,7 +174,6 @@ type State struct {
 	// clearing or flushing one another's audit decisions.
 	PendingAudits                []Audit                `json:"-"`
 	PendingKeyRotation           map[string]time.Time   `json:"-"`
-	PendingOIDCDirectorySettings *OIDCDirectorySettings `json:"-"`
 	// PendingLogin is a request-local command applied by persistIAM in the same
 	// transaction as the user/JIT mutation and login audit. It is intentionally
 	// absent from JSON snapshots.
@@ -188,10 +187,9 @@ type State struct {
 }
 
 type LoginCommit struct {
-	OIDCDirectoryRevision *OIDCDirectoryRevision
-	Session               Session
-	DeleteSessionHash     string
-	BrowserHash           string
-	ExpectedGeneration    int
-	EmailChallengeHash    string
+	Session            Session
+	DeleteSessionHash  string
+	BrowserHash        string
+	ExpectedGeneration int
+	EmailChallengeHash string
 }

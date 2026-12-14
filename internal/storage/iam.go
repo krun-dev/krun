@@ -21,16 +21,6 @@ func (s *Store) persistIAM(ctx context.Context, before, after *domain.State, aud
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if login := after.PendingLogin; login != nil && login.OIDCDirectoryRevision != nil {
-		if err := checkOIDCDirectoryLogin(ctx, tx, *login.OIDCDirectoryRevision); err != nil {
-			return err
-		}
-	}
-	if settings := after.PendingOIDCDirectorySettings; settings != nil {
-		if err := persistOIDCDirectorySettings(ctx, tx, *settings); err != nil {
-			return err
-		}
-	}
 	if login := after.PendingLogin; login != nil && login.BrowserHash != "" {
 		tag, updateErr := tx.Exec(ctx, `UPDATE krun_browsers SET generation=generation+1
 			WHERE browser_hash=$1 AND generation=$2 AND expires_at > now()`, login.BrowserHash, login.ExpectedGeneration)

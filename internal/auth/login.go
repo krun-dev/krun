@@ -21,7 +21,6 @@ type Service struct {
 	SourceEnabled func(string) bool
 }
 type LoginInput struct {
-	OIDCDirectoryRevision                                  *domain.OIDCDirectoryRevision
 	Provider                                               appconfig.ProviderConfig
 	PersonalOrganization                                   bool
 	Identity                                               domain.ExternalIdentity
@@ -97,7 +96,7 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 			session.User = user.ID
 			session.AuthVersion = user.AuthVersion
 			oldSessionHash := in.OldSessionHash
-			st.PendingLogin = &domain.LoginCommit{OIDCDirectoryRevision: in.OIDCDirectoryRevision, Session: session, DeleteSessionHash: oldSessionHash, BrowserHash: in.BrowserHash, ExpectedGeneration: in.ExpectedGeneration, EmailChallengeHash: in.ChallengeHash}
+			st.PendingLogin = &domain.LoginCommit{Session: session, DeleteSessionHash: oldSessionHash, BrowserHash: in.BrowserHash, ExpectedGeneration: in.ExpectedGeneration, EmailChallengeHash: in.ChallengeHash}
 			audit.Record(st, authorization.Principal{User: user, Kind: "session"}, in.RequestID, "auth.login", user.ID, true)
 			return nil
 		})

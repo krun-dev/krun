@@ -42,16 +42,6 @@ CREATE TABLE IF NOT EXISTS krun_identity_providers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_identity_providers_ns ON krun_identity_providers (namespace);
 
-CREATE TABLE IF NOT EXISTS krun_oidc_directory_settings (
- provider_id text NOT NULL,
- source_id text NOT NULL,
- revision integer NOT NULL CHECK (revision > 0),
- enabled boolean NOT NULL,
- settings jsonb NOT NULL,
- user_id_claim text,
- PRIMARY KEY (provider_id, source_id)
-);
-
 CREATE TABLE IF NOT EXISTS krun_users (
 	user_id      text PRIMARY KEY,
 	source       text NOT NULL,

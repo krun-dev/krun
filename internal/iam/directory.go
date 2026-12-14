@@ -6,14 +6,6 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-// SetOIDCDirectorySettings stages validated settings for the IAM transaction.
-func (s Service) SetOIDCDirectorySettings(st *domain.State, settings domain.OIDCDirectorySettings) int {
-	settings.Revision++
-	st.PendingOIDCDirectorySettings = &settings
-	st.Revision++
-	return settings.Revision
-}
-
 func (s Service) BindDirectoryEntity(st *domain.State, m domain.DirectoryMapping) (domain.DirectoryMapping, error) {
 	if len(m.Namespace) == 0 || len(m.Namespace) > 128 || len(m.ExternalID) == 0 || len(m.ExternalID) > 512 ||
 		strings.TrimSpace(m.ExternalID) == "" || strings.ContainsRune(m.Namespace, 0) || strings.ContainsRune(m.ExternalID, 0) {

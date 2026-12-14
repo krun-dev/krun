@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"encoding/json"
-	"time"
-)
+import "time"
 
 type ExternalIdentity struct {
 	Subject, ExternalID, Name, Email string
@@ -40,18 +37,4 @@ func DirectoryKey(parts ...string) string {
 		key += part + "\x00"
 	}
 	return key
-}
-
-// OIDCDirectoryRevision identifies the directory settings observed by a login.
-type OIDCDirectoryRevision struct {
-	ProviderID string
-	SourceID   string
-	Revision   int
-}
-
-type OIDCDirectorySettings struct {
-	OIDCDirectoryRevision
-	Enabled     bool
-	UserIDClaim *string
-	Settings    json.RawMessage
 }
