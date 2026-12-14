@@ -13,7 +13,7 @@ while IFS= read -r path; do
 			max_version=$ver
 		fi
 	fi
-done < <(git ls-tree -r --name-only "$base_ref" -- "$migrations_dir")
+done < <(git ls-tree -r --name-only "$base_ref" -- "$migrations_dir/*.sql")
 
 failed=0
 while IFS=$'\t' read -r status path; do
@@ -36,8 +36,21 @@ while IFS=$'\t' read -r status path; do
 		failed=1
 		continue
 	fi
+	if [[ "$name" == *_online_from_* ]]; then
+		if [[ ! "$name" =~ ^([0-9]{4})_online_from_([0-9]{4})_[a-z0-9_]+\.sql$ ]]; then
+			echo "ERROR: invalid online migration filename: $path (expected NNNN_online_from_MMMM_name.sql)" >&2
+			failed=1
+			continue
+		fi
+		min_ver=$((10#${BASH_REMATCH[2]}))
+		if (( min_ver < 1 || min_ver >= ver )); then
+			echo "ERROR: online migration $path has invalid minimum compatible version $min_ver (must satisfy 1 <= MMMM < NNNN)" >&2
+			failed=1
+			continue
+		fi
+	fi
 	max_version=$ver
-done < <(git diff --name-status --no-renames "$base_ref"...HEAD -- "$migrations_dir")
+done < <(git diff --name-status --no-renames "$base_ref"...HEAD -- "$migrations_dir/*.sql")
 
 if (( failed != 0 )); then
 	exit 1
