@@ -88,6 +88,9 @@ type Config struct {
 	// OrganizationSelfService lets any signed-in user create an organization.
 	// Off by default: organization.create remains system-admin only.
 	OrganizationSelfService bool `json:"organization_self_service"`
+	// PersonalOrganization creates a personal organization named after the user's
+	// external ID (e.g. preferred_username) when a user is first created on login.
+	PersonalOrganization bool `json:"personal_organization"`
 	// WorkerMetrics enables the Grafana dashboard in the Worker detail page.
 	WorkerMetrics *WorkerDashboardConfig `json:"worker_metrics,omitempty"`
 	// WorkerLogs enables an independently authorized Grafana logs dashboard.

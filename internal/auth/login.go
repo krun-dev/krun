@@ -3,12 +3,15 @@ package auth
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/krun-dev/krun/internal/audit"
 	"github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/iam"
+	"github.com/krun-dev/krun/internal/resourcename"
 	"github.com/krun-dev/krun/internal/securetoken"
 	"github.com/krun-dev/krun/internal/storage"
 )
@@ -20,6 +23,7 @@ type Service struct {
 type LoginInput struct {
 	OIDCDirectoryRevision                                  *domain.OIDCDirectoryRevision
 	Provider                                               appconfig.ProviderConfig
+	PersonalOrganization                                   bool
 	Identity                                               domain.ExternalIdentity
 	BrowserHash                                            string
 	ExpectedGeneration                                     int
@@ -37,7 +41,10 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 
 	at := time.Now().UTC()
 	session := domain.Session{Hash: securetoken.Digest(in.SessionToken), CSRF: securetoken.Random(), Created: at, Seen: at, Absolute: at.Add(8 * time.Hour)}
-	for attempt := 0; ; attempt++ {
+	revisionRetries := 0
+	locatorRetries := 0
+	personalOrgSuffix := ""
+	for {
 		err := s.Store.Update(ctx, storage.PartitionIAM, func(st *domain.State) error {
 
 			var user domain.User
@@ -47,7 +54,8 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 					break
 				}
 			}
-			if user.ID == "" {
+			wasNewUser := user.ID == ""
+			if wasNewUser {
 				invite := in.Provider.Source + "\x00" + id.Subject
 				if in.Provider.Registration != "jit" && !at.Before(st.Invitations[invite]) {
 					return domain.Problem(403, "REGISTRATION_DENIED", "Invitation required")
@@ -63,6 +71,11 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 			user.Email = id.Email
 			user.EmailVerified = id.EmailVerified
 			st.Users[user.ID] = user
+			if wasNewUser && in.PersonalOrganization {
+				if err := ensurePersonalOrganization(st, user, personalOrgSuffix); err != nil {
+					return err
+				}
+			}
 			if c := in.Provider.Directory; c != nil {
 				if id.Directory == nil {
 					if c.Required {
@@ -92,14 +105,77 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 			break
 		}
 		var conflict *domain.APIError
-		if attempt == 0 && errors.As(err, &conflict) && conflict.Code == "REVISION_CONFLICT" {
-
-			continue
+		if errors.As(err, &conflict) {
+			if conflict.Code == "REVISION_CONFLICT" && revisionRetries == 0 {
+				revisionRetries++
+				continue
+			}
+			if in.PersonalOrganization && conflict.Code == "LOCATOR_CONFLICT" && locatorRetries < 3 {
+				locatorRetries++
+				suffixID := securetoken.NewID("p")
+				personalOrgSuffix = suffixID[len(suffixID)-6:]
+				continue
+			}
 		}
 		return err
 	}
 	return nil
 
+}
+
+func personalOrganizationName(user domain.User) string {
+	for _, candidate := range []string{user.ExternalID, user.Name} {
+		if name := strings.TrimSpace(candidate); name != "" {
+			return name
+		}
+	}
+	if email := strings.TrimSpace(user.Email); email != "" {
+		if local, _, ok := strings.Cut(email, "@"); ok && strings.TrimSpace(local) != "" {
+			return strings.TrimSpace(local)
+		}
+		return email
+	}
+	if subject := strings.TrimSpace(user.Subject); subject != "" {
+		return subject
+	}
+	return user.ID
+}
+
+func ensurePersonalOrganization(st *domain.State, user domain.User, suffix string) error {
+	name := personalOrganizationName(user)
+	if len(name) > 128 {
+		name = strings.TrimSpace(name[:128])
+		if name == "" {
+			name = user.ID
+		}
+	}
+	shortName := ""
+	if suffix != "" {
+		base, err := resourcename.Make(name, 1, resourcename.OrganizationMax)
+		if err != nil || securetoken.IsID(base, "org") {
+			base, err = resourcename.Make(user.ID, 1, resourcename.OrganizationMax)
+			if err != nil {
+				return err
+			}
+		}
+		maxBase := max(resourcename.OrganizationMax-len(suffix)-1, 1)
+		if len(base) > maxBase {
+			base = strings.TrimRight(base[:maxBase], "-")
+		}
+		if base == "" {
+			base = "org"
+		}
+		shortName = base + "-" + suffix
+	}
+	principal := authorization.Principal{User: user, Kind: "session"}
+	_, err := (iam.Service{}).CreateOrganization(st, principal, iam.OrganizationCreateInput{Name: name, ShortName: shortName})
+	if err != nil && shortName == "" {
+		var apiErr *domain.APIError
+		if errors.As(err, &apiErr) && apiErr.Code == "LOCATOR_INVALID" {
+			_, err = (iam.Service{}).CreateOrganization(st, principal, iam.OrganizationCreateInput{Name: name, ShortName: user.ID})
+		}
+	}
+	return err
 }
 
 type LoginChallenge struct{ State, Verifier, Nonce string }
