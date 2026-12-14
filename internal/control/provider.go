@@ -156,7 +156,7 @@ func (s *Server) finishLoginCommit(ctx context.Context, r *http.Request, p *iden
 	if previous := s.cookie(r, "session"); previous != "" {
 		oldSessionHash = digest(previous)
 	}
-	return s.authApplication().CommitLogin(ctx, authapp.LoginInput{Provider: p.Config, OIDCDirectoryRevision: directoryRevision, Identity: id, BrowserHash: browserHash, ExpectedGeneration: expectedGeneration, SessionToken: sessionToken, OldSessionHash: oldSessionHash, ChallengeHash: challengeHash, RequestID: r.Header.Get("X-Krun-Request-ID")})
+	return s.authApplication().CommitLogin(ctx, authapp.LoginInput{Provider: p.Config, OIDCDirectoryRevision: directoryRevision, PersonalOrganization: s.Config.PersonalOrganization, Identity: id, BrowserHash: browserHash, ExpectedGeneration: expectedGeneration, SessionToken: sessionToken, OldSessionHash: oldSessionHash, ChallengeHash: challengeHash, RequestID: r.Header.Get("X-Krun-Request-ID")})
 }
 
 func (s *Server) callbackError(w http.ResponseWriter, r *http.Request, code string) {
