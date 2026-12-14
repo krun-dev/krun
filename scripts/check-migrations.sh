@@ -13,12 +13,15 @@ while IFS= read -r path; do
 			max_version=$ver
 		fi
 	fi
-done < <(git ls-tree -r --name-only "$base_ref" -- "$migrations_dir/*.sql")
+done < <(git ls-tree -r --name-only "$base_ref" -- "$migrations_dir")
 
 failed=0
 while IFS=$'\t' read -r status path; do
 	[[ -z "$status" ]] && continue
 	name="${path##*/}"
+	if [[ "$name" != *.sql ]]; then
+		continue
+	fi
 	if [[ "$status" != "A" ]]; then
 		echo "ERROR: existing migration cannot be modified or deleted ($status): $path" >&2
 		echo "       Add a new higher-numbered migration file under $migrations_dir/ instead." >&2
@@ -50,7 +53,7 @@ while IFS=$'\t' read -r status path; do
 		fi
 	fi
 	max_version=$ver
-done < <(git diff --name-status --no-renames "$base_ref"...HEAD -- "$migrations_dir/*.sql")
+done < <(git diff --name-status --no-renames "$base_ref"...HEAD -- "$migrations_dir")
 
 if (( failed != 0 )); then
 	exit 1
