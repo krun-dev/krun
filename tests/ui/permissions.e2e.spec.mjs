@@ -12,6 +12,7 @@ let viewer;
 let organization;
 let viewerID;
 const errors = [];
+const cfBuckets = () => `/api/v1/cloudflare/client/v4/accounts/${organization.id}/r2/buckets`;
 const orgPath = () => `/api/v1/orgs/${organization.id}`;
 
 async function api(context, path, method = "GET", data, expected = 200) {
@@ -50,7 +51,7 @@ test.afterAll(async () => {
 test("ordinary users create their own organization without gaining system or cross-organization access", async () => {
   const page = member.page;
   await expect(page.getByRole("heading", { name: "你还没有加入任何组织" })).toBeVisible();
-  await expect(page.locator("aside nav button")).toHaveText(["概览"]);
+  await expect(page.locator("aside nav button")).toHaveText(["概览", "工作空间"]);
   expect((await api(member.context, "/api/auth/me")).system_admin).toBe(false);
 
   await page.getByRole("button", { name: "创建组织", exact: true }).click();
@@ -59,7 +60,7 @@ test("ordinary users create their own organization without gaining system or cro
   await dialog.getByRole("textbox", { name: "组织名称", exact: true }).fill(name);
   await dialog.getByRole("button", { name: "创建组织", exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await expect(page.getByRole("heading", { name: "组织概览", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "工作空间", exact: true })).toBeVisible();
   organization = (await api(member.context, "/api/v1/orgs")).items.find((org) => org.name === name);
   expect(organization).toBeTruthy();
   const permissions = await api(member.context, orgPath() + "/permissions");
@@ -108,9 +109,7 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
   await expect(page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
   await expect(page.locator("aside nav button")).toHaveText([
     "概览",
-    "Workers",
-    "对象存储",
-    "Hyperdrive",
+    "工作空间",
     "权限检查",
     "API 密钥",
     "Git 仓库授权",
@@ -122,12 +121,12 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
   expect(permissions.actions["storage.object.read"]).toBe(true);
   expect(permissions.actions["storage.object.write"]).toBe(false);
 
-  const bucket = await api(
+  const { result: bucket } = await api(
     admin.context,
-    orgPath() + "/buckets",
+    cfBuckets(),
     "POST",
     { name: "viewer-" + randomUUID().slice(0, 8) },
-    201,
+    200,
   );
   await page.goto(`/?page=buckets&workspace=${organization.id}`);
   await expect(page.getByRole("button", { name: "创建桶", exact: true })).toHaveCount(0);
@@ -135,10 +134,10 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
   await page.getByRole("button", { name: bucket.name, exact: true }).click();
   await expect(page.getByText("目录为空", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "上传文件", exact: true })).toHaveCount(0);
-  await api(viewer.context, orgPath() + "/buckets", "POST", { name: "cannot-create" }, 403);
+  await api(viewer.context, cfBuckets(), "POST", { name: "cannot-create" }, 403);
   await api(
     viewer.context,
-    `${orgPath()}/buckets/${bucket.id}/objects/access`,
+    `${orgPath()}/buckets/${bucket.name}/objects/access`,
     "POST",
     { operation: "upload", key: "denied.txt", size: 1 },
     403,
@@ -196,18 +195,24 @@ test("the role picker offers three roles and a member can work without organizat
   expect(permissions.actions["storage.bucket.create"]).toBe(true);
   expect(permissions.actions["iam.grant"]).toBe(false);
   expect(permissions.actions["organization.update"]).toBe(false);
-  await viewer.page.goto(`/?page=workers&workspace=${organization.id}`);
+  const workspace = await api(member.context, orgPath() + "/workspaces", "POST", { name: "Member workspace" }, 201);
+  const scope = orgPath() + "/workspaces/" + workspace.workspace_id;
+  const invite = await api(member.context, scope + "/invitations", "POST", { user_id: viewerID, role: "workspace_admin" }, 201);
+  await api(viewer.context, scope + "/invitations/" + invite.invitation_id + "/accept", "POST", undefined, 201);
+  await viewer.page.goto(`/?page=workspaces&workspace=${organization.id}&workspace_resource=workers`);
   await expect(viewer.page.getByRole("button", { name: "创建 Worker", exact: true })).toBeVisible();
   await expect(viewer.page.locator("aside nav").getByRole("button", { name: "组织成员", exact: true })).toHaveCount(0);
   await api(viewer.context, orgPath() + "/members", "GET", undefined, 403);
   await api(viewer.context, "/api/v1/system/users", "GET", undefined, 403);
   const resource = await api(viewer.context, orgPath() + "/workers", "POST", { name: "member-resource" }, 201);
-  await api(viewer.context, `${orgPath()}/workers/${resource.id}`, "DELETE", undefined, 204);
-  const bucket = await api(viewer.context, orgPath() + "/buckets", "POST", { name: "member-" + randomUUID().slice(0, 8) }, 201);
+  await api(viewer.context, `/api/v1/cloudflare/client/v4/accounts/${organization.id}/workers/workers/${resource.id}`, "DELETE", undefined, 200);
+  const { result } = await api(viewer.context, cfBuckets(), "POST", { name: "member-" + randomUUID().slice(0, 8) });
+  const bucket = await api(viewer.context, orgPath() + "/buckets/" + result.name);
   await api(viewer.context, `${orgPath()}/buckets/${bucket.id}`, "PATCH", { enabled: false, revision: bucket.revision });
-  await viewer.page.goto(`/?page=buckets&workspace=${organization.id}`);
+  await viewer.page.goto(`/?page=workspaces&workspace=${organization.id}&workspace_resource=buckets`);
   await expect(viewer.page.getByRole("button", { name: "创建桶", exact: true })).toBeVisible();
 
+  await api(member.context, scope + "/members/" + viewerID, "DELETE", undefined, 204);
   await api(member.context, `${orgPath()}/role-assignments/${grant.assignment_id}`, "DELETE", undefined, 204);
   await viewer.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(viewer.page.getByRole("button", { name: "创建桶", exact: true })).toHaveCount(0);

@@ -27,7 +27,7 @@
 | --- | --- |
 | `GET /api/v1/orgs/{org}/buckets` | `organization.read`，列出该组织的逻辑桶 |
 | `GET /api/v1/orgs/{org}/buckets/{id}` | `organization.read`，读取本组织桶详情（含停用桶） |
-| `POST /api/v1/orgs/{org}/buckets` | `storage.bucket.create`，body 为 `{"name":"product-images"}` |
+| `POST /api/v1/cloudflare/client/v4/accounts/{account}/r2/buckets` | `storage.bucket.create`，body 为 `{"name":"product-images"}` |
 | `PATCH /api/v1/orgs/{org}/buckets/{id}` | `storage.bucket.update`，以 `{"enabled":false,"revision":1}` 禁用 |
 
 列表传入 `q`、`limit` 或 `after` 时启用控制台分页：`q` 按名称或 ID 不区分大小写

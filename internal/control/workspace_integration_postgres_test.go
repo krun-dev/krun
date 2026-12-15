@@ -87,6 +87,12 @@ func TestWorkspaceCloudflareAccountAndMachineCredential(t *testing.T) {
 	if !cf.Success || len(cf.Result) != 1 || cf.Result[0].ID != ws.ID {
 		t.Fatalf("unexpected accounts: %+v", cf)
 	}
+	modern := "/workers/workers/" + worker.ID
+	mustWorkspaceRequest(t, s, "GET", account+modern+"/versions", key.Key, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", otherAccount+modern+"/versions", admin, "", 404, nil)
+	mustWorkspaceRequest(t, s, "DELETE", otherAccount+modern, admin, "", 404, nil)
+	mustWorkspaceRequest(t, s, "POST", account+modern+"/previews", admin, `{"name":"pr-demo"}`, 200, nil)
+	mustWorkspaceRequest(t, s, "DELETE", account+modern+"/previews/pr-demo", admin, "", 200, nil)
 	mustWorkspaceRequest(t, s, "GET", account+"/workers/scripts", key.Key, "", 200, &cf)
 	if len(cf.Result) != 1 || cf.Result[0].ID != "workspace-orders" {
 		t.Fatalf("unexpected scripts: %+v", cf)

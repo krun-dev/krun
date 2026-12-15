@@ -46,7 +46,7 @@ Wrangler 调用 Astro 构建，再将 Worker 和静态资产打包为 krun 制�
 ```sh
 npm ci
 npm run check
-npx wrangler@4.155.0 dev --local
+npx wrangler@4.173.1 dev --local
 ```
 
 `check` 会执行配置中的 Astro 构建并进行 Wrangler dry-run。部署后的最终行为仍需在 krun 目标环境验证。

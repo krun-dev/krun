@@ -7,6 +7,7 @@ import { resolve, extname } from "node:path";
 // races; workers_versions_test.go covers snapshot creation and deployment.
 let server;
 let origin;
+const cfWorker = "/api/v1/cloudflare/client/v4/accounts/org-versions/workers/workers/worker-versions";
 const workerBase = "/api/v1/orgs/org-versions/workers/worker-versions";
 const location = "/?page=workers&workspace=org-versions&worker=worker-versions";
 
@@ -783,16 +784,54 @@ test("deploys a saved version at a fractional canary percentage", async ({ page 
   });
 });
 
+test("Preview creation and deletion use Cloudflare with session CSRF", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  const previews = cfWorker + "/previews";
+  const calls = [];
+  await page.route((url) => url.pathname === previews || url.pathname.startsWith(previews + "/"), async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    expect(request.headers()["x-csrf-token"]).toBe("test-csrf");
+    calls.push([request.method(), path]);
+    if (request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ name: "pr-first" });
+      state.environments.push({ ...state.environments[1], name: "pr-first" });
+      return route.fulfill({ json: { success: true, result: { name: "pr-first" } } });
+    }
+    state.environments = state.environments.filter((e) => e.name !== "pr-first");
+    return route.fulfill({ json: { success: true, result: null } });
+  });
+  await page.goto(origin + location);
+  await page.getByRole("button", { name: "创建预览环境" }).click();
+  const create = page.getByRole("dialog", { name: "创建预览环境" });
+  const submit = create.getByRole("button", { name: "创建", exact: true });
+  for (const invalid of ["global", "production", "development", "Bad_name", "end-"]) {
+    await create.getByLabel("预览名称", { exact: true }).fill(invalid);
+    await expect(submit).toBeDisabled();
+  }
+  await create.getByLabel("预览名称", { exact: true }).fill("pr-first");
+  await submit.click();
+  const card = page.getByRole("region", { name: "环境管理" }).getByRole("button", { name: /pr-first/ });
+  await card.getByRole("button", { name: "删除", exact: true }).click();
+  const remove = page.getByRole("dialog", { name: "删除预览环境" });
+  await remove.getByRole("button", { name: "确认删除" }).click();
+  await expect(remove).toBeHidden();
+  await expect(page.getByRole("region", { name: "环境管理" })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(calls).toEqual([["POST", previews], ["DELETE", previews + "/pr-first"]]);
+  expect(errors).toEqual([]);
+});
+
 test("delete Worker requires its ID and handles rejection and success", async ({ page }) => {
   const { errors } = await fixture(page);
   let requests = 0;
-  await page.route("**" + workerBase, async (route) => {
+  await page.route("**" + cfWorker, async (route) => {
     if (route.request().method() !== "DELETE") return route.fallback();
     requests++;
     if (requests === 1) {
-      return route.fulfill({ status: 403, json: { error: { code: "FORBIDDEN", message: "No permission" } } });
+      return route.fulfill({ status: 403, json: { success: false, errors: [{code: 10000, message: "No permission"}] } });
     }
-    return route.fulfill({ status: 204 });
+    return route.fulfill({ status: 200, json: { success: true, result: null } });
   });
   await page.goto(origin + location);
   const button = page.getByRole("button", { name: "删除 Worker", exact: true });

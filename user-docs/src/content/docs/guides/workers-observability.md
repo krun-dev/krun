@@ -80,7 +80,7 @@ export CLOUDFLARE_API_TOKEN
 
 ```bash
 WORKER_NAME='替换为 Worker 脚本名'
-npx --yes wrangler@4.155.0 tail "$WORKER_NAME" --format pretty
+npx --yes wrangler@4.173.1 tail "$WORKER_NAME" --format pretty
 ```
 
 会话建立后向生产 Worker 发起一次会打印日志的请求，等待几秒，终端会收到原始日志。支持基础 Tail 命令。历史日志可通过控制台「可观测 → 日志」或 `krun workers log-entries` 查询。
@@ -98,7 +98,7 @@ npx --yes wrangler@4.155.0 tail "$WORKER_NAME" --format pretty
 使用受支持的 Node.js 版本（例如 24.22.0），用 npm 安装已验证的官方 Cloudflare CLI 版本。
 
 ```bash
-npm install --global cf@1.0.0
+npm install --global cf@1.1.0
 cf --version
 ```
 
@@ -109,7 +109,7 @@ BUILD_ID='替换为构建 ID'
 cf builds logs "$BUILD_ID"
 ```
 
-临时使用可运行 `npx --yes --package=cf@1.0.0 cf builds logs "$BUILD_ID"`。输出中的 `lines` 包含时间戳和日志正文。有下一页时，取输出的 `cursor` 并在命令末尾追加 `--cursor "$CURSOR"`。
+临时使用可运行 `npx --yes --package=cf@1.1.0 cf builds logs "$BUILD_ID"`。输出中的 `lines` 包含时间戳和日志正文。有下一页时，取输出的 `cursor` 并在命令末尾追加 `--cursor "$CURSOR"`。
 
 ### 用浏览器登录 cf
 

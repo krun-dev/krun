@@ -94,8 +94,8 @@ async function readAPIJSON<T>(response: Response): Promise<T> {
   if (!response.ok)
     throw new APIError(
       response.status,
-      data.error?.code,
-      data.error?.message ?? t("请求失败"),
+      data.error?.code ?? String(data.errors?.[0]?.code ?? "REQUEST_FAILED"),
+      data.error?.message ?? data.errors?.[0]?.message ?? t("请求失败"),
       data.request_id,
     );
   return data as T;

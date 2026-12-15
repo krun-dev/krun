@@ -7,6 +7,24 @@
 `krun workspace list` 查看 `workspace_id`，然后设为 `CLOUDFLARE_ACCOUNT_ID`。
 控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。存量组织级资源仍可通过其原来的组织 ID 或短名定位。
 
+## 客户端迁移
+
+控制台、krun CLI 和自动化脚本使用下列接口。表中的新路径相对于 `/api/v1/cloudflare/client/v4/accounts/{account_id}`。
+已删除组织和工作区下对应的原生路由。升级时同步发布控制台、CLI 和服务端，旧客户端调用这些操作会失败。
+CF 成功响应使用 HTTP 200，读取 `result` 字段，错误信息见 `errors[0].message`。
+
+| 原生操作 | CF 路径 | 调用变化 |
+| --- | --- | --- |
+| Hyperdrive 配置增删改查 | `/hyperdrive/configs[/{id}]` | 列表为数组，连接参数位于 `origin` |
+| 创建 R2 桶 | `POST /r2/buckets` | 以桶名引用，创建结果不含 krun 内部 ID |
+| 创建、删除 Preview | `POST /workers/workers/{worker_id}/previews`、`DELETE .../previews/{name}` | `ignore_base_config=true` 放入查询参数。创建结果提供 `env` 和 `urls` |
+| 删除 Worker | `DELETE /workers/workers/{worker_id}` | 支持 ID 或定位符。删除后名称保留 31 天，期间同名创建返回 409 |
+
+`krun r2 bucket create` 和 `krun workers environments create` 直接输出上述 CF 结果。需要内部 ID、停用状态或配置修订号时，分别使用 `krun r2 bucket info` 和 `krun workers environments get`。
+控制台仍使用原生接口管理已停用的桶、创建仅具备创建权限的 Worker，以及查询跨环境历史、配置快照和带修订号的发布操作。
+
+## Wrangler 与 cf
+
 Wrangler 的普通 `deploy` 和 `--env` 生成的不同 Script 名称对应不同服务。
 `wrangler preview --name` 对应该服务下的 Preview。地址使用 krun 已配置域名。
 Worker 定位符 `domains`、`network-profiles` 和 `repository-providers` 供原生集合接口使用。
@@ -15,9 +33,16 @@ Worker 定位符 `domains`、`network-profiles` 和 `repository-providers` 供�
 export CLOUDFLARE_API_BASE_URL=https://console.example.com/api/v1/cloudflare/client/v4
 export CLOUDFLARE_ACCOUNT_ID=replace-me
 export CLOUDFLARE_API_TOKEN=replace-me
-npx wrangler@4.155.0 deploy
-npx wrangler@4.155.0 versions upload
-npx wrangler@4.155.0 versions deploy VERSION_ID@100% --yes
+npx wrangler@4.173.1 deploy
+npx wrangler@4.173.1 versions upload
+npx wrangler@4.173.1 versions deploy VERSION_ID@100% --yes
+```
+
+cf 1.1.0 的 `workers versions list` 使用 `page` 和 `per_page` 参数，读取 `result` 数组及 `result_info`。Wrangler 4.173.1 的 `versions list` 仍从 `workers/scripts` 读取 `result.items`。两个入口复用相同的权限检查和生产版本记录。
+
+```sh
+npx --yes --package=cf@1.1.0 cf workers versions list --worker-id hello-worker --page 1 --per-page 10
+npx --yes --package=cf@1.1.0 cf workers versions get VERSION_ID --worker-id hello-worker
 ```
 
 使用同一组环境变量和具备对应 Worker 环境 `log.read` 权限的 krun API Key，可直接查看构建详情中的 ID：
@@ -30,7 +55,7 @@ cf builds logs "$BUILD_ID" --cursor "$CURSOR"
 
 `cf builds logs` 按页读取构建输出。Cloudflare CLI 也可经浏览器向 `krun-cf` 申请 `workers_builds:read`。`wrangler tail` 订阅已部署 Worker 的运行日志，`krun build logs --follow` 持续读取构建输出。连接配置、Key 策略和浏览器授权见 [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md#配置日志-cli)。
 
-浏览器登录使用与 krun CLI 相同的 OAuth issuer。Wrangler 固定版本 4.155.0 配置：
+浏览器登录使用与 krun CLI 相同的 OAuth issuer。Wrangler 固定版本 4.173.1 配置：
 
 ```sh
 export WRANGLER_CLIENT_ID=krun-wrangler
@@ -39,10 +64,10 @@ export WRANGLER_AUTH_URL=https://console.example.com/api/auth/oauth/authorize
 export WRANGLER_TOKEN_URL=https://console.example.com/api/auth/oauth/token
 export WRANGLER_REVOKE_URL=https://console.example.com/api/auth/oauth/revoke
 # 同时沿用上面的 CLOUDFLARE_API_BASE_URL；OAuth 登录时不要设置 API Token。
-npx wrangler@4.155.0 login
-npx wrangler@4.155.0 whoami
-npx wrangler@4.155.0 deploy
-npx wrangler@4.155.0 logout
+npx wrangler@4.173.1 login
+npx wrangler@4.173.1 whoami
+npx wrangler@4.173.1 deploy
+npx wrangler@4.173.1 logout
 ```
 
 使用现有 krun 登录页和独立授权确认页；同意后回到 Wrangler 的 localhost 回调。
@@ -76,6 +101,7 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `POST /accounts/{account}/workers/assets/upload/{hash}` | 上传单个原始资产文件 |
 | `DELETE /accounts/{account}/workers/scripts/{script}` | 删除 Worker 资源，后台清理关联实体 |
 | `GET .../scripts/{script}/settings`、`.../script-settings` | 配置和脱敏绑定 |
+| `GET/PUT .../scripts/{script}/schedules` | 允许查询空列表和传入 `[]` 清空定时任务，供 Void 静态站点发布使用。krun 不执行 Cron Trigger，非空列表返回 422 |
 | `POST/GET .../scripts/{script}/versions`、`GET .../versions/{id}` | 只上传版本、列出版本、读取版本 |
 | `POST/GET .../scripts/{script}/deployments`、`GET .../deployments/{id}` | 单版本 100% 或双版本百分比分流，查询实际版本权重和说明 |
 | `GET/PUT .../scripts/{script}/secrets`、`DELETE .../secrets/{name}` | Secret 元数据、修改及删除 |
@@ -88,6 +114,8 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `POST .../scripts/{script}/domains/changeset`、`PUT .../scripts/{script}/domains/records` | Wrangler 预览和提交 Custom Domains |
 | `GET/PUT /zones/{zone}/rulesets/phases/http_request_origin/entrypoint` | 用 Origin Rules 配置已登记静态站点和 HTTP 服务 |
 | `POST /accounts/{account}/workers/workers` | 创建 Worker 身份 |
+| `DELETE /accounts/{account}/workers/workers/{worker_id}` | 删除 Worker，沿用 `worker.delete` 权限检查 |
+| `GET .../workers/workers/{worker_id}/versions`、`GET .../versions/{version_id}` | cf 1.1.0 的生产环境版本分页和详情。默认每页 10 条，支持 `latest` 和至少 8 字符的唯一 UUID 前缀，不提供模块下载 |
 | `GET/PATCH .../workers/{script}`、`GET .../services/{script}` | Worker 元数据、Previews Base 绑定 |
 | `GET/POST .../workers/{script}/previews` | 列出、创建 Preview |
 | `GET/DELETE .../workers/{script}/previews/{name}` | 读取、删除 Preview |
@@ -103,8 +131,8 @@ Workspace Token 管理要求 Workspace 管理员 Session。创建请求沿用 `n
 Account move 使用 Cloudflare 路径和请求字段。先通过 [Workspace 迁移 API](workspaces.md#跨组织迁移)建立计划并取得双方批准，再执行 `POST /accounts/{account}/move`。同时沿用 Workspace 的迁移阻塞条件。
 
 Workspace 兼容验证覆盖 Account、显式成员和邀请查询、机器 Token、Script、版本读取、R2 桶和 Hyperdrive 配置。
-原版 Wrangler 4.155.0 的测试覆盖 `versions list` 和 `triggers deploy`，后者覆盖 Workers Routes 和 Custom Domains。
-原版 Wrangler 4.155.0 也通过了[独立 kind 端到端测试](../deploy/workers-kind/README.md#workspace-迁移与-wrangler)。用例在迁移前后分别执行 `deploy`，读取运行中的 Worker 和静态资产，验证 Secret 保持可用及发布进入 `available`。Workspace 邀请的创建与接受使用[原生 API](workspaces.md)。
+原版 Wrangler 4.173.1 的测试覆盖 `versions list` 和 `triggers deploy`，后者覆盖 Workers Routes 和 Custom Domains。
+Wrangler 4.173.1 的[独立 kind 端到端测试](../deploy/workers-kind/README.md#workspace-迁移与-wrangler)在迁移前后分别执行 `deploy`，读取运行中的 Worker 和静态资产，验证 Secret 保持可用及发布进入 `available`。Workspace 邀请的创建与接受使用[原生 API](workspaces.md)。
 
 Version 固定代码、普通变量和 Secret 引用；只上传不会改变生产流量。Secret 修改基于
 当前已部署代码生成并部署新版本；存在更新但未部署的 Version 时返回 `10215`。首次
@@ -136,6 +164,14 @@ Service Worker 格式仍超出兼容范围。资产路由支持 `run_worker_firs
 不代理外部站点。规则仅作用于静态响应，随资产版本冻结。部署说明使用 `annotations["workers/message"]`，版本标签和说明随版本保存。
 缺失接口和不支持的绑定会返回错误。静态资产也可以继续走 krun 原有构建入口。
 原版 `wrangler tail` 使用同一个 KRUN API 入口，见[实时日志命令](../user-docs/src/content/docs/guides/workers-observability.md#用-wrangler-看实时日志)。
+
+## Void 静态站点的兼容范围
+
+在独立 kind 集群用 Void 1.15.1 和工作区凭据验证了首次发布和具名 Preview。需要注意以下限制。
+
+- `CLOUDFLARE_API_BASE_URL` 只配置控制面。Void 默认向 `workers.dev` 发送 `/__void/ready` 请求。自托管时还需确保就绪请求到达对应的 krun 网关。测试中使用本地转发，没有做公网 DNS 或 TLS 验证。
+- Void 只接受 HTTPS Preview URL。开发模式返回 HTTP 地址时，即使部署成功，CLI 仍会报错。具名 Preview 使用独立的环境和部署记录，不等同于生产版本的 Preview Alias。
+- 同一站点再次发布时，krun 的 `workers/services` 返回 `last_deployed_from=api`。Void 的严格校验会在上传前停止，原版本继续承流。当前尚不支持 Void 的完整分阶段更新。使用 Wrangler 更新现有 Worker 时，仍可分别上传版本、切流和回滚。
 
 ## 域名与路由
 
@@ -189,10 +225,10 @@ KRUN_TEST_WRANGLER="$PWD/workers/builder/node_modules/.bin/wrangler" \
 `CANDIDATE_VERSION`。沿用上方的 Wrangler 连接配置和具备该环境 `worker.publish` 的凭据。
 
 ```sh
-npx wrangler@4.155.0 versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --yes
-npx wrangler@4.155.0 versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --yes
-npx wrangler@4.155.0 deployments status
-npx wrangler@4.155.0 rollback "$STABLE_VERSION" --yes --message "Restore stable"
+npx wrangler@4.173.1 versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --yes
+npx wrangler@4.173.1 versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --yes
+npx wrangler@4.173.1 deployments status
+npx wrangler@4.173.1 rollback "$STABLE_VERSION" --yes --message "Restore stable"
 ```
 
 krun CLI 同样支持 `versions deploy VERSION_ID@PERCENTAGE%` 的双版本语法，查询与回滚示例见
@@ -237,17 +273,24 @@ krun 原生环境配置的 `service_bindings` 可以指定同一目标环境的 
 先按[独立 kind 验收步骤](../deploy/workers-kind/README.md)启动集群和控制台同源入口。
 沿用该步骤的 `KUBECONFIG`、`KIND_CLUSTER_NAME` 以初始化本次测试的管理员。
 将 kind 的私网 `workers-mvp` 和公网 `workers-public` Gateway 服务的 8080 端口
-分别转发到本机 4382 和 4383，再从仓库根目录运行：
+分别转发到本机 4382 和 4383。以下命令假定控制台转发到 4380。
+
+默认网关按域名固定入口 Pod。跨 Pod 分桶和缓存断言要求同一域名的请求能到达两个副本。
+仅在本次验收专用的临时 kind 集群中，将默认池哈希键改为未设置的测试请求头。
+验收后销毁该临时集群，或把请求头改回 `:authority`。
 
 ```sh
+test "$(kubectl --kubeconfig "$KUBECONFIG" config current-context)" = "kind-${KIND_CLUSTER_NAME:?}" || exit 1
+kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp patch backendconfigpolicy runtime-default --type=json \
+  -p='[{"op":"replace","path":"/spec/loadBalancer/ringHash/hashPolicies/0/header/name","value":"x-cf-e2e-key"}]'
 npm ci --prefix workers/builder
-KRUN_UI_ORIGIN=http://127.0.0.1:4381 \
+KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
   KRUN_CF_E2E_GATEWAY_ORIGIN=http://127.0.0.1:4382 \
   KRUN_CF_E2E_PUBLIC_GATEWAY_ORIGIN=http://127.0.0.1:4383 \
   node deploy/workers-kind/cloudflare.e2e.mjs
 ```
 
-脚本使用 Wrangler 4.155.0，验证上传、双版本部署、分桶、定向验证、回滚、资产、缓存、
+脚本使用 Wrangler 4.173.1，验证上传、双版本部署、分桶、定向验证、回滚、资产、缓存、
 服务绑定和原有 Secret / Preview 操作。成功时输出 `CF WRANGLER E2E PASSED` 并保存本地结果。
 
 ## R2 bucket bindings
@@ -258,7 +301,7 @@ KRUN_UI_ORIGIN=http://127.0.0.1:4381 \
 
 桶元数据接口为 `/accounts/{account}/r2/buckets` 的 GET/POST 和
 `/accounts/{account}/r2/buckets/{bucket}` 的 GET，均位于本文开头的适配前缀下。
-创建桶需要 `organization.update`，读取需要 `organization.read`；部署 binding 使用
+创建桶需要 `storage.bucket.create`。工作区和组织的读取权限分别为 `workspace.read` 和 `organization.read`。部署 binding 使用
 既有 `worker.publish` 权限，不要求发布者额外持有对象访问凭据。
 支持范围及现有限制见 [R2 binding](workers-r2.md)。
 

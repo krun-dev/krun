@@ -20,7 +20,7 @@ test("quick start is public and uses the current origin", async ({ page, context
   const markdown = await page.evaluate(() => navigator.clipboard.readText());
   expect(markdown).toContain(`${new URL(page.url()).origin}/docs/guides/component-workers.md.txt`);
   expect(markdown).toContain("krun 是一个自托管应用平台");
-  expect(markdown).toContain("npx wrangler@4.155.0 deploy --dry-run");
+  expect(markdown).toContain("npx wrangler@4.173.1 deploy --dry-run");
   expect((await page.request.get("/docs/llms.txt")).status()).toBe(200);
   await expect(page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true })).toHaveAttribute(
     "href",

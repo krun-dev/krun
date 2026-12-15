@@ -209,15 +209,24 @@ func (s *Server) cfScriptDetails(st *domain.State, p authorization.Principal, r 
 	}
 	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "last_deployed_from": "api", "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
 }
+func versionBindings(v domain.WorkerVersion) []any {
+	return Bindings(domain.WorkerEnvironment{ServiceBindings: v.ServiceBindings, HyperdriveBindings: v.HyperdriveBindings, R2Bindings: v.R2Bindings, Variables: v.Variables, SecretVersions: v.SecretVersions, VersionMetadata: v.VersionMetadata, AssetsBinding: v.AssetsBinding})
+}
 func cfVersion(v domain.WorkerVersion, number int) map[string]any {
-	return map[string]any{"id": v.ID, "number": number, "metadata": map[string]any{"created_on": v.Created, "has_preview": v.VersionURL, "source": "api", "author_id": "krun", "author_email": ""}, "annotations": map[string]any{"workers/tag": v.Tag, "workers/message": v.Message}, "resources": map[string]any{"script": map[string]any{"etag": v.ArchiveDigest, "handlers": []string{"fetch"}}, "script_runtime": map[string]any{"compatibility_date": v.CompatibilityDate, "compatibility_flags": v.CompatibilityFlags}, "bindings": Bindings(domain.WorkerEnvironment{ServiceBindings: v.ServiceBindings, HyperdriveBindings: v.HyperdriveBindings, R2Bindings: v.R2Bindings, Variables: v.Variables, SecretVersions: v.SecretVersions, VersionMetadata: v.VersionMetadata, AssetsBinding: v.AssetsBinding})}}
+	return map[string]any{"id": v.ID, "number": number, "metadata": map[string]any{"created_on": v.Created, "has_preview": v.VersionURL, "source": "api", "author_id": "krun", "author_email": ""}, "annotations": map[string]any{"workers/tag": v.Tag, "workers/message": v.Message}, "resources": map[string]any{"script": map[string]any{"etag": v.ArchiveDigest, "handlers": []string{"fetch"}}, "script_runtime": map[string]any{"compatibility_date": v.CompatibilityDate, "compatibility_flags": v.CompatibilityFlags}, "bindings": versionBindings(v)}}
+}
+func (s *Server) readableVersions(st *domain.State, p authorization.Principal, r *http.Request) ([]domain.WorkerVersion, error) {
+	out, _, err := s.Application(r).WorkerVersionList(r.Context(), st, p, workerRef(r))
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any)["items"].([]domain.WorkerVersion), nil
 }
 func (s *Server) cfVersions(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
-	out, _, err := s.Application(r).WorkerVersionList(r.Context(), st, p, workerRef(r))
+	versions, err := s.readableVersions(st, p, r)
 	if err != nil {
 		return nil, 0, err
 	}
-	versions := out.(map[string]any)["items"].([]domain.WorkerVersion)
 	items := []any{}
 	for i, v := range versions {
 		v.VersionURL = len(v.PreviewHosts) > 0

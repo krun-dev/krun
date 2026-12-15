@@ -33,8 +33,9 @@ test("named configurations save independently, preserve frozen Secrets, and surv
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Configurations " + run });
   const orgBase = "/api/v1/orgs/" + org.id;
-  const worker = await api(orgBase + "/workers", "POST", { name: "Configurations " + run });
+  const worker = await api(orgBase + "/workers", "POST", { name: "configurations-" + run });
   const base = orgBase + "/workers/" + worker.id;
+  const previews = "/api/v1/cloudflare/client/v4/accounts/" + org.id + "/workers/workers/" + worker.id + "/previews";
   const path = base + "/environments/production/configurations";
   await page.goto(
     "/?page=workers&workspace=" + org.id + "&worker=" + worker.id + "&worker_tab=configurations",
@@ -79,7 +80,7 @@ test("named configurations save independently, preserve frozen Secrets, and surv
   await expect(dialog).not.toBeVisible();
   await expect(detail.getByRole("heading", { name: "支付重试测试", exact: true })).toBeVisible();
   expect((await api(path)).items).toHaveLength(2);
-  await api(base + "/environments", "POST", { name: "test-" + run });
+  await api(previews, "POST", { name: "test-" + run });
   await page.reload();
   const environments = page.getByRole("region", { name: "环境管理", exact: true });
   await expect(environments.getByText("生产环境", { exact: true })).toBeVisible();

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/resourcename"
 	"github.com/krun-dev/krun/internal/securetoken"
 )
 
@@ -84,7 +85,11 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 		return err
 	}
 	if action == "create" {
-		return c.call(ctx, "POST", path, map[string]string{"name": value})
+		name, err := resourcename.Make(value, 3, resourcename.ResourceMax)
+		if err != nil {
+			return err
+		}
+		return c.cloudflareCall(ctx, http.MethodPost, cloudflareAccount(*org)+"/r2/buckets", map[string]string{"name": name})
 	}
 	id, err := c.r2BucketID(ctx, path, value)
 	if err != nil {

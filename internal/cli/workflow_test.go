@@ -166,3 +166,44 @@ func TestDeployWaitsForRuntimeConfirmation(t *testing.T) {
 		t.Fatalf("incorrect wait result: %s (%s)", &out, &diagnostics)
 	}
 }
+
+func TestCloudflareResourceCommands(t *testing.T) {
+	const account = "/api/v1/cloudflare/client/v4/accounts/"
+	for _, tc := range []struct{ args, method, path, body string }{
+		{"r2 bucket create My_Bucket --org team", "POST", account + "team/r2/buckets", `{"name":"my-bucket"}`},
+		{"workers environments create --worker team/workers/orders --env pr-1 --ignore-base", "POST", account + "team/workers/workers/orders/previews?ignore_base_config=true", `{"name":"pr-1"}`},
+		{"workers environments delete --worker team/workers/orders --env pr-1", "DELETE", account + "team/workers/workers/orders/previews/pr-1", ""},
+		{"workers delete --id team/workers/orders", "DELETE", account + "team/workers/workers/orders", ""},
+		{"workspace-workers delete --org team --workspace ws-orders --id worker-id", "DELETE", account + "ws-orders/workers/workers/worker-id", ""},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var checked, called atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" && r.URL.Path == "/api/v1/orgs/team/workspaces/ws-orders" {
+					checked.Store(true)
+					io.WriteString(w, `{}`)
+					return
+				}
+				raw, _ := io.ReadAll(r.Body)
+				if r.Method != tc.method || r.URL.RequestURI() != tc.path || strings.TrimSpace(string(raw)) != tc.body {
+					t.Errorf("unexpected request: %s %s %s", r.Method, r.URL, raw)
+				}
+				if strings.HasPrefix(tc.args, "workspace-") && !checked.Load() {
+					t.Error("missing parent check")
+				}
+				called.Store(true)
+				io.WriteString(w, `{"success":true,"result":{"name":"ok"}}`)
+			}))
+			defer server.Close()
+			t.Setenv("KRUN_TOKEN", "krun_cli_admin")
+			t.Setenv("KRUN_ENDPOINT", server.URL)
+			var out bytes.Buffer
+			if err := Run(t.Context(), append(strings.Fields(tc.args), "--profile", filepath.Join(t.TempDir(), "profile.yaml"), "--no-update-check"), strings.NewReader(""), &out, io.Discard); err != nil || !called.Load() {
+				t.Fatalf("command: %v, %s", err, out.String())
+			}
+			if tc.method == "POST" && (!strings.Contains(out.String(), `"name"`) || strings.Contains(out.String(), "success")) {
+				t.Errorf("unexpected result: %s", out.String())
+			}
+		})
+	}
+}

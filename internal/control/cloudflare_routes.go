@@ -3,7 +3,6 @@ package control
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/krun-dev/krun/internal/adapters/cfcompat"
 	"github.com/krun-dev/krun/internal/domain"
@@ -14,16 +13,6 @@ const cfPrefix = cfcompat.Prefix
 func isProblem(err error, code string) bool {
 	var problem *domain.APIError
 	return errors.As(err, &problem) && problem.Code == code
-}
-
-// Cloudflare uses merge-patch JSON for Secret and Preview configuration updates.
-func cfBody(r *http.Request, value any) error {
-	copy := r.Clone(r.Context())
-	copy.Header = r.Header.Clone()
-	if strings.HasPrefix(copy.Header.Get("Content-Type"), "application/merge-patch+json") {
-		copy.Header.Set("Content-Type", "application/json")
-	}
-	return body(copy, value)
 }
 
 func cfCredentials(c authCredentials) cfcompat.Credentials {

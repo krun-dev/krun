@@ -79,7 +79,7 @@ validator 访问该端口，Runtime API 仍验证池凭据。
 
 ### Workspace 迁移与 Wrangler
 
-需要一个按上文部署的独立 kind 栈、Node.js 和 Wrangler 4.155.0。在两个终端分别将控制台和私网网关转发到 `127.0.0.1`。
+需要一个按上文部署的独立 kind 栈、Node.js 和 Wrangler 4.173.1。在两个终端分别将控制台和私网网关转发到 `127.0.0.1`。
 
 ```sh
 kubectl -n workers-mvp port-forward deployment/backend 4380:9000 --address=127.0.0.1

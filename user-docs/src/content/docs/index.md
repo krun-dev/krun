@@ -53,14 +53,14 @@ export default {
 安装 Node.js 和 npm，在项目目录用已验证的 Wrangler 版本检查构建；此命令不会发布：
 
 ```sh
-npx wrangler@4.155.0 deploy --dry-run --outdir ./dist
+npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
 ```
 
 选择一种发布路径：
 
 - **控制台上传**：在 Workers 中创建 Worker，选择目标环境，打开 **构建 → 部署项目 → 上传部署**，上传项目目录或 ZIP，构建成功后确认发布。[上传部署步骤](/docs/guides/deploy-local-project.html)
 - **Git 仓库**：将项目提交到仓库，在控制台连接仓库并选择项目目录和 ref，构建后发布。项目有依赖时提交锁文件。[仓库构建步骤](/docs/guides/git-repositories.html)
-- **Wrangler / CI**：准备控制台地址、组织短名或 ID 和有发布权限的 API Key，配置兼容 API 后运行 `npx wrangler@4.155.0 deploy`。[连接及部署步骤](/docs/guides/cloudflare-workers.html)
+- **Wrangler / CI**：准备控制台地址、组织短名或 ID 和有发布权限的 API Key，配置兼容 API 后运行 `npx wrangler@4.173.1 deploy`。[连接及部署步骤](/docs/guides/cloudflare-workers.html)
 
 控制台仓库构建的变量、Secret 和资源绑定在目标环境配置；不要假设仓库配置会创建资源或自动导入这些设置。凭据不写入代码仓库。
 

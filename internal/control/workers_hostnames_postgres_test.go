@@ -379,6 +379,7 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	s, store, worker := workerTestServer(t)
 	network := s.Config.Workers
 	network.Domains[0].Types = append(network.Domains[0].Types, appconfig.WorkerDomainCustom, appconfig.WorkerDomainApplication)
+	network.Domains[0].ReservedHosts = append(network.Domains[0].ReservedHosts, "w-generated."+network.Domains[0].Domain)
 	suffix := network.Domains[0]
 	host := "wrangler-app." + suffix.Domain
 	custom := "wrangler-custom." + suffix.Domain

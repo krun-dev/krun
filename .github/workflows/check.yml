@@ -61,7 +61,7 @@ jobs:
           test ! -e /usr/local/bin/npx &&
           test ! -e /app/node_modules/npm/node_modules/undici &&
           test ! -e /app/node_modules/npm/node_modules/ip-address &&
-          test "$(node_modules/.bin/wrangler --version | tail -n 1)" = 4.155.0'
+          test "$(node_modules/.bin/wrangler --version | tail -n 1)" = 4.173.1'
       - run: npm ci --prefix workers/runtime && npm test --prefix workers/runtime
       - name: Smoke-test the resource configuration agent, execution pool and version metrics
         run: |
@@ -74,7 +74,12 @@ jobs:
             krun-worker-runtime:test node /app/test/r2-workerd-smoke.mjs
       - run: npm ci --prefix examples/workers-fullstack && npm test --prefix examples/workers-fullstack && npm run build --prefix examples/workers-fullstack
       - run: go vet ./...
+      - name: Install Cloudflare CLI for protocol tests
+        run: npm install --prefix "$RUNNER_TEMP/krun-cf" --ignore-scripts --no-save cf@1.1.0
       - run: make test-go
         env:
+          KRUN_TEST_CF: ${{ runner.temp }}/krun-cf/node_modules/.bin/cf
+          KRUN_TEST_WRANGLER_JS: ${{ github.workspace }}/workers/builder/node_modules/wrangler/bin/wrangler.js
+          KRUN_TEST_WRANGLER: ${{ github.workspace }}/workers/builder/node_modules/.bin/wrangler
           KRUN_TEST_POSTGRES_URL: postgres://krun:krun_test@127.0.0.1:5432/krun_test?sslmode=disable
       - run: go build ./cmd/krun ./cmd/krun-server

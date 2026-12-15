@@ -127,9 +127,17 @@ func (c *Client) requestOnce(ctx context.Context, method, path string, input any
 				Code    string `json:"code"`
 				Message string `json:"message"`
 			} `json:"error"`
+			Errors []struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"errors"`
 		}
 		if json.Unmarshal(data, &envelope) != nil {
 			return fmt.Errorf("API returned HTTP %d", response.StatusCode)
+		}
+		if len(envelope.Errors) > 0 && envelope.Error.Code == "" {
+			envelope.Error.Code = fmt.Sprint(envelope.Errors[0].Code)
+			envelope.Error.Message = envelope.Errors[0].Message
 		}
 		return &responseError{Status: response.StatusCode, Code: envelope.Error.Code, Message: envelope.Error.Message, RequestID: response.Header.Get("X-Request-ID")}
 	}

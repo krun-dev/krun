@@ -115,18 +115,19 @@ func TestWorkerBuildUsesScopedJSONBodyLimit(t *testing.T) {
 }
 
 func TestWorkerPreviewLimitAndRevisionLifecycle(t *testing.T) {
-	s, store, base := workerTestServer(t)
+	s, store, _ := workerTestServer(t)
 	s.Config.Workers.PreviewLimit = 1
-	if r := request(s, "POST", base+"/environments", "krun_cli_admin", `{"name":"second"}`); r.Code != 409 {
+	previews := cfPrefix + "/accounts/org-a/workers/workers/svc-a/previews"
+	if r := request(s, "POST", previews, "krun_cli_admin", `{"name":"second"}`); r.Code != 409 {
 		t.Fatalf("preview limit not enforced: %d %s", r.Code, r.Body.String())
 	}
-	if r := request(s, "DELETE", base+"/environments/fix-demo", "krun_cli_admin", ""); r.Code != 204 {
+	if r := request(s, "DELETE", previews+"/fix-demo", "krun_cli_admin", ""); r.Code != 200 {
 		t.Fatalf("delete preview: %d %s", r.Code, r.Body.String())
 	}
-	if r := request(s, "POST", base+"/environments", "krun_cli_admin", `{"name":"second"}`); r.Code != 201 {
+	if r := request(s, "POST", previews, "krun_cli_admin", `{"name":"second"}`); r.Code != 200 {
 		t.Fatalf("create replacement preview: %d %s", r.Code, r.Body.String())
 	}
-	if r := request(s, "POST", base+"/environments", "krun_cli_admin", `{"name":"third"}`); r.Code != 409 {
+	if r := request(s, "POST", previews, "krun_cli_admin", `{"name":"third"}`); r.Code != 409 {
 		t.Fatalf("replacement exceeded preview limit: %d %s", r.Code, r.Body.String())
 	}
 	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {

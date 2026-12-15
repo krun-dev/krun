@@ -35,15 +35,14 @@ test("Workers and R2 lists search across pages and keep details addressable", as
   const resources = { workers: [], buckets: [] };
   for (let index = 0; index < 23; index++) {
     const suffix = String(index).padStart(2, "0");
-    const service = await api(base + "/workers", "POST", { name: "List Worker " + suffix });
+    const service = await api(base + "/workers", "POST", { name: "list-worker-" + run + "-" + suffix });
     await api(base + "/workers/" + service.id + "/network-profile", "PUT", {
       network_profile: profile,
       expected_revision: 0,
     });
     resources.workers.push(service);
-    resources.buckets.push(
-      await api(base + "/buckets", "POST", { name: "list-images-" + suffix }),
-    );
+    const { result } = await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets", "POST", { name: "list-images-" + suffix });
+    resources.buckets.push(await api(base + "/buckets/" + result.name));
   }
   for (const kind of ["workers", "buckets"]) {
     const label = kind === "workers" ? "搜索 Worker 名称或 ID" : "搜索桶名称或 ID";

@@ -266,8 +266,8 @@ func TestPreviewsBaseSecretsAreCopiedOnlyAtCreation(t *testing.T) {
 		if strings.Contains(payload, "base-second") {
 			name = "second"
 		}
-		response = request(server, "POST", base+"/environments", "krun_cli_admin", `{"name":"`+name+`"}`)
-		if response.Code != http.StatusCreated {
+		response = request(server, "POST", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews", "krun_cli_admin", `{"name":"`+name+`"}`)
+		if response.Code != http.StatusOK {
 			t.Fatalf("preview: %d %s", response.Code, response.Body.String())
 		}
 	}

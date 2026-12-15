@@ -138,7 +138,7 @@ func (c *Client) workerResource(ctx context.Context, action string, args []strin
 	path := base + "/" + url.PathEscape(id)
 	switch action {
 	case "delete":
-		return c.call(ctx, "DELETE", path, nil)
+		return c.cloudflareCall(ctx, "DELETE", cloudflareWorker(*org, id), nil)
 	default:
 		return c.call(ctx, "GET", path, nil)
 	}

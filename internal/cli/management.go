@@ -40,7 +40,7 @@ var managementResources = map[string]struct {
 			"create": {http.MethodPost, "{workspace}/workers"},
 			"get":    {http.MethodGet, "{workspace}/workers/{id}"},
 			"update": {http.MethodPatch, "{workspace}/workers/{id}"},
-			"delete": {http.MethodDelete, "{workspace}/workers/{id}"},
+			"delete": {http.MethodDelete, "{account}/workers/workers/{id}"},
 		},
 		usage: "use workspace-workers list, create, get, update or delete",
 	},
@@ -205,7 +205,7 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		return errors.New(resource.usage)
 	}
 	workspaceBase := base + "/workspaces/" + url.PathEscape(*workspace)
-	if strings.Contains(route.path, "{workspace}") || command == "models" && *workspace != "" {
+	if strings.Contains(route.path, "{workspace}") || strings.Contains(route.path, "{account}") || command == "models" && *workspace != "" {
 		if *system || *org == "" || *workspace == "" {
 			return errors.New("--org and --workspace are required")
 		}
@@ -221,11 +221,19 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	}
 	path := strings.NewReplacer(
 		"{scope}", base,
+		"{account}", cloudflareAccount(*workspace),
 		"{workspace}", workspaceBase,
 		"{id}", url.PathEscape(*id),
 		"{user}", url.PathEscape(*user),
 		"{group}", url.PathEscape(*group),
 	).Replace(route.path)
+	if strings.Contains(route.path, "{account}") {
+		// CF addresses a workspace directly. Keep the CLI's parent organization check.
+		if err := c.request(ctx, http.MethodGet, workspaceBase, nil, nil, false); err != nil {
+			return err
+		}
+		return c.cloudflareCall(ctx, route.method, path, nil)
+	}
 
 	var input any
 	switch command + " " + operation {

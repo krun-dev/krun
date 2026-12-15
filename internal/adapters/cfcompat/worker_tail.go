@@ -305,7 +305,7 @@ func isWranglerDebug(data string) bool {
 	return data == `{"debug":true}` || data == `{"debug":false}`
 }
 
-// Wrangler 4.155.0 sends a single unmasked debug text frame after upgrading.
+// Wrangler sends a single unmasked debug text frame after upgrading.
 // Discard only that exact first frame. The WebSocket library validates every
 // other frame and handles keep-alive and close frames.
 type tailUpgrade struct{ http.ResponseWriter }

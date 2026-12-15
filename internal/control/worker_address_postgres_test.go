@@ -18,7 +18,7 @@ func TestWorkerNamesAndPreviewAddresses(t *testing.T) {
 	if r := request(s, http.MethodPost, base, "krun_cli_admin", `{"name":"invalid_name"}`); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid DNS name: %d %s", r.Code, r.Body.String())
 	}
-	if r := request(s, http.MethodPost, base+"/svc-a/environments", "krun_cli_admin", `{"name":"staging"}`); r.Code != http.StatusCreated || !strings.Contains(r.Body.String(), "staging-svc-a.") {
+	if r := request(s, http.MethodPost, cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews", "krun_cli_admin", `{"name":"staging"}`); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "staging-svc-a.") {
 		t.Fatalf("create Preview: %d %s", r.Code, r.Body.String())
 	}
 	if r := request(s, http.MethodPost, base, "krun_cli_admin", `{"name":"staging-svc-a"}`); r.Code != http.StatusConflict {

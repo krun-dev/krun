@@ -171,7 +171,7 @@ krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes 
 }
 ```
 
-使用已经安装的 Wrangler（验证版本 4.155.0）。设 `KRUN_ENDPOINT` 为平台控制台地址
+使用已经安装的 Wrangler（验证版本 4.173.1）。设 `KRUN_ENDPOINT` 为平台控制台地址
 （末尾不加斜杠），`KRUN_TOKEN` 为上述策略签发的 API Key；只有发布路由时使用
 `triggers deploy`，同时发布代码时用 `deploy`，代码发布另需 [Wrangler 权限](/docs/guides/wrangler-configuration.html)。
 
@@ -179,7 +179,7 @@ krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes 
 export CLOUDFLARE_API_BASE_URL="$KRUN_ENDPOINT/api/v1/cloudflare/client/v4"
 export CLOUDFLARE_API_TOKEN="$KRUN_TOKEN"
 export CLOUDFLARE_ACCOUNT_ID="$ORG_ID"
-npx wrangler@4.155.0 triggers deploy --config wrangler.jsonc
+npx wrangler@4.173.1 triggers deploy --config wrangler.jsonc
 ```
 
 把 `/api/*` 指给另一 Worker 时，先从现有 Worker 的路由中撤下这条规则，
@@ -199,7 +199,7 @@ npx wrangler@4.155.0 triggers deploy --config wrangler.jsonc
   非 Worker 目标的域名最多 16 条路由；无根前缀时最多 15 条。
 - `workers_dev` 控制默认生产地址。显式设置 `preview_urls` 控制平台后缀上的命名 Preview、固定部署地址和 Version URL。
   自定义域名上的 Preview 独立使用该域名的 `previews_enabled`。
-- 在平台后缀的 Preview 地址已开启时，`npx wrangler@4.155.0 versions upload --config wrangler.jsonc`
+- 在平台后缀的 Preview 地址已开启时，`npx wrangler@4.173.1 versions upload --config wrangler.jsonc`
   会在校验完成后返回 Version URL，可直接请求该版本，生产流量继续使用当前部署。平台保留该地址 30 天。
 
 ## 验证

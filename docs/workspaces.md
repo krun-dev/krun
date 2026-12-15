@@ -19,7 +19,9 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 | POST /api/v1/orgs/{org}/workspaces/{workspace}/invitations/{invitation}/accept | 仅指定接收人的 Session 可消费，返回成员关系 |
 | DELETE /api/v1/orgs/{org}/workspaces/{workspace}/members/{user} | 管理员 Session。移除成员关系 |
 | GET、POST /api/v1/orgs/{org}/workspaces/{workspace}/workers 或 models | 查询目录或创建资源 |
-| GET、PATCH、DELETE /api/v1/orgs/{org}/workspaces/{workspace}/workers/{id} 或 models/{id} | 按实际资源授权，更新请求使用 expected_revision |
+| GET、PATCH /api/v1/orgs/{org}/workspaces/{workspace}/workers/{id} 或 models/{id} | 按实际资源授权，更新请求使用 expected_revision |
+| DELETE /api/v1/orgs/{org}/workspaces/{workspace}/models/{id} | 删除模型 |
+| DELETE /api/v1/cloudflare/client/v4/accounts/{workspace}/workers/workers/{id} | 删除 Worker |
 | GET、POST /api/v1/me/api-keys | Session。列表或签发，签发输入 name、expires_in 和可选 policy |
 | GET、PATCH、DELETE /api/v1/me/api-keys/{key} | Session。查看、收窄、撤销 |
 | GET、POST /api/v1/orgs/{org}/workspaces/{workspace}/api-keys | 管理员 Session。查看机器 Key 或通过显式 policy 签发 |

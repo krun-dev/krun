@@ -21,6 +21,7 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
+import { cloudflare, cloudflareAccount } from "@/lib/cloudflare";
 import { api, APIError, type List, type Resource } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
 import {
@@ -719,12 +720,15 @@ function WorkerDetail({
   const deploymentPending = (name?: string) =>
     operations.some((o) => o.environment === name && pending(o.state));
   const active = deploymentPending(env?.name);
+  const cfWorker =
+    cloudflareAccount(organizationBase) + "/workers/workers/" + encodeURIComponent(worker.id);
+  const previewsPath = cfWorker + "/previews";
   async function deleteWorker() {
     if (deleting || deleteConfirmation !== worker.id) return;
     setDeleting(true);
     setDeleteError("");
     try {
-      await api(organizationBase + "/workers/" + encodeURIComponent(worker.id), "DELETE");
+      await cloudflare(cfWorker, "DELETE");
       notify(t("Worker 已删除。"));
       onDeleted();
     } catch (e) {
@@ -736,7 +740,7 @@ function WorkerDetail({
   async function createPreview() {
     setBusy(true);
     try {
-      await api(base + "/environments", "POST", { name: previewName });
+      await cloudflare(previewsPath, "POST", { name: previewName });
       setPreviewName("");
       setPreviewDialog(false);
       reload();
@@ -750,7 +754,7 @@ function WorkerDetail({
     if (!previewDelete) return;
     setBusy(true);
     try {
-      await api(base + "/environments/" + encodeURIComponent(previewDelete), "DELETE");
+      await cloudflare(previewsPath + "/" + encodeURIComponent(previewDelete), "DELETE");
       if (environment === previewDelete) setEnvironment("production");
       setPreviewDelete(null);
       reload();
@@ -1412,7 +1416,7 @@ function WorkerDetail({
               onChange={(e) => setPreviewName(e.target.value)}
               placeholder="fix-auth"
               required
-              maxLength={64}
+              maxLength={63}
               disabled={busy}
             />
           </Field>
@@ -1431,8 +1435,8 @@ function WorkerDetail({
           <Button
             disabled={
               busy ||
-              !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(previewName) ||
-              previewName === "production"
+              !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(previewName) ||
+              ["production", "global", "development"].includes(previewName)
             }
             onClick={() => void createPreview()}
           >

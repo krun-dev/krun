@@ -23,9 +23,16 @@ export function useSuggestedShortName(name: string, maxLength: number) {
     };
   }, [loadTransliteration]);
 
-  const suggestion = needsTransliteration
-    ? (slugify?.(normalized, { allowedChars: "a-zA-Z0-9" }) ?? "")
-    : normalized.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  // Slugifying a mixed string splits ASCII identifiers like "12ab" into "12-ab".
+  // Transliterate only the non-ASCII runs, keeping existing resource suffixes intact.
+  const ascii =
+    needsTransliteration && !slugify
+      ? ""
+      : normalized.replace(
+          /[^\x00-\x7f]+/g,
+          (part) => " " + slugify?.(part, { allowedChars: "a-zA-Z0-9" }) + " ",
+        );
+  const suggestion = ascii.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const value = edited ?? suggestion.replace(/^-+/, "").slice(0, maxLength).replace(/-+$/, "");
 
   return { value, edit: setEdited, reset: () => setEdited(null) };

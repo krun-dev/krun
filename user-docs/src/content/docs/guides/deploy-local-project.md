@@ -59,10 +59,10 @@ CLI 等待构建成功并提交发布，默认继续等待运行时确认。使�
 
 ## 使用官方 Wrangler CLI
 
-按 Wrangler 部署指南配置 krun 兼容 API 地址、组织和凭据，然后在带 Wrangler 配置的项目目录运行 `npx wrangler@4.155.0 deploy`。已有纯静态目录时，也可以用 `--assets` 指定产物目录。
+按 Wrangler 部署指南配置 krun 兼容 API 地址、组织和凭据，然后在带 Wrangler 配置的项目目录运行 `npx wrangler@4.173.1 deploy`。已有纯静态目录时，也可以用 `--assets` 指定产物目录。
 
 ```sh
-npx wrangler@4.155.0 deploy --assets ./dist --name my-static-site --compatibility-date 2026-09-28
+npx wrangler@4.173.1 deploy --assets ./dist --name my-static-site --compatibility-date 2026-09-28
 ```
 
 `--name` 是组织内的 Worker 定位符。命令会将产物上传到 krun，发布结果可以在控制台查看。[配置 Wrangler 并部署](/docs/guides/cloudflare-workers.html)

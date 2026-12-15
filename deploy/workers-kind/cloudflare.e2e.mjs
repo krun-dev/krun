@@ -12,7 +12,8 @@ const directory = path.resolve(process.env.KRUN_CF_E2E_DIR || ".data/cf-api-e2e"
 mkdirSync(directory, { recursive: true });
 const gatewayOrigin = process.env.KRUN_CF_E2E_GATEWAY_ORIGIN;
 assert(gatewayOrigin, "KRUN_CF_E2E_GATEWAY_ORIGIN must identify the test Gateway");
-const gatewayAgent = new Agent({ keepAlive: true, maxSockets: 32 });
+// Limit concurrent port-forward streams while keeping the 10,000-request sample.
+const gatewayAgent = new Agent({ keepAlive: true, maxSockets: 8 });
 const cookies = new Map();
 let csrf = "";
 let token = "";
@@ -127,16 +128,11 @@ assert.equal(org.short_name, "cf-locator-" + locatorSuffix);
 const script = "tu-pian-chu-li-" + locatorSuffix;
 const orgNative = "/api/v1/orgs/" + org.short_name;
 const native = orgNative + "/workers/" + script;
-const nativeWorker = await api(
-  orgNative + "/workers",
-  "POST",
-  { name: "图片处理 " + locatorSuffix },
-  false,
-  201,
-);
+const nativeWorker = await api(orgNative + "/workers", "POST", { name: script }, false, 201);
 assert.equal(nativeWorker.locator, script);
 const cf = "/api/v1/cloudflare/client/v4/accounts/" + org.id;
 const scriptPath = cf + "/workers/scripts/" + script;
+const deploymentPath = scriptPath + "/deployments";
 const workerPath = cf + "/workers/workers/" + script;
 const config = path.join(directory, "wrangler.json");
 const source = path.join(directory, "index.js");
@@ -483,6 +479,7 @@ await check(
 await check("deployed JSON values and version metadata retain their actual types", async () => {
   const output = await wrangler(["versions", "deploy", bindingsVersion + "@100%", "--yes"]);
   assert(output.includes("assets-one"));
+  await activeDeployment();
   let value;
   for (let i = 0; i < 60; i++) {
     const r = await invokePath("/api/config");
@@ -529,9 +526,11 @@ await check(
     assert((await invokePath("/")).body.includes("assets-one"));
     const next = (await api(scriptPath + "/versions")).result.items[0].id;
     await wrangler(["versions", "deploy", next + "@100%", "--yes"]);
+    await activeDeployment();
     await assertEventually(async () => assert((await invokePath("/")).body.includes("assets-two")));
     const output = await wrangler(["versions", "deploy", bindingsVersion + "@100%", "--yes"]);
     assert(output.includes("assets-one"));
+    await activeDeployment();
     await assertEventually(async () => assert((await invokePath("/")).body.includes("assets-one")));
     assert.equal((await invokePath("/bound")).body, "binding-file-one");
     const value = JSON.parse((await invokePath("/api/config")).body);
@@ -593,6 +592,7 @@ await check(
     });
     const body = await response.json();
     assert.equal(response.status, 200, JSON.stringify(body));
+    await activeDeployment();
     await assertEventually(async () => assert((await invokePath("/")).body.includes("assets-one")));
     assert.equal((await invokePath("/bound")).body, "binding-file-one");
     await assertEventually(async () =>
@@ -733,6 +733,7 @@ await check("official rule files and base_path deploy as immutable asset policy"
   writeFileSync(config, JSON.stringify(rulesConfig));
   await wrangler(["deploy"]);
   rulesVersion = (await api(scriptPath + "/versions")).result.items[0].id;
+  await activeDeployment();
   await assertEventually(async () =>
     assert.equal((await invokePath("/blog/")).headers["x-shared"], "common, assets"),
   );
@@ -793,18 +794,15 @@ for (const mode of ["force-trailing-slash", "drop-trailing-slash"]) {
     writeFileSync(config, JSON.stringify(rulesConfig));
     await wrangler(["deploy"]);
     const slash = mode === "force-trailing-slash" ? "/" : "";
-    await assertEventually(async () => {
-      const r = await invokePath("/blog/folder.html?q=1");
-      assert.equal(r.status, 307);
-      assert.equal(r.headers.location, "/blog/folder" + slash + "?q=1");
-    });
-    let r = await invokePath("/blog/folder" + slash);
-    assert.equal(r.body, "canonical-folder");
-    r = await invokePath("/blog/file.html");
-    assert.equal(r.status, 307);
-    assert.equal(r.headers.location, "/blog/file" + slash);
-    r = await invokePath("/blog/file" + slash);
-    assert.equal(r.status, 200);
+    await activeDeployment();
+    const folder = await invokePath("/blog/folder.html?q=1");
+    assert.equal(folder.status, 307);
+    assert.equal(folder.headers.location, "/blog/folder" + slash + "?q=1");
+    assert.equal((await invokePath("/blog/folder" + slash)).body, "canonical-folder");
+    const file = await invokePath("/blog/file.html");
+    assert.equal(file.status, 307);
+    assert.equal(file.headers.location, "/blog/file" + slash);
+    assert.equal((await invokePath("/blog/file" + slash)).status, 200);
   });
 }
 await check("rollback restores asset rules, mount and HTML mode with its version", async () => {
@@ -813,11 +811,13 @@ await check("rollback restores asset rules, mount and HTML mode with its version
   writeFileSync(path.join(directory, "public", "_headers"), "/*\n X-Shared: changed");
   writeFileSync(path.join(directory, "public", "_redirects"), "/next/rewrite /next/readme.txt 200");
   await wrangler(["deploy"]);
+  await activeDeployment();
   await assertEventually(async () =>
     assert.equal((await invokePath("/next")).headers["x-shared"], "changed"),
   );
   assert.equal((await invokePath("/blog/rewrite")).body, "worker-response");
   await wrangler(["versions", "deploy", rulesVersion + "@100%", "--yes"]);
+  await activeDeployment();
   await assertEventually(async () => {
     const r = await invokePath("/blog/folder");
     assert.equal(r.status, 307);
@@ -828,7 +828,6 @@ await check("rollback restores asset rules, mount and HTML mode with its version
   assert.equal(restored.headers["x-shared"], "common, assets");
   assert.equal((await invokePath("/next")).body, "worker-response");
 });
-const deploymentPath = scriptPath + "/deployments";
 let gradualGateway;
 let gradualVersions;
 let gradualAssets;
@@ -1056,11 +1055,11 @@ await check("only authorized production overrides reach a zero-weight candidate"
   assert.equal(dedicated.version, candidate);
   assert.equal(dedicated.appAuthorization, true);
   assert.equal(dedicated.verificationAuthorization, false);
-  const unknown = await gatewayVersion(gradualGateway, {
+  const unknown = await gatewayRequest(gradualGateway, "/version", {
     ...versionOverride(script, randomUUID()),
     Authorization: bearer(),
   });
-  assert.equal(unknown.version, stable);
+  assert.equal(unknown.status, 403);
   const asset = await gatewayRequest(gradualGateway, "/assets/" + gradualAssets[1].file, {
     ...override,
     Authorization: bearer(),
@@ -1257,14 +1256,24 @@ await check(
       assert.equal(crossWorker.success, false);
 
       const keys = new Map();
-      for (const key of rolloutKeys.slice(0, 32)) {
-        const selected = await gatewayVersion(gateway, { [krunKey]: key });
-        keys.set(selected.version, key);
-        if (keys.size === 2) {
-          break;
+      // A deployment can be available while a second Pod still serves the
+      // previous version. Confirm each assignment on both Pods before warming.
+      await assertEventually(async () => {
+        keys.clear();
+        for (const key of rolloutKeys.slice(0, 32)) {
+          const byPod = new Map();
+          for (let attempt = 0; attempt < 16 && byPod.size < 2; attempt++) {
+            const response = await gatewayVersion(gateway, { [krunKey]: key });
+            byPod.set(response.pod, response.version);
+          }
+          assert.equal(byPod.size, 2);
+          const [first, second] = byPod.values();
+          assert.equal(first, second);
+          keys.set(first, key);
+          if (keys.size === 2) break;
         }
-      }
-      assert(keys.has(v1.id) && keys.has(v2.id));
+        assert(keys.has(v1.id) && keys.has(v2.id));
+      });
 
       const warmed = new Map();
       for (const [version, key] of keys) {
@@ -1578,35 +1587,39 @@ await check(
   },
 );
 
-// Identity lifecycle checks use a plain Worker after the asset-policy fixtures.
-writeFileSync(
-  config,
-  JSON.stringify({
-    name: script,
-    main: "index.js",
-    compatibility_date: "2026-09-28",
-    workers_dev: true,
-    preview_urls: true,
-  }),
-);
-await check("deleted Script names receive a fresh internal service identity", async () => {
+// Removed Worker addresses stay reserved for 31 days.
+const workersPath = cf + "/workers/workers";
+const replacement = "cf-new-" + locatorSuffix;
+await check("deleting a Script retires its name and identity", async () => {
   const before = (await api(workerPath)).result.tag;
   await api(scriptPath, "DELETE");
   await api(workerPath, "GET", undefined, false, 404);
-  code("recreated");
+  await api(workersPath, "POST", { name: script }, false, 409);
+  writeFileSync(
+    config,
+    JSON.stringify({
+      name: replacement,
+      main: "index.js",
+      compatibility_date: "2026-09-28",
+      workers_dev: true,
+      preview_urls: true,
+    }),
+  );
+  code("fresh");
   await wrangler(["deploy"]);
-  const after = (await api(workerPath)).result.tag;
+  const after = (await api(workersPath + "/" + replacement)).result.tag;
   assert.notEqual(before, after);
-  const secrets = (await api(scriptPath + "/secrets")).result;
+  const secrets = (await api(cf + "/workers/scripts/" + replacement + "/secrets")).result;
   assert.equal(secrets.length, 0);
 });
-await check("native service deletion cannot resurrect a previous Script identity", async () => {
-  const id = (await api(workerPath)).result.tag;
-  await api("/api/v1/orgs/" + org.id + "/workers/" + id, "DELETE", undefined, false, 204);
-  await api(workerPath, "GET", undefined, false, 404);
-  const response = await api(cf + "/workers/workers", "POST", { name: script });
-  assert.notEqual(response.result.tag, id);
-  await api("/api/v1/orgs/" + org.id + "/workers/" + id, "GET", undefined, false, 404);
+await check("deleting a Worker by ID retires its name and identity", async () => {
+  const endpoint = workersPath + "/" + replacement;
+  const id = (await api(endpoint)).result.tag;
+  await api(workersPath + "/" + id, "DELETE");
+  await api(endpoint, "GET", undefined, false, 404);
+  await api(workersPath, "POST", { name: replacement }, false, 409);
+  await api(workersPath + "/" + id, "GET", undefined, false, 404);
+  await api(orgNative + "/workers/" + id, "GET", undefined, false, 404);
 });
 gatewayAgent.destroy();
 console.log("CF WRANGLER E2E PASSED " + results.length + " cases");

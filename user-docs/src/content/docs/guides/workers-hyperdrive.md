@@ -64,16 +64,16 @@ Neon 正逐步停用 `neon.new`。如果接口已下线，可在 [Claimable Neon
 ## 使用 Wrangler
 
 按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html) 配置 krun API 地址和登录。
-使用 `wrangler@4.155.0`。如果已按上文申请临时库，直接复用 `ORIGIN_DSN`。使用已有源库时，
+使用 `wrangler@4.173.1`。如果已按上文申请临时库，直接复用 `ORIGIN_DSN`。使用已有源库时，
 将其连接串从安全渠道存入同一个变量。
 
 ~~~sh
-npx wrangler@4.155.0 hyperdrive create orders-db \
+npx wrangler@4.173.1 hyperdrive create orders-db \
   --connection-string "$ORIGIN_DSN" \
   --binding DB \
   --update-config
 
-npx wrangler@4.155.0 deploy
+npx wrangler@4.173.1 deploy
 ~~~
 
 源库连接串接受 `postgres://` 和 `postgresql://`，例如

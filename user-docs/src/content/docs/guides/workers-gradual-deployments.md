@@ -56,12 +56,12 @@ krun deployments status --org "$ORG_ID" --worker "$WORKER_ID" --env production
 准备 Node.js 和 npm，在 Worker 项目目录运行。使用 [Wrangler 连接配置与 API Key 策略](/docs/guides/cloudflare-workers.html#1-准备账号)，使 Wrangler 指向 krun。
 
 ```sh
-npx wrangler@4.155.0 versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --yes
-npx wrangler@4.155.0 versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --yes
-npx wrangler@4.155.0 deployments status
+npx wrangler@4.173.1 versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --yes
+npx wrangler@4.173.1 versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --yes
+npx wrangler@4.173.1 deployments status
 ```
 
-晋级时只传候选版的 `@100%`。回滚时执行 `npx wrangler@4.155.0 rollback "$STABLE_VERSION" --yes`。三种入口使用同一发布记录。
+晋级时只传候选版的 `@100%`。回滚时执行 `npx wrangler@4.173.1 rollback "$STABLE_VERSION" --yes`。三种入口使用同一发布记录。
 
 ## 验证实际命中的版本
 

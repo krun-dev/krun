@@ -5,7 +5,6 @@ import (
 	"sort"
 
 	"github.com/krun-dev/krun/internal/domain"
-	"github.com/krun-dev/krun/internal/resourcename"
 )
 
 func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any, int, error) {
@@ -20,7 +19,7 @@ func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any,
 	for i := range buckets {
 		buckets[i].ResourcePath = resourcePath(st, buckets[i].Organization, "buckets", buckets[i].Name)
 	}
-	// Binding selectors use the unpaginated, name-ordered collection. Only
+	// Native clients can read the complete name-ordered collection. Only
 	// console list requests opt into pagination; CF uses its own handler.
 	if !r.URL.Query().Has("limit") && !r.URL.Query().Has("after") && !r.URL.Query().Has("q") {
 		return map[string]any{"items": buckets}, 200, nil
@@ -45,22 +44,6 @@ func (s *Server) workerBucketGet(st *State, p Principal, r *http.Request) (any, 
 	out, err := s.workerApplication(r).BucketGet(st, p, requestAccountID(r), r.PathValue("bucket"))
 	out.ResourcePath = resourcePath(st, out.Organization, "buckets", out.Name)
 	return out, 200, err
-}
-
-func (s *Server) workerBucketCreate(st *State, p Principal, r *http.Request) (any, int, error) {
-	var input struct {
-		Name string `json:"name"`
-	}
-	if err := body(r, &input); err != nil {
-		return nil, 0, err
-	}
-	name, err := resourcename.Make(input.Name, 3, resourcename.ResourceMax)
-	if err != nil {
-		return nil, 0, err
-	}
-	out, err := s.workerApplication(r).BucketCreate(st, p, requestAccountID(r), name)
-	out.ResourcePath = resourcePath(st, out.Organization, "buckets", out.Name)
-	return out, 201, err
 }
 
 func (s *Server) workerBucketUpdate(st *State, p Principal, r *http.Request) (any, int, error) {

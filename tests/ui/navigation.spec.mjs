@@ -100,8 +100,10 @@ async function fixture(page, options = {}) {
     } else if (/^\/api\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/permissions$/.test(path)) {
       const workspace_id = path.split("/").at(-2);
       data = { workspace_id, actions: state.workspaceActions?.[workspace_id] || { "worker.list": true, "model.list": true } };
-    } else if (/^\/api\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/(workers|models|buckets|hyperdrive)$/.test(path)) {
+    } else if (/^\/api\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/(workers|models|buckets)$/.test(path)) {
       data = { items: state.workspaceResources?.[path] || [] };
+    } else if (/^\/api\/v1\/cloudflare\/client\/v4\/accounts\/[^/]+\/hyperdrive\/configs$/.test(path)) {
+      data = { success: true, result: [] };
     } else if (path === "/api/auth/csrf") {
       data = { csrf_token: "ui-fixture" };
     } else if (path === "/api/v1/authz/check") {
@@ -1004,15 +1006,16 @@ for (const theme of ["light", "dark"]) {
     await page.addInitScript((value) => localStorage.setItem("krun.theme", value), theme);
     await fixture(page, createFixture);
     const items = [];
-    await page.route(new RegExp(scopedPath + "/hyperdrive$"), async (route) => {
+    await page.route("**/api/v1/cloudflare/client/v4/accounts/ws-a/hyperdrive/configs", async (route) => {
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON();
         expect(body.origin.password).toBe("fixture-password");
         const { password, ...origin } = body.origin;
-        items.push({ id: "a".repeat(32), name: body.name, ...origin });
-        await route.fulfill({ json: items.at(-1) });
+        expect(route.request().headers()["x-csrf-token"]).toBe("ui-fixture");
+        items.push({ id: "a".repeat(32), name: body.name, origin });
+        await route.fulfill({ json: { success: true, result: items.at(-1) } });
       } else {
-        await route.fulfill({ json: { items } });
+        await route.fulfill({ json: { success: true, result: items } });
       }
     });
     await page.goto(origin + "/?page=workspaces&workspace=org-a&workspace_resource=hyperdrive");
@@ -1395,10 +1398,10 @@ test("bucket creation only offers writable workspaces and validates direct links
   expect(requests).not.toContain("/api/v1/orgs/org-a/workspaces/ws-read/buckets");
 
   const writes = [];
-  await page.route("**" + scopedPath + "/buckets", (route) => {
+  await page.route("**/api/v1/cloudflare/client/v4/accounts/ws-a/r2/buckets", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     writes.push(route.request().postDataJSON());
-    return route.fulfill({ status: 201, json: { id: "bucket-a", name: "images", enabled: true } });
+    return route.fulfill({ json: { success: true, result: { name: "images" } } });
   });
   await page.goto(origin + list + "&workspace_filter=ws-read");
   await page.getByRole("button", { name: "创建桶", exact: true }).click();
@@ -1456,4 +1459,3 @@ test("users must create a workspace before they can create resources", async ({ 
   await expect(page.getByRole("button", { name: "创建工作空间", exact: true })).toBeVisible();
   expect(requests.some((path) => path.endsWith("/workers"))).toBe(false);
 });
-}
