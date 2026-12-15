@@ -13,7 +13,7 @@ import (
 )
 
 // Keep this version in sync with the repository builder's pinned Wrangler.
-const dryRunWrangler = "wrangler@4.155.0"
+const dryRunWrangler = "wrangler@4.173.1"
 
 func (c *Client) deployDryRun(ctx context.Context, f *flag.FlagSet, outdir string) error {
 	var invalid []string

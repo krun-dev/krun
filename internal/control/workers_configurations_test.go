@@ -138,8 +138,8 @@ func TestConfigurationVersionCanBeSavedBeforeCodeAndRemovedWithPreview(t *testin
 	path := base + "/environments/fix-demo/configurations"
 	var c domain.WorkerConfiguration
 	configurationRequest(t, server, "POST", path, `{"name":"首次部署配置","expected_configuration_revision":1,"variables":{"TEXT":"before-build"},"idempotency_key":"before-code"}`, 201, &c)
-	configurationRequest(t, server, "DELETE", base+"/environments/fix-demo", "", 204, nil)
-	configurationRequest(t, server, "POST", base+"/environments", `{"name":"fix-demo"}`, 201, nil)
+	configurationRequest(t, server, "DELETE", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews/fix-demo", "", 200, nil)
+	configurationRequest(t, server, "POST", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews", `{"name":"fix-demo"}`, 200, nil)
 	var result struct {
 		Items []domain.WorkerConfiguration `json:"items"`
 	}

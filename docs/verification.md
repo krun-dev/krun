@@ -16,6 +16,8 @@ make check-static-build
 
 通过 `KRUN_TEST_POSTGRES_URL` 提供专用 PostgreSQL 18 测试库。控制面和存储集成测试为每个用例创建独立 schema，并在结束后删除。测试账号须有创建 schema 的权限。`make test` 和只运行 Go 测试的 `make test-go` 在未提供连接串时立即报错，CI 使用专用 PostgreSQL service 运行 `make test-go`。如果只想快速运行纯逻辑测试，可以直接运行 `go test ./...`，此时数据库集成测试会跳过。
 
+CI 安装 `cf@1.1.0`，并使用 builder 锁定的 Wrangler 4.173.1。运行本地协议测试时，将 `KRUN_TEST_CF` 和 `KRUN_TEST_WRANGLER` 设为两个可执行文件的绝对路径，将 `KRUN_TEST_WRANGLER_JS` 设为 `workers/builder/node_modules/wrangler/bin/wrangler.js` 的绝对路径。测试使用本地 HTTP 服务及测试凭据，覆盖两个版本查询协议、工作区和域名操作。
+
 ## 资源配置协议
 
 Go/PostgreSQL 测试覆盖稳定绑定、源代次、漏通知修复、最低代次、删除重建、旧会话 ACK 拒绝、
@@ -92,7 +94,7 @@ workerd 构建发布仍由上述完整 kind 验收覆盖。
 
 ## Workers bindings 兼容测试
 
-Wrangler 端到端用例使用仓库固定的 Wrangler 4.155.0，将 Worker 发布到 krun。下表按 binding 列出用例覆盖的行为和复现入口。
+Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发布到 krun。下表按 binding 列出用例覆盖的行为和复现入口。
 
 | Binding 或 API | 测试覆盖 | 测试与环境 |
 | --- | --- | --- |

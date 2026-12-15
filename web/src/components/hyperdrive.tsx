@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
-import { api } from "@/lib/api";
+import {
+  cloudflare,
+  hyperdrivePath,
+  listHyperdrive,
+  type HyperdriveConfig,
+} from "@/lib/cloudflare";
 import { errorMessage, t } from "@/lib/i18n";
 import { Empty, Field, PageHeader } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -21,15 +26,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-export type HyperdriveConfig = {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-};
-
 type FormAction = { type: "create" } | { type: "rotate" | "delete"; config: HyperdriveConfig };
 
 export default function HyperdrivePage({
@@ -45,7 +41,7 @@ export default function HyperdrivePage({
   canManage: boolean;
   notify: (message: string) => void;
 }) {
-  const endpoint = base + "/hyperdrive";
+  const endpoint = hyperdrivePath(base);
   const [items, setItems] = useState<HyperdriveConfig[] | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
@@ -56,13 +52,15 @@ export default function HyperdrivePage({
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    void api<{ items: HyperdriveConfig[] }>(endpoint, "GET", undefined, controller.signal)
-      .then((data) => setItems(data.items))
+    void listHyperdrive(base, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setItems(data);
+      })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(errorMessage(cause));
       });
     return () => controller.abort();
-  }, [endpoint, refresh]);
+  }, [base, refresh]);
 
   function open(next: FormAction | null) {
     setFormError("");
@@ -79,7 +77,7 @@ export default function HyperdrivePage({
     setFormError("");
     try {
       if (action.type === "create") {
-        await api(path, "POST", {
+        await cloudflare(path, "POST", {
           name: values.get("name"),
           origin: {
             scheme: "postgresql",
@@ -91,9 +89,9 @@ export default function HyperdrivePage({
           },
         });
       } else if (action.type === "rotate") {
-        await api(path, "PATCH", { origin: { password } });
+        await cloudflare(path, "PATCH", { origin: { password } });
       } else {
-        await api(path, "DELETE");
+        await cloudflare(path, "DELETE");
       }
       open(null);
       setRefresh((current) => current + 1);

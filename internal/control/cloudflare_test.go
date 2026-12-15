@@ -46,6 +46,25 @@ func TestCloudflareEnvelopeAuthenticationAndIsolation(t *testing.T) {
 		}
 	}
 }
+func TestCloudflareEmptySchedules(t *testing.T) {
+	s, _, base := cfTestServer(t)
+	for _, tc := range []struct {
+		method, body, token string
+		status              int
+	}{
+		{"GET", "", "krun_cli_admin", 200},
+		{"PUT", "[]", "krun_cli_admin", 200},
+		{"PUT", "[]", "", 401},
+		{"PUT", "null", "krun_cli_admin", 422},
+		{"PUT", `[{"cron":"0 * * * *"}]`, "krun_cli_admin", 422},
+	} {
+		r := request(s, tc.method, base+"/schedules", tc.token, tc.body)
+		if r.Code != tc.status || tc.status == 200 && !strings.Contains(r.Body.String(), `"result":{"schedules":[]}`) {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.body, r.Code, r.Body.String())
+		}
+	}
+}
+
 func TestCloudflarePreviewsBaseCopiesAndMasksSecrets(t *testing.T) {
 	s, store, _ := cfTestServer(t)
 	enableWorkerSecrets(s.Config.Workers)
@@ -104,30 +123,39 @@ func TestCloudflareMultipartRetainsNestedModuleNames(t *testing.T) {
 	}
 }
 
-func TestCloudflareMergePatchBodies(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"env":{"TOKEN":{"type":"secret_text","text":"fixture"}},"annotations":{"workers/message":"Updated secret"}}`))
-	r.Header.Set("Content-Type", "application/merge-patch+json")
-	var in struct {
-		Env         map[string]*cfcompat.Binding `json:"env"`
-		Annotations map[string]string            `json:"annotations"`
+func TestCloudflareDoesNotResurrectDeletedWorkerID(t *testing.T) {
+	s, store, _ := cfTestServer(t)
+	workers := cfPrefix + "/accounts/org-a/workers/workers"
+	create := func() string {
+		t.Helper()
+		created := request(s, "POST", workers, "krun_cli_admin", `{"name":"retired-script"}`)
+		var out struct{ Result struct{ Tag string } }
+		if created.Code != 200 || json.Unmarshal(created.Body.Bytes(), &out) != nil || out.Result.Tag == "" {
+			t.Fatalf("create: %d %s", created.Code, created.Body)
+		}
+		return out.Result.Tag
 	}
-	if err := cfBody(r, &in); err != nil || in.Env["TOKEN"].Text != "fixture" {
-		t.Fatalf("merge patch: %#v %v", in, err)
+	id := create()
+	endpoint := workers + "/" + id
+	if denied := request(s, "DELETE", endpoint, "krun_cli_viewer", ""); denied.Code != 403 {
+		t.Fatalf("denied delete: %d %s", denied.Code, denied.Body)
 	}
-}
-
-func TestCloudflareDoesNotResurrectNativeDeletedResource(t *testing.T) {
-	s, _, base := cfTestServer(t)
-	deleted := request(s, "DELETE", "/api/v1/orgs/org-a/workers/fixture", "krun_cli_admin", "")
-	if deleted.Code != 204 {
+	deleted := request(s, "DELETE", endpoint, "krun_cli_admin", "")
+	if deleted.Code != 200 {
 		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body)
 	}
-	missing := request(s, "GET", base+"/settings", "krun_cli_admin", "")
+	missing := request(s, "GET", cfPrefix+"/accounts/org-a/workers/scripts/retired-script/settings", "krun_cli_admin", "")
 	if missing.Code != 404 {
 		t.Fatalf("deleted locator still resolves: %d %s", missing.Code, missing.Body)
 	}
-	created := request(s, "POST", cfPrefix+"/accounts/org-a/workers/workers", "krun_cli_admin", `{"name":"fixture"}`)
-	if created.Code != 200 || strings.Contains(created.Body.String(), "svc-a") {
-		t.Fatalf("expected a fresh Worker identity: %d %s", created.Code, created.Body)
+	if held := request(s, "POST", workers, "krun_cli_admin", `{"name":"retired-script"}`); held.Code != 409 {
+		t.Fatalf("reserved name: %d %s", held.Code, held.Body)
+	}
+	// Simulate expiry of the address reservation in the isolated fixture.
+	if _, err := postgresTestPool(store).Exec(t.Context(), "UPDATE krun_worker_address_claims SET expires_at=now() WHERE owner_kind='worker' AND owner_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if create() == id || request(s, "GET", endpoint, "krun_cli_admin", "").Code != 404 {
+		t.Fatal("deleted Worker identity was resurrected")
 	}
 }

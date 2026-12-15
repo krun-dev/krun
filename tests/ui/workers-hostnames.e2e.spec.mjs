@@ -189,7 +189,7 @@ test("claim and edit a shared hostname through the console", async ({ page, cont
     const suffix = bindings.suffixes[0];
     const customLabel = "orders-" + Date.now();
     const customHost = customLabel + "." + suffix.domain;
-    await request(workspaceBase + "/workers/orders/environments", "POST", { name: "pr-123" });
+    await request("/api/v1/cloudflare/client/v4/accounts/" + workspace.workspace_id + "/workers/workers/orders/previews", "POST", { name: "pr-123" });
     await page.getByRole("button", { name: "绑定自定义域名", exact: true }).click();
     await dialog.getByRole("textbox", { name: "域名前缀" }).fill(customLabel);
     await expect(dialog.getByRole("combobox", { name: "域名后缀" })).toHaveValue(suffix.id);

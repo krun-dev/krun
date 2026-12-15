@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-krun 支持使用 Cloudflare Wrangler 部署模块格式的 JavaScript 和 TypeScript Worker。下面的示例使用已验证的 Wrangler 4.155.0，将 Worker 发布到 krun。
+krun 支持使用 Cloudflare Wrangler 部署模块格式的 JavaScript 和 TypeScript Worker。下面的示例使用已验证的 Wrangler 4.173.1，将 Worker 发布到 krun。
 
 查看 Worker 实时日志、构建输出和日志专用 API Key 的创建步骤，见 [Workers 观测](/docs/guides/workers-observability.html#配置日志-cli)。
 
@@ -94,13 +94,13 @@ export default {
 先在项目目录中检查构建结果；此命令不会发布：
 
 ```sh
-npx wrangler@4.155.0 deploy --dry-run --outdir ./dist
+npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
 ```
 
 构建成功后发布：
 
 ```sh
-npx wrangler@4.155.0 deploy
+npx wrangler@4.173.1 deploy
 ```
 
 `deploy` 会再次构建、上传并部署 Worker。发布完成后，使用命令输出或 krun 控制台中的访问地址验证；地址使用 krun 配置的域名。
@@ -112,19 +112,27 @@ npx wrangler@4.155.0 deploy
 如果希望先上传版本、稍后再发布：
 
 ```sh
-npx wrangler@4.155.0 versions upload
+npx wrangler@4.173.1 versions upload
 # 将 VERSION_ID 替换为上传命令输出的版本 ID
-npx wrangler@4.155.0 versions deploy VERSION_ID@100% --yes
+npx wrangler@4.173.1 versions deploy VERSION_ID@100% --yes
 ```
 
 上传版本不会改变当前生产流量；部署命令将流量全部切换到指定版本。
 
-用 `versions list` 查询已上传版本。将下面的 `STABLE_VERSION` 和 `CANDIDATE_VERSION` 换成同一 Worker 的两个版本 ID：
+使用前面配置的环境变量，可以用 Wrangler 或 Cloudflare CLI 查询生产环境的已上传版本。将 `hello-worker` 换成自己的 Worker 名称，将 `VERSION_ID` 换成查询结果中的版本 ID。
 
 ```sh
-npx wrangler@4.155.0 versions deploy "STABLE_VERSION@100%" "CANDIDATE_VERSION@0%" --yes
-npx wrangler@4.155.0 versions deploy "STABLE_VERSION@95%" "CANDIDATE_VERSION@5%" --yes
-npx wrangler@4.155.0 deployments status
+npx wrangler@4.173.1 versions list
+npx --yes --package=cf@1.1.0 cf workers versions list --worker-id hello-worker --page 1 --per-page 10
+npx --yes --package=cf@1.1.0 cf workers versions get VERSION_ID --worker-id hello-worker
+```
+
+将下面的 `STABLE_VERSION` 和 `CANDIDATE_VERSION` 换成同一 Worker 的两个版本 ID：
+
+```sh
+npx wrangler@4.173.1 versions deploy "STABLE_VERSION@100%" "CANDIDATE_VERSION@0%" --yes
+npx wrangler@4.173.1 versions deploy "STABLE_VERSION@95%" "CANDIDATE_VERSION@5%" --yes
+npx wrangler@4.173.1 deployments status
 ```
 
 控制台与两种 CLI 共用发布记录。0% 定向验证、会话分桶和回滚步骤见 [Workers 灰度发布](/docs/guides/workers-gradual-deployments.html)。
@@ -132,8 +140,8 @@ npx wrangler@4.155.0 deployments status
 也可以创建独立预览，检查修改：
 
 ```sh
-npx wrangler@4.155.0 preview --name my-preview
-npx wrangler@4.155.0 preview delete --name my-preview
+npx wrangler@4.173.1 preview --name my-preview
+npx wrangler@4.173.1 preview delete --name my-preview
 ```
 
 预览使用独立地址，不会替换生产部署。
@@ -143,8 +151,8 @@ npx wrangler@4.155.0 preview delete --name my-preview
 在项目目录运行以下命令，按提示输入 Secret 值：
 
 ```sh
-npx wrangler@4.155.0 secret put API_TOKEN
-npx wrangler@4.155.0 secret list
+npx wrangler@4.173.1 secret put API_TOKEN
+npx wrangler@4.173.1 secret list
 ```
 
 Worker 可以通过 `env.API_TOKEN` 读取该值。Secret 更新会基于当前部署生成并发布新版本；如果已有尚未部署的新版本，请先处理该版本。
@@ -171,7 +179,7 @@ Wrangler 路径天然适合无人值守：API Key 鉴权不经过浏览器。示
 git clone --depth 1 https://github.com/krun-dev/krun-examples.git
 cd krun-examples/examples/hono
 npm ci
-npx wrangler@4.155.0 deploy
+npx wrangler@4.173.1 deploy
 ```
 
 需要 R2、Hyperdrive 绑定的示例，按各示例页先创建资源、更新环境绑定并把配置中的桶名/配置 ID 改为实际值。CI 中把 `CLOUDFLARE_API_BASE_URL`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN` 设为环境变量即可；`krun` CLI 侧可用 `KRUN_ENDPOINT` + `KRUN_TOKEN` 免交互执行资源管理命令。

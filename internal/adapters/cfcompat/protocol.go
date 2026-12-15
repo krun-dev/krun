@@ -38,6 +38,17 @@ func (b *cfBuffer) Write(p []byte) (int, error) {
 }
 
 func Result(value any) map[string]any {
+	if page, ok := value.(versionPage); ok {
+		envelope := Result(page.items)
+		envelope["result_info"] = map[string]int{
+			"page":        page.page,
+			"per_page":    page.perPage,
+			"count":       len(page.items),
+			"total_count": page.total,
+			"total_pages": (page.total + page.perPage - 1) / page.perPage,
+		}
+		return envelope
+	}
 	if page, ok := value.(domain.BucketObjectPage); ok {
 		objects := make([]any, 0, len(page.Objects))
 		for _, item := range page.Objects {
@@ -160,7 +171,10 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 	org := r.PathValue("org")
 	name := r.PathValue("script")
 	if name != "" {
-		id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, false)
+		// The Workers API accepts a Worker ID. The scripts API addresses
+		// Workers strictly by name, even if a name resembles another ID.
+		allowID := strings.Contains(r.Pattern, "/workers/workers/{script}")
+		id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, allowID)
 		if err != nil {
 			return r, err
 		}
@@ -234,8 +248,9 @@ func (s *Server) cfEnsureScript(r *http.Request, name string) (string, error) {
 		return "", err
 	}
 	org := r.PathValue("org")
-	id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, false)
-	if isProblem(err, "RESOURCE_NOT_FOUND") {
+	preview := r.PathValue("preview") != ""
+	id, err := s.Store.ScopedResourceID(r.Context(), org, r.PathValue("workspace"), "worker", name, preview)
+	if !preview && isProblem(err, "RESOURCE_NOT_FOUND") {
 		id, err = s.cfCreateScriptResource(r, c, name)
 		if isProblem(err, "LOCATOR_CONFLICT") {
 			// Both API surfaces race on the same unique locator. Load the
@@ -377,6 +392,9 @@ func (s *Server) Routes(objects Endpoint) []Route {
 		add("GET "+path, s.cfProtected(s.cfScriptDetails), false)
 	}
 	add("POST "+scripts+"/{script}/subdomain", s.cfProtected(s.cfSubdomainUpdate), false)
+	for _, method := range []string{"GET", "PUT"} {
+		add(method+" "+scripts+"/{script}/schedules", s.cfProtected(s.cfSchedules), false)
+	}
 	add("POST "+scripts+"/{script}/versions", s.cfTransport(s.cfUpload), false)
 	add("GET "+scripts+"/{script}/versions", s.cfProtected(s.cfVersions), false)
 	add("GET "+scripts+"/{script}/versions/{version}", s.cfProtected(s.cfVersions), false)
@@ -388,7 +406,10 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("DELETE "+scripts+"/{script}/secrets/{secret}", s.cfTransport(s.cfSecretChange), false)
 	add("PATCH "+scripts+"/{script}/secrets-bulk", s.cfTransport(s.cfSecretChange), false)
 	workers := base + "/workers/workers"
+	add("GET "+workers+"/{script}/versions", s.cfProtected(s.cfWorkerVersions), false)
+	add("GET "+workers+"/{script}/versions/{version}", s.cfProtected(s.cfWorkerVersions), false)
 	add("POST "+workers, s.cfTransport(s.cfCreateWorker), false)
+	add("DELETE "+workers+"/{script}", s.cfTransport(s.cfDeleteScript), false)
 	add("GET "+workers+"/{script}/previews", s.cfProtected(s.cfPreviews), false)
 	add("POST "+workers+"/{script}/previews", s.cfProtected(s.cfPreviews), false)
 	add("GET "+workers+"/{script}/previews/{preview}", s.cfProtected(s.cfPreviews), false)

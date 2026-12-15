@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type List } from "@/lib/api";
+import { cloudflare, cloudflareAccount } from "@/lib/cloudflare";
 import { errorMessage, t } from "@/lib/i18n";
-import type { R2BindingRow, WorkerBucket } from "@/lib/object-storage";
+import type { R2BindingRow } from "@/lib/object-storage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, SelectField } from "@/components/common";
@@ -21,7 +21,7 @@ export function R2BindingsEditor({
   previewBase?: boolean;
   children?: React.ReactNode;
 }) {
-  const [buckets, setBuckets] = useState<WorkerBucket[]>([]);
+  const [buckets, setBuckets] = useState<{ name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -29,10 +29,15 @@ export function R2BindingsEditor({
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    void api<List<WorkerBucket>>(organizationBase + "/buckets", "GET", undefined, controller.signal)
+    void cloudflare<{ buckets: { name: string }[] }>(
+      cloudflareAccount(organizationBase) + "/r2/buckets",
+      "GET",
+      undefined,
+      controller.signal,
+    )
       .then((result) => {
         if (!controller.signal.aborted) {
-          setBuckets(result.items);
+          setBuckets(result.buckets);
         }
       })
       .catch((cause) => {
@@ -79,7 +84,7 @@ export function R2BindingsEditor({
           {error}
         </p>
       ) : null}
-      {!loading && !error && !buckets.some((bucket) => bucket.enabled) ? (
+      {!loading && !error && buckets.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t("没有可用的桶，请先到对象存储页面创建或启用桶。")}
         </p>
@@ -116,12 +121,10 @@ export function R2BindingsEditor({
             ) : null}
             {buckets.map((bucket) => (
               <option
-                key={bucket.id}
+                key={bucket.name}
                 value={bucket.name}
-                disabled={!bucket.enabled}
               >
                 {bucket.name}
-                {bucket.enabled ? "" : " · " + t("已停用")}
               </option>
             ))}
           </SelectField>
@@ -138,9 +141,7 @@ export function R2BindingsEditor({
       <div>
         <Button
           variant="outline"
-          disabled={
-            disabled || rows.length >= 100 || loading || !buckets.some((bucket) => bucket.enabled)
-          }
+          disabled={disabled || rows.length >= 100 || loading || buckets.length === 0}
           onClick={() => onChange([...rows, { id: crypto.randomUUID(), name: "", bucket: "" }])}
         >
           {t("添加对象存储绑定")}

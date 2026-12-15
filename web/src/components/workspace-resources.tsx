@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { listHyperdrive } from "@/lib/cloudflare";
 import { api, type List } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
 import {
@@ -75,6 +76,13 @@ async function listResources(
   const items: Item[] = [];
   let listing: Listing | undefined;
   if (actions[resource.action]) {
+    if (resource.id === "hyperdrive") {
+      return {
+        workspace,
+        items: await listHyperdrive(base, signal),
+        canCreate: canCreateResource(resource, actions),
+      };
+    }
     const endpoint = base + "/" + resource.id;
     const paginated = resource.id === "workers" || resource.id === "buckets";
     let after = "";

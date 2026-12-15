@@ -136,10 +136,15 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 			return err
 		}
 		return c.outputJSON(current)
-	case "create":
-		return c.call(ctx, "POST", base+"/environments", map[string]any{"name": env, "ignore_base_config": ignoreBase})
-	case "delete":
-		return c.call(ctx, "DELETE", path, nil)
+	case "create", "delete":
+		previews := cloudflareWorker(*target.org, *target.worker) + "/previews"
+		if action == "delete" {
+			return c.cloudflareCall(ctx, "DELETE", previews+"/"+url.PathEscape(env), nil)
+		}
+		if ignoreBase {
+			previews += "?ignore_base_config=true"
+		}
+		return c.cloudflareCall(ctx, "POST", previews, map[string]string{"name": env})
 	}
 
 	input, err := bindings.input(f)

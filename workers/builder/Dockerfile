@@ -14,7 +14,7 @@ RUN test "$(node_modules/.bin/npm --version)" = "11.21.1" \
  && test "$(node node_modules/yarn/bin/yarn.js --version)" = "1.22.22" \
  && test "$(node node_modules/@yarnpkg/cli-dist/bin/yarn.js --version)" = "4.18.1" \
  && test "$(node_modules/.bin/bun --version)" = "1.4.4" \
- && test "$(HOME=/tmp WRANGLER_SEND_METRICS=false WRANGLER_LOG_PATH=/tmp/wrangler.log node_modules/.bin/wrangler --version | tail -n 1)" = "4.155.0"
+ && test "$(HOME=/tmp WRANGLER_SEND_METRICS=false WRANGLER_LOG_PATH=/tmp/wrangler.log node_modules/.bin/wrangler --version | tail -n 1)" = "4.173.1"
 COPY wrangler-project.mjs ./
 COPY test/manager-smoke.mjs ./test/manager-smoke.mjs
 RUN node test/manager-smoke.mjs && rm test/manager-smoke.mjs && rmdir test
@@ -32,6 +32,6 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
  && test ! -e /usr/local/bin/npm \
  && test ! -e /usr/local/bin/npx \
  && test "$(node_modules/.bin/npm --version)" = "11.21.1" \
- && test "$(HOME=/tmp WRANGLER_SEND_METRICS=false WRANGLER_LOG_PATH=/tmp/wrangler.log node_modules/.bin/wrangler --version | tail -n 1)" = "4.155.0"
+ && test "$(HOME=/tmp WRANGLER_SEND_METRICS=false WRANGLER_LOG_PATH=/tmp/wrangler.log node_modules/.bin/wrangler --version | tail -n 1)" = "4.173.1"
 USER 1000:1000
 CMD ["node","/app/build-worker.mjs"]

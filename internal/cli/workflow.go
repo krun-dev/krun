@@ -36,6 +36,31 @@ func parseFlags(f *flag.FlagSet, args []string) error {
 	return nil
 }
 
+func cloudflareAccount(account string) string {
+	return "/api/v1/cloudflare/client/v4/accounts/" + url.PathEscape(account)
+}
+
+func cloudflareWorker(account, worker string) string {
+	return cloudflareAccount(account) + "/workers/workers/" + url.PathEscape(worker)
+}
+
+func (c *Client) cloudflareCall(ctx context.Context, method, path string, input any) error {
+	var out struct {
+		Success bool            `json:"success"`
+		Result  json.RawMessage `json:"result"`
+	}
+	if err := c.request(ctx, method, path, input, &out, false); err != nil {
+		return err
+	}
+	if !out.Success {
+		return errors.New("invalid Cloudflare response")
+	}
+	if method == "DELETE" {
+		return nil
+	}
+	return c.outputJSON(out.Result)
+}
+
 func organizationPath(org string) (string, error) {
 	if org == "" {
 		return "", errors.New("specify --org or set a default with krun config set org")

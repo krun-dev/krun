@@ -164,7 +164,8 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | GET /orgs/:org/api-keys、/system/api-keys | S K | 逐 Key apiKey.read 后过滤 |
 | GET/PATCH/DELETE /api-keys/:key | GET/DELETE S K，PATCH S | 读取、策略更新、撤销；更新验证选择器、动作兼容性与 Owner 状态，运行时取权限交集 |
 | GET/POST /orgs/:org/workers | S K | list/create，对列表逐资源 read 检查 |
-| GET/PATCH/DELETE /orgs/:org/workers/:resource | S K | read/update/delete；路径组织与实际归属一致 |
+| GET/PATCH /orgs/:org/workers/:resource | S K | read/update，路径组织与实际归属一致 |
+| DELETE /cloudflare/client/v4/accounts/:account/workers/workers/:id | S K | worker.delete，校验账户及工作区归属 |
 | GET/POST /orgs/:org/models | S K | 模型目录元数据 list/create，对列表逐资源 read 检查 |
 | GET/PATCH/DELETE /orgs/:org/models/:resource | S K | 模型目录元数据 read/update/delete；路径组织与实际归属一致 |
 | GET /system/audit、/orgs/:org/audit | S K | audit.read，游标分页，仅最近 7 天；limit 默认 50、最大 500 |

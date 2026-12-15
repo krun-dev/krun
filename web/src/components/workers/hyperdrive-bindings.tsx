@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { listHyperdrive, type HyperdriveConfig } from "@/lib/cloudflare";
 import { t } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/common";
-import type { HyperdriveConfig } from "@/components/hyperdrive";
 
 export type HyperdriveBindingRow = { name: string; id: string };
 
@@ -24,13 +23,10 @@ export function HyperdriveBindingsEditor({
   const [configs, setConfigs] = useState<HyperdriveConfig[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    void api<{ items: HyperdriveConfig[] }>(
-      organizationBase + "/hyperdrive",
-      "GET",
-      undefined,
-      controller.signal,
-    )
-      .then((value) => setConfigs(value.items))
+    void listHyperdrive(organizationBase, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) setConfigs(value);
+      })
       .catch(() => {
         if (!controller.signal.aborted) setConfigs(null);
       });

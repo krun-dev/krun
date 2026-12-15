@@ -12,6 +12,28 @@ import (
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
+// Void clears Cron Triggers even for static sites. krun has no scheduler, so
+// only an empty set can be read or replaced without dropping requested work.
+func (s *Server) cfSchedules(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	action := "worker.read"
+	if r.Method == http.MethodPut {
+		action = "worker.publish"
+	}
+	if _, err := s.WorkerTarget(st, r, "production", action, p); err != nil {
+		return nil, 0, err
+	}
+	if r.Method == http.MethodPut {
+		var schedules []json.RawMessage
+		if err := s.body(r, &schedules); err != nil {
+			return nil, 0, err
+		}
+		if schedules == nil || len(schedules) != 0 {
+			return nil, 0, domain.Problem(422, "SCHEDULES_UNSUPPORTED", "Only an empty Cron Trigger array is supported")
+		}
+	}
+	return map[string]any{"schedules": []any{}}, 200, nil
+}
+
 func (s *Server) cfCreateWorker(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name      string `json:"name"`

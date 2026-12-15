@@ -46,7 +46,9 @@ func (s *Server) workspaceRoutes(m *recordingMux) {
 		m.useScope(scopeNone)
 		m.HandleFunc("POST "+base, s.protected(false, s.resourceCreate))
 		m.HandleFunc("PATCH "+base+"/{resource}", s.protected(false, s.resourceUpdate))
-		m.HandleFunc("DELETE "+base+"/{resource}", s.protected(false, s.resourceDelete))
+		if kind == "models" {
+			m.HandleFunc("DELETE "+base+"/{resource}", s.protected(false, s.resourceDelete))
+		}
 	}
 }
 

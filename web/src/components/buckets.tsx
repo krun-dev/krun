@@ -3,6 +3,8 @@ import { CollectionToolbar, CollectionPagination } from "@/components/collection
 import { useCallback, useEffect, useState } from "react";
 import { Database, Plus } from "lucide-react";
 import { api } from "@/lib/api";
+import { useSuggestedShortName } from "@/lib/suggested-short-name";
+import { cloudflare, cloudflareAccount } from "@/lib/cloudflare";
 import { errorMessage, t } from "@/lib/i18n";
 import type { WorkerBucket } from "@/lib/object-storage";
 import { Button } from "@/components/ui/button";
@@ -50,6 +52,7 @@ export function BucketsPage({
   const [opened, setOpened] = useState<WorkerBucket | null>(null);
   const [formError, setFormError] = useState("");
   const [name, setName] = useState("");
+  const bucketName = useSuggestedShortName(name, 63).value;
   const [create, setCreate] = useState(Boolean(creation));
   const [target, setTarget] = useState<WorkerBucket | null>(null);
   const [busy, setBusy] = useState(false);
@@ -105,7 +108,7 @@ export function BucketsPage({
     setBusy(true);
     setFormError("");
     try {
-      await api(base + "/buckets", "POST", { name });
+      await cloudflare(cloudflareAccount(base) + "/r2/buckets", "POST", { name: bucketName });
       setCreate(false);
       setName("");
       reload();
@@ -383,7 +386,7 @@ export function BucketsPage({
             ) : null}
             <Button
               type="submit"
-              disabled={busy || !name.trim()}
+              disabled={busy || !bucketName}
             >
               {busy ? t("保存中…") : t("创建桶")}
             </Button>

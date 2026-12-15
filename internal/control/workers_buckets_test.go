@@ -36,20 +36,21 @@ func enableTestObjectStorage(t *testing.T, s *Server) {
 func TestBucketAPIAndCloudflareBindings(t *testing.T) {
 	s, store, _ := cfTestServer(t)
 	enableTestObjectStorage(t, s)
-	base := "/api/v1/orgs/org-a/buckets"
+	base := cfPrefix + "/accounts/org-a/r2/buckets"
 	if out := request(s, "POST", base, "krun_cli_viewer", `{"name":"images"}`); out.Code != 403 {
 		t.Fatalf("viewer created bucket: %d %s", out.Code, out.Body.String())
 	}
 	created := request(s, "POST", base, "krun_cli_admin", `{"name":"images"}`)
-	if created.Code != 201 {
+	if created.Code != 200 {
 		t.Fatalf("create: %d %s", created.Code, created.Body.String())
 	}
 	if strings.Contains(created.Body.String(), "store_id") || strings.Contains(created.Body.String(), "example-secret") {
 		t.Fatal("physical storage configuration leaked")
 	}
 	var bucket domain.WorkerBucket
-	if err := json.Unmarshal(created.Body.Bytes(), &bucket); err != nil {
-		t.Fatal(err)
+	detail := request(s, "GET", "/api/v1/orgs/org-a/buckets/images", "krun_cli_admin", "")
+	if err := json.Unmarshal(detail.Body.Bytes(), &bucket); err != nil || detail.Code != 200 || bucket.ID == "" {
+		t.Fatalf("read created bucket: %d %s", detail.Code, detail.Body)
 	}
 	if out := request(s, "POST", base, "krun_cli_admin", `{"name":"images"}`); out.Code != 409 {
 		t.Fatal("duplicate bucket name accepted")

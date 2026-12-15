@@ -174,7 +174,7 @@ func configureFixtureStorage(ctx context.Context, cfg *config.Config, endpointVa
 	}
 	cfg.Workers.ObjectStorage = &config.WorkerObjectStorageConfig{
 		DefaultStore: "local",
-		CursorKey:    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		CursorKey:    securetoken.Random(),
 		Stores: []config.WorkerObjectStore{{
 			ID:              "local",
 			Endpoint:        endpoint.String(),

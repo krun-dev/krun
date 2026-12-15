@@ -34,17 +34,8 @@ func (s *Server) workersRoutes(m *recordingMux) {
 		return protectWithBodyLimit(sessionOnly, apiJSONBodyMax, fn)
 	}
 	m.useScope(scopeOrganization)
-	hyperdrive := "/api/v1/orgs/{org}/hyperdrive"
-	hyperdriveHandler := s.protectedWith(false, PartitionAll, 0, apiJSONBodyMax, s.workerHyperdrive)
-	for _, method := range []string{"GET", "POST"} {
-		m.HandleFunc(method+" "+hyperdrive, hyperdriveHandler)
-	}
-	for _, method := range []string{"GET", "PATCH", "DELETE"} {
-		m.HandleFunc(method+" "+hyperdrive+"/{hyperdrive}", hyperdriveHandler)
-	}
 	m.HandleFunc("GET /api/v1/orgs/{org}/buckets", protect(false, s.workerBucketList))
 	m.HandleFunc("GET /api/v1/orgs/{org}/buckets/{bucket}", protect(false, s.workerBucketGet))
-	m.HandleFunc("POST /api/v1/orgs/{org}/buckets", protect(false, s.workerBucketCreate))
 	m.HandleFunc("PATCH /api/v1/orgs/{org}/buckets/{bucket}", protect(false, s.workerBucketUpdate))
 	objects := "/api/v1/orgs/{org}/buckets/{bucket}/objects"
 	// Object operations persist only the ordinary authorization audit, never
@@ -55,15 +46,8 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	m.HandleFunc("POST "+objects+"/access", objectHandler)
 	m.HandleFunc("GET "+objects+"/{objectOperation}", objectHandler)
 	const workspace = "/api/v1/orgs/{org}/workspaces/{workspace}"
-	for _, method := range []string{"GET", "POST"} {
-		m.HandleFunc(method+" "+workspace+"/hyperdrive", hyperdriveHandler)
-	}
-	for _, method := range []string{"GET", "PATCH", "DELETE"} {
-		m.HandleFunc(method+" "+workspace+"/hyperdrive/{hyperdrive}", hyperdriveHandler)
-	}
 	m.HandleFunc("GET "+workspace+"/buckets", protect(false, s.workerBucketList))
 	m.HandleFunc("GET "+workspace+"/buckets/{bucket}", protect(false, s.workerBucketGet))
-	m.HandleFunc("POST "+workspace+"/buckets", protect(false, s.workerBucketCreate))
 	m.HandleFunc("PATCH "+workspace+"/buckets/{bucket}", protect(false, s.workerBucketUpdate))
 	for _, method := range []string{"GET", "DELETE"} {
 		m.HandleFunc(method+" "+workspace+"/buckets/{bucket}/objects", objectHandler)
@@ -132,8 +116,6 @@ func (s *Server) workersRoutes(m *recordingMux) {
 		logEntries(w, r)
 	})
 	registerWorker("GET", "/environments", protect(false, s.workerEnvironments))
-	registerWorker("POST", "/environments", protect(false, s.workerEnvironmentCreate))
-	registerWorker("DELETE", "/environments/{environment}", protect(false, s.workerEnvironmentDelete))
 	registerWorker("PATCH", "/environments/{environment}", protect(false, s.workerEnvironmentUpdate))
 	registerWorker("GET", "/environments/{environment}/secrets", protect(false, s.workerSecretList))
 	registerWorker("PUT", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretPut))
@@ -267,21 +249,6 @@ func (s *Server) workerNetworkProfileUpdate(st *State, p Principal, r *http.Requ
 		return nil, 0, err
 	}
 	out, outcome, err := s.workerApplication(r).WorkerNetworkProfileUpdate(r.Context(), st, p, workerRef(r), t, in)
-	return out, workerHTTPStatus(outcome), err
-}
-
-// Previews are created explicitly; the durable baseline always exists and cannot be created or deleted.
-func (s *Server) workerEnvironmentCreate(st *State, p Principal, r *http.Request) (any, int, error) {
-	var in workerapp.WorkerEnvironmentCreateInput
-	if e := body(r, &in); e != nil {
-		return nil, 0, e
-	}
-	out, outcome, err := s.workerApplication(r).WorkerEnvironmentCreate(r.Context(), st, p, workerRef(r), in)
-	return out, workerHTTPStatus(outcome), err
-}
-
-func (s *Server) workerEnvironmentDelete(st *State, p Principal, r *http.Request) (any, int, error) {
-	out, outcome, err := s.workerApplication(r).WorkerEnvironmentDelete(r.Context(), st, p, workerRef(r))
 	return out, workerHTTPStatus(outcome), err
 }
 

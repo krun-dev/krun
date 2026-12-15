@@ -18,7 +18,7 @@ function execute(file, args, options) {
   result.child.stderr.pipe(process.stderr, { end: false });
   return result;
 }
-const WRANGLER_VERSION='4.155.0';
+const WRANGLER_VERSION='4.173.1';
 const BUILDER_ROOT=path.dirname(fileURLToPath(import.meta.url));
 const WRANGLER_BIN=path.join(BUILDER_ROOT,'node_modules','.bin','wrangler');
 const TOOL_VERSIONS={npm:'11.21.1',pnpm:'12.16.1',yarnClassic:'1.22.22',yarnBerry:'4.18.1',bun:'1.4.4'};

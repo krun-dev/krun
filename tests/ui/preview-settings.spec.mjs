@@ -35,14 +35,15 @@ test("preview defaults save independently and Secrets can be replaced and delete
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Preview settings " + run });
   const orgBase = "/api/v1/orgs/" + org.id;
-  const worker = await api(orgBase + "/workers", "POST", { name: "Preview settings " + run });
+  const worker = await api(orgBase + "/workers", "POST", { name: "preview-settings-" + run });
   const base = orgBase + "/workers/" + worker.id;
+  const previews = "/api/v1/cloudflare/client/v4/accounts/" + org.id + "/workers/workers/" + worker.id + "/previews";
   const profiles = await api(orgBase + "/workers/network-profiles");
   await api(base + "/network-profile", "PUT", {
     network_profile: profiles.items.find((item) => item.default)?.id || profiles.items[0].id,
     expected_revision: 0,
   });
-  const bucket = await api(orgBase + "/buckets", "POST", { name: "preview-settings-" + run });
+  const bucket = (await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets", "POST", { name: "preview-settings-" + run })).result;
   const original = { TEXT: "false", CONFIG: { nested: [1, true, null] }, COUNT: 7 };
   await api(base + "/previews-base", "PATCH", { variables: original, expected_revision: 0 });
   await page.goto("/?page=workers&workspace=" + org.id + "&worker=" + worker.id);
@@ -87,7 +88,8 @@ test("preview defaults save independently and Secrets can be replaced and delete
   await expect(secrets.getByText("API_TOKEN", { exact: true })).toBeVisible();
   await expect(secrets.getByRole("button", { name: "显示输入值", exact: true })).toHaveCount(0);
   await expect(variable("CONFIG").getByRole("textbox").last()).toHaveValue("{");
-  const inherited = await api(base + "/environments", "POST", { name: "before-" + run });
+  await api(previews, "POST", { name: "before-" + run });
+  const inherited = (await api(base + "/environments")).items.find(e => e.name === "before-" + run);
   expect(inherited.secret_names).toEqual(["API_TOKEN"]);
 
   await secrets.getByRole("button", { name: "替换 Secret API_TOKEN", exact: true }).click();
@@ -118,7 +120,8 @@ test("preview defaults save independently and Secrets can be replaced and delete
   expect(environments.items.find((item) => item.name === inherited.name).secret_names).toEqual([
     "API_TOKEN",
   ]);
-  const after = await api(base + "/environments", "POST", { name: "after-" + run });
+  await api(previews, "POST", { name: "after-" + run });
+  const after = (await api(base + "/environments")).items.find(e => e.name === "after-" + run);
   expect(after.secret_names || []).toEqual([]);
 
   // Saving variables neither parses nor clears an incomplete R2 draft.

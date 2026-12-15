@@ -32,7 +32,7 @@ async function runBuilder(here,inputPath,work,phase){
  });
 }
 
-assert.equal(WRANGLER_VERSION,'4.155.0');
+assert.equal(WRANGLER_VERSION,'4.173.1');
 assert.equal(classifyWranglerModule('f572d396fae9206628714fb2ce00f72e94f2258f-message.html',[{type:'Text',globs:['message.html']}]),'text');
 assert.equal(classifyWranglerModule('nested/c5d84736ba451747dd5f0eb9d17e104f3697ef47-payload.bin',[{type:'Data',globs:['nested/payload.bin']}]),'data');
 const longSource='nested/'.repeat(18)+'entry.js',longArchive=gzipSync(Buffer.concat([tarFile('src/'+longSource,Buffer.from('export default {}')),Buffer.alloc(1024)]));assert.equal(unpackWranglerSource(longArchive).get(longSource).toString('utf8'),'export default {}');
@@ -79,7 +79,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=serv
 try{
  const buildPath=path.join(inputDir,'build.json'),packPath=path.join(inputDir,'pack.json');
  writeFileSync(buildPath,JSON.stringify({build_mode:'wrangler',config_path:'wrangler.jsonc',source_url:`http://127.0.0.1:${port}/source`,compatibility_date:'2026-09-28',compatibility_flags:[]}));
- const built=await runBuilder(here,buildPath,work,'build');assert.equal(built.code,0,built.output);assert.equal(uploadRequests,0,'untrusted build phase reached upload endpoint');assert.match(readFileSync(path.join(work,'build-result.json'),'utf8'),/4\.155\.0/);
+ const built=await runBuilder(here,buildPath,work,'build');assert.equal(built.code,0,built.output);assert.equal(uploadRequests,0,'untrusted build phase reached upload endpoint');assert.match(readFileSync(path.join(work,'build-result.json'),'utf8'),/4\.173\.1/);
  writeFileSync(packPath,JSON.stringify({build_mode:'wrangler',config_path:'wrangler.jsonc',upload_url:`http://127.0.0.1:${port}/upload`,compatibility_date:'2026-09-28',compatibility_flags:[]}));
  const packed=await runBuilder(here,packPath,work,'pack');assert.equal(packed.code,0,packed.output);assert.equal(uploadRequests,1);assert.ok(uploaded);
  const entries=archiveEntries(uploaded),manifest=JSON.parse(entries['manifest.json'].toString('utf8')),types=new Map(manifest.modules.map(module=>[module.name,module.type]));
