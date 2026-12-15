@@ -32,7 +32,7 @@ type LoginInput struct {
 func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 	id := in.Identity
 
-	scope := storage.LoginScope{Source: in.Provider.Source, Subject: id.Subject}
+	scope := storage.LoginScope{Source: in.Provider.Source, Subject: id.Subject, PersonalOrganization: in.PersonalOrganization}
 	if c := in.Provider.Directory; c != nil && id.Directory != nil {
 		scope.Directory, scope.OrganizationID, scope.WorkspaceID = c.Namespace, c.Organization.FixedID, c.Workspace.FixedID
 	}
@@ -70,7 +70,7 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 			user.Email = id.Email
 			user.EmailVerified = id.EmailVerified
 			st.Users[user.ID] = user
-			if wasNewUser && in.PersonalOrganization {
+			if in.PersonalOrganization && (wasNewUser || !userHasOrganizationMembership(st, user.ID)) {
 				if err := ensurePersonalOrganization(st, user, personalOrgSuffix); err != nil {
 					return err
 				}
@@ -120,6 +120,15 @@ func (s *Service) CommitLogin(ctx context.Context, in LoginInput) error {
 	}
 	return nil
 
+}
+
+func userHasOrganizationMembership(st *domain.State, userID string) bool {
+	for _, member := range st.Members {
+		if member.User == userID {
+			return true
+		}
+	}
+	return false
 }
 
 func personalOrganizationName(user domain.User) string {

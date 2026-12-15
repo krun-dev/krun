@@ -202,6 +202,7 @@ func organizationWidePredicate(table string) string {
 
 type LoginScope struct {
 	Source, Subject, Directory, OrganizationID, WorkspaceID string
+	PersonalOrganization                                    bool
 }
 
 type LoginScopeKey struct{}
@@ -234,6 +235,16 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 		b.Queue(base, scope.Source, scope.Subject)
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		b.Queue(query)
+	case "krun_members":
+		if scope.PersonalOrganization {
+			base += " WHERE user_id IN (SELECT user_id FROM krun_users WHERE source=$1 AND subject=$2)"
+			if len(parts) > 1 {
+				base += " ORDER BY " + parts[1]
+			}
+			b.Queue(base, scope.Source, scope.Subject)
+			return true
+		}
+		fallthrough
 	default:
 		base += " WHERE false"
 		if len(parts) > 1 {

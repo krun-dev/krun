@@ -117,6 +117,30 @@ func TestPersonalOrganizationOnLogin(t *testing.T) {
 	if !foundSuffixed {
 		t.Fatalf("expected suffixed short_name for colliding personal organization: %+v", st.Organizations)
 	}
+
+	// Existing user created when personal_organization was disabled still gets a personal org
+	// once personal_organization is enabled if they belong to no organizations yet.
+	if err := s.authApplication().CommitLogin(t.Context(), authapp.LoginInput{
+		Provider:             provider,
+		PersonalOrganization: true,
+		Identity:             domain.ExternalIdentity{Subject: "sub-off", ExternalID: "ldap-off", Name: "Off User"},
+		SessionToken:         "sess-off-backfill",
+	}); err != nil {
+		t.Fatalf("existing user login after enabling personal_organization: %v", err)
+	}
+	st = readIAMState(t, s)
+	if len(st.Organizations) != baseOrgs+3 {
+		t.Fatalf("expected %d organizations after existing user backfill, got %d", baseOrgs+3, len(st.Organizations))
+	}
+	foundBackfill := false
+	for _, org := range st.Organizations {
+		if org.Name == "ldap-off" && org.ShortName == "ldap-off" {
+			foundBackfill = true
+		}
+	}
+	if !foundBackfill {
+		t.Fatalf("expected personal organization ldap-off for existing user without orgs: %+v", st.Organizations)
+	}
 }
 
 func readIAMState(t *testing.T, s *Server) *domain.State {
