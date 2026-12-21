@@ -23,7 +23,13 @@ func (s *Client) RepositoryOAuthConfig(p appconfig.WorkerRepositoryProvider) *oa
 	}
 	endpoint := oauth2.Endpoint{AuthURL: p.BaseURL + "/oauth/authorize", TokenURL: p.BaseURL + "/oauth/token"}
 	if p.Type == "github" {
-		endpoint = oauth2.Endpoint{AuthURL: "https://github.com/login/oauth/authorize", TokenURL: "https://github.com/login/oauth/access_token"}
+		// GitHub accepts credentials in the form. Avoid a second exchange
+		// of the same one-time code after a timeout or failed CONNECT.
+		endpoint = oauth2.Endpoint{
+			AuthURL:   "https://github.com/login/oauth/authorize",
+			TokenURL:  "https://github.com/login/oauth/access_token",
+			AuthStyle: oauth2.AuthStyleInParams,
+		}
 	}
 	scopes := []string{"read_repository", "read_api"}
 	if p.Type == "github" {
@@ -36,8 +42,8 @@ func (s *Client) RepositoryOAuthConfig(p appconfig.WorkerRepositoryProvider) *oa
 }
 
 // repositoryOAuthContext confines client credentials to the configured token
-// endpoint. Redirects are rejected before net/http can replay a POST carrying
-// client_secret, and the transport cannot dial a different host or port.
+// endpoint. Redirects cannot replay a POST carrying client_secret. With an
+// explicit proxy, the target is checked before opening the CONNECT tunnel.
 func (s *Client) RepositoryOAuthContext(parent context.Context, provider appconfig.WorkerRepositoryProvider) (context.Context, context.CancelFunc, error) {
 	confBase := strings.TrimSuffix(provider.BaseURL, "/")
 	tokenURL := confBase + "/oauth/token"
@@ -47,16 +53,18 @@ func (s *Client) RepositoryOAuthContext(parent context.Context, provider appconf
 	return s.repositoryHTTPContext(parent, provider, tokenURL, RepositoryOAuthResponseLimitBytes)
 }
 
-func (s *Client) repositoryHTTPContext(parent context.Context, provider appconfig.WorkerRepositoryProvider, upstream string, limit int64) (context.Context, context.CancelFunc, error) {
-	endpoint, err := url.Parse(upstream)
-	if err != nil || endpoint.Hostname() == "" {
-		return nil, nil, errors.New("invalid repository OAuth token endpoint")
+func (s *Client) repositoryTransport(provider appconfig.WorkerRepositoryProvider, endpoint *url.URL) (*http.Transport, error) {
+	if provider.Type == "github" && provider.GitHubProxyURL != "" {
+		if endpoint.Scheme != "https" {
+			return nil, errors.New("GitHub proxy requires HTTPS")
+		}
+		return upstreamhttp.NewGitHubProxyTransport(provider.GitHubProxyURL, endpoint.Host)
 	}
 	expectedHost := strings.ToLower(endpoint.Hostname())
 	expectedIP := net.ParseIP(expectedHost)
 	loopbackHost := expectedHost == "localhost" || expectedIP != nil && expectedIP.IsLoopback()
 	if endpoint.Scheme != "https" && !(s.Config.Development && endpoint.Scheme == "http" && loopbackHost) {
-		return nil, nil, errors.New("repository OAuth token endpoint requires HTTPS")
+		return nil, errors.New("repository OAuth token endpoint requires HTTPS")
 	}
 	expectedPort := endpoint.Port()
 	if expectedPort == "" {
@@ -83,6 +91,18 @@ func (s *Client) repositoryHTTPContext(parent context.Context, provider appconfi
 			return nil
 		},
 	})
+	return transport, nil
+}
+
+func (s *Client) repositoryHTTPContext(parent context.Context, provider appconfig.WorkerRepositoryProvider, upstream string, limit int64) (context.Context, context.CancelFunc, error) {
+	endpoint, err := url.Parse(upstream)
+	if err != nil || endpoint.Hostname() == "" {
+		return nil, nil, errors.New("invalid repository OAuth token endpoint")
+	}
+	transport, err := s.repositoryTransport(provider, endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
 	client := &http.Client{
 		Transport:     RepositoryOAuthResponseLimit{base: transport, limit: limit},
 		Timeout:       15 * time.Second,
