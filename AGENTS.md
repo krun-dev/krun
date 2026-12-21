@@ -106,6 +106,12 @@
 
 （脚本会对 `scripts/`、`deploy/` 下的 Node 工具报 blocker；那些是开发工具，不是发布产物。真正要保证 `publish_allowed` 为 `true` 的是 `web/` 的构建产物。）
 
+### 确认本地测试实际覆盖了改动
+
+- 先对照 [CI 检查](.github/workflows/check.yml) 核对受影响的测试、依赖版本、环境变量和测试数据。检查用例中的 `t.Skip`、条件分支和替代实现。包级 `PASS` 也可能包含跳过的用例。
+- 修改 Worker、工作空间、权限或 Cloudflare 兼容接口时，按[本地协议验证](docs/verification.md#本地协议验证)准备专用 PostgreSQL、官方 cf 和 Wrangler。确认 `KRUN_TEST_POSTGRES_URL`、`KRUN_TEST_CF`、`KRUN_TEST_WRANGLER`、`KRUN_TEST_WRANGLER_JS` 都生效。缺少 `KRUN_TEST_CF` 会跳过版本读取测试，缺少 `KRUN_TEST_WRANGLER_JS` 会让工作空间测试改走直接 HTTP 请求。
+- 修复 CI 失败时，先在原提交复现，再用同一环境加 `-count=1 -v` 复测并运行相关套件。逐项核对目标用例的 `PASS` 和 `SKIP`。汇报时写清实际执行范围，未执行的关键用例及原因单列，不能把跳过或缓存结果算作本次验证通过。
+
 ## 6. 当前基线
 
 数据库以 `internal/storage/migrations/0001_initial.sql` 初始化空库，以之后不可变的有序 SQL 升级已有库。

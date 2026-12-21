@@ -155,7 +155,7 @@ func TestOfficialCloudflareVersionReads(t *testing.T) {
 		cmd.Env = []string{
 			"PATH=" + os.Getenv("PATH"), "HOME=" + cmd.Dir, "CI=true",
 			"CF_QUIET=1", "CF_DELEGATION=1", "CF_SEND_TELEMETRY=false",
-			"CLOUDFLARE_API_TOKEN=krun_cli_admin", "CLOUDFLARE_ACCOUNT_ID=org-a",
+			"CLOUDFLARE_API_TOKEN=krun_cli_admin", "CLOUDFLARE_ACCOUNT_ID=" + workerTestWS,
 			"CLOUDFLARE_API_BASE_URL=" + server.URL + cfPrefix,
 		}
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), version.ID) {
