@@ -39,20 +39,6 @@ description: 让同一个 Worker 的两个版本按百分比分担流量，验�
 
 准备同一 Worker 环境的两个已上传版本。从 `versions list` 取得版本 ID，将 `STABLE_VERSION` 和 `CANDIDATE_VERSION` 设为对应的 ID。百分比合计 100，支持 0% 和最多三位小数，最小非零比例为 0.01%。
 
-### krun CLI
-
-安装 krun CLI，使用浏览器登录，或在 CI 设置 `KRUN_ENDPOINT` 和 `KRUN_TOKEN`。把 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID` 换成实际 ID。所需权限、API Key 策略和上传步骤见 [krun CLI 灰度指南](/docs/guides/krun-cli.html#双版本灰度)。
-
-```sh
-krun versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes
-krun versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes
-krun deployments status --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production
-```
-
-晋级时执行 `versions deploy`，只传候选版本和 `@100%`。回滚时执行 `krun rollback "$STABLE_VERSION" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes`。默认等待操作进入 `available`。
-
-### Wrangler
-
 准备 Node.js 和 npm，在 Worker 项目目录运行。使用 [Wrangler 连接配置与 API Key 策略](/docs/guides/cloudflare-workers.html#1-准备账号)，使 Wrangler 指向 krun。
 
 ```sh
@@ -61,15 +47,15 @@ npx wrangler@4.173.1 versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSIO
 npx wrangler@4.173.1 deployments status
 ```
 
-晋级时只传候选版的 `@100%`。回滚时执行 `npx wrangler@4.173.1 rollback "$STABLE_VERSION" --yes`。三种入口使用同一发布记录。
+晋级时只传候选版的 `@100%`。回滚时执行 `npx wrangler@4.173.1 rollback "$STABLE_VERSION" --yes`。控制台和 Wrangler 共用发布记录。
 
 ## 验证实际命中的版本
 
-需要 curl、目标环境的 `WORKER_URL`、Worker 定位符 `WORKER_NAME`，以及有该环境 `worker.publish` 权限的 `KRUN_TOKEN`。先确认候选版已进入部署列表，再请求正式域名：
+需要 curl、目标环境的 `WORKER_URL`、Worker 定位符 `WORKER_NAME`，以及有该环境 `worker.publish` 权限的 `CLOUDFLARE_API_TOKEN`。先确认候选版已进入部署列表，再请求正式域名：
 
 ```sh
 curl -fsS -D - -o /dev/null \
-  -H "Authorization: Bearer $KRUN_TOKEN" \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   -H "Cloudflare-Workers-Version-Overrides: $WORKER_NAME=\"$CANDIDATE_VERSION\"" \
   "$WORKER_URL"
 ```

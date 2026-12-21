@@ -1,11 +1,9 @@
 ---
 title: krun CLI 使用指南
-description: 安装 krun CLI，管理身份、构建和发布 Workers，并操作对象存储。
+description: 安装 krun CLI，管理身份、工作空间、Worker 配置与对象存储。
 ---
 
-krun CLI 用于登录控制面、构建和发布 Worker，以及管理组织权限与对象存储。下面的地址会使用当前控制台地址。
-
-krun CLI 管理 krun 的组织、环境和资源，`krun deploy` 可以上传本地项目，也可以从已绑定的 Git 仓库构建发布。官方 Wrangler 在本地读取项目配置、打包，再通过 krun 的兼容接口部署。[基础概念](/docs/guides/concepts.html#wrangler-和-krun-cli)
+krun CLI 用于登录控制台、管理组织与工作空间、配置 Worker 和操作对象存储。下文使用当前控制台地址。发布代码请参考[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
 
 ## 安装
 
@@ -195,40 +193,9 @@ krun build logs --org ORGANIZATION_ID --workspace WORKSPACE_ID --worker WORKER_I
 krun audit --org ORGANIZATION_ID --limit 50
 ```
 
-## 构建并部署 Worker
+## 查看发布结果
 
-先用 `krun config set org ORG_ID` 选定组织。`--env` 选择 Worker 的目标环境。已绑定 Git 仓库的 Worker 可以直接构建并部署：
-
-```sh
-krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production
-```
-
-默认构建仓库绑定中的 Git ref，也可以用 `--ref` 指定分支或提交。CLI 会等构建成功再提交发布，并等待运行时确认。`--build-timeout` 限制等待构建的时间，`--timeout` 限制等待发布确认的时间。`--wait=false` 仍会等待构建完成，提交发布后即返回。
-
-用 `--path` 上传本地目录或 ZIP。krun 自动识别静态产物和 Wrangler 项目，构建成功后发布到指定环境。目标 Worker 需先创建。
-
-```sh
-krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production --path ./dist
-krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production --path ./project.zip
-```
-
-归档有多个项目时，用 `--project-root` 指定相对于上传根部的目录。`--path` 和 `--ref`、`--repository-revision`、`--build`、`--dry-run` 各自选择不同的输入方式。发布响应丢失时，可用相同内容、目标和 `--idempotency-key` 重试，并用 `--revision` 传回原命令打印的 Deployment revision。已有 Operation ID 时，直接用 `krun deployments wait --workspace WORKSPACE_ID --worker WORKER_ID --operation OPERATION_ID` 查询。[部署本地项目](/docs/guides/deploy-local-project.html)
-
-要从本地源文件构建，先得到 Build ID，再通过 `--build` 复用。将下面的 `WORKER_ID` 替换成 `workers create` 返回的 `id`，将 `WORKER_URL` 设为控制台环境页面显示的 Worker 地址。
-
-```sh
-WORKER_URL=https://replace-with-worker-host
-krun workers create --workspace WORKSPACE_ID --name hello-worker
-krun build start --workspace WORKSPACE_ID --worker WORKER_ID --env production --file ./index.js
-krun build logs --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID --follow
-krun build wait --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID
-krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production --build BUILD_ID
-curl --fail --show-error "$WORKER_URL/"
-```
-
-`build start` 返回构建 ID，`build wait` 在构建失败时以非零状态退出。使用返回的操作 ID 执行 `deployments wait --workspace WORKSPACE_ID --worker WORKER_ID --operation OPERATION_ID`，可以继续等待。用 `deployments status` 查询目标环境当前提交与已确认的版本。
-
-需要先审核版本再发布时，用 `versions upload --workspace WORKSPACE_ID --worker WORKER_ID --env production` 构建已绑定的仓库并上传版本，或附加 `--build BUILD_ID` 复用已有构建。上传版本不会改变流量。
+使用 [Cloudflare 兼容 API](/docs/guides/cloudflare-workers.html#验证生产部署)核对版本和流量比例。双版本分流、定向验证和回滚见 [Workers 灰度发布](/docs/guides/workers-gradual-deployments.html)。
 
 ### 查看配置传播
 
@@ -244,120 +211,7 @@ krun deployments propagation --org TEAM --workspace WORKSPACE_ID --worker WORKER
 
 控制台对应字段与截图见[查看配置传播](./component-workers/#查看配置传播)。
 
-### 双版本灰度
-
-用 `krun versions list --workspace WORKSPACE_ID --worker WORKER_ID --env production` 获取同一环境的两个版本 ID。将下面的 `WORKER_ID`、`STABLE_VERSION` 和 `CANDIDATE_VERSION` 替换为实际值。沿用前文的浏览器登录，也可以在 CI 设置 `KRUN_ENDPOINT` 和 `KRUN_TOKEN`。发布与查询需要 `worker.publish`、`worker.read` 和 `worker.version.read`，回滚需要 `worker.rollback`。
-
-在 CI 只执行已上传版本的发布、查询和回滚时，可将下面的策略保存为 `rollout-policy.yaml`。替换实际的组织、工作空间和 Worker ID 后，由工作空间管理员运行 `krun workspace-keys create --org ORG_ID --workspace WORKSPACE_ID --file rollout-policy.yaml`。将返回的 Key 保存为 CI 的 `KRUN_TOKEN`。这份策略允许读取 Worker 元数据，版本查询、发布和回滚只对生产环境开放。
-
-```yaml
-name: rollout
-expires_in: 86400
-policy:
-  schema_version: 1
-  statements:
-    - effect: allow
-      actions: [worker.read]
-      resource:
-        kind: worker
-        ids: [WORKER_ID]
-    - effect: allow
-      actions: [worker.version.read, worker.publish, worker.rollback]
-      resource:
-        kind: worker
-        ids: [WORKER_ID]
-      conditions:
-        environments: [production]
-```
-
-```sh
-krun versions deploy "STABLE_VERSION@100%" "CANDIDATE_VERSION@0%" --workspace WORKSPACE_ID --worker WORKER_ID --env production --yes
-krun versions deploy "STABLE_VERSION@94.875%" "CANDIDATE_VERSION@5.125%" --workspace WORKSPACE_ID --worker WORKER_ID --env production --yes --message "Start rollout"
-krun deployments status --workspace WORKSPACE_ID --worker WORKER_ID --env production
-krun deployments list --workspace WORKSPACE_ID --worker WORKER_ID --env production
-krun versions deploy "CANDIDATE_VERSION@100%" --workspace WORKSPACE_ID --worker WORKER_ID --env production --yes
-krun rollback STABLE_VERSION --workspace WORKSPACE_ID --worker WORKER_ID --env production --yes --message "Restore stable"
-```
-
-每次部署提交完整的目标列表。一到两个版本的百分比合计为 100，支持 0% 和最多三位小数，最小非零比例为 0.01%。`%` 可以省略。省略权重的版本平分剩余流量，例如 `STABLE_VERSION CANDIDATE_VERSION@5%` 等于 95% 和 5%，两个都省略时各 50%。单独传一个版本时默认 100%。`--yes` 和 `-y` 可沿用 Wrangler 的命令写法，krun 本身直接提交。
-
-发布默认等到操作的 `state` 为 `available`。使用 `deployments status` 核对环境当前提交的 `versions[].percentage`，用 `deployments list` 或 `deployments view DEPLOYMENT_ID --workspace WORKSPACE_ID --worker WORKER_ID` 核对历史权重和说明。使用 `--wait=false` 提交后，可从结果取 `id` 并传给 `deployments wait --workspace WORKSPACE_ID --worker WORKER_ID --operation OPERATION_ID`。回滚目标必须在该环境成功发布过。
-
-若 CLI 报 `traffic percentages must total 100%`，修正两项比例后重试。HTTP 404 `RESOURCE_NOT_FOUND` 表示版本不在目标 Worker 和环境或当前身份无法访问，先用 `versions list` 核对。HTTP 409 `REVISION_CONFLICT` 表示并发发布改变了环境，重新查看 `deployments status` 再提交。生产 0% 定向验证和分桶 Header 见 [Workers 灰度发布](/docs/guides/workers-gradual-deployments.html#验证实际命中的版本)。
-
-要预检本地源码，在项目目录执行：
-
-```sh
-krun deploy --dry-run --config ./wrangler.jsonc --outdir ./build-preview
-```
-
-这会通过 Node.js 和 npm 调用 Wrangler 打包本地工作区。省略 `--config` 时由 Wrangler 查找项目文件。预检只检查本地打包，正式发布时可用 `--path` 上传项目，或用默认模式构建已绑定的仓库。
-
-带静态资产的本地源码可以先按平台要求打成 portable ustar 格式的 `tar.gz`，顶层包含 `src/` 和 `assets/`。使用 `build upload --bundle FILE` 上传，再将返回的 `source_upload` 与 `--entrypoint src/index.ts` 传给 `build start`；需要配置静态资产时传入 `--assets-config FILE`。在本地按 `wrangler.jsonc` 打包并直接上传的项目可继续使用 [Wrangler 部署流程](/docs/guides/cloudflare-workers.html)。
-
-## 从私有仓库构建并发布带 R2 的 Worker
-
-准备已启用 Workers、对象存储和 Git 仓库授权的控制台，以及一个有权创建 Worker、创建桶和读写对象的测试组织账号。按顺序运行下列命令，并用 CLI 返回的 ID 替换示例中的占位符。
-
-### 1. 准备私有仓库
-
-创建一个私有 GitHub 或 GitLab 仓库，将下面两个文件提交并推送到 `main`。这是专用的验收 Worker，仅处理两个测试对象。
-
-`wrangler.jsonc`
-
-```jsonc
-{
-  "name": "cli-private-r2-e2e",
-  "main": "src/index.js",
-  "compatibility_date": "2026-09-28"
-}
-```
-
-`src/index.js`
-
-```js
-export default {
-  async fetch(request, env) {
-    const path = new URL(request.url).pathname;
-    const key = path.slice(1);
-
-    if (request.method === "GET" && path === "/cli-e2e/from-cli.txt") {
-      const object = await env.FILES.get(key);
-      return object
-        ? new Response(await object.text(), { headers: { "content-type": "text/plain" } })
-        : new Response("Object not found", { status: 404 });
-    }
-
-    if (request.method === "PUT" && path === "/cli-e2e/from-worker.txt") {
-      const text = await request.text();
-      if (!/^worker-to-cli-[0-9a-f]{8}$/.test(text)) {
-        return new Response("Invalid test payload", { status: 400 });
-      }
-      await env.FILES.put(key, text, { httpMetadata: { contentType: "text/plain" } });
-      return new Response(null, { status: 201 });
-    }
-
-    return new Response("Not found", { status: 404 });
-  },
-};
-```
-
-### 2. 登录并创建 Worker 和逻辑桶
-
-将 `ORG_ID` 换成 `krun org list` 输出中的测试组织 ID。也可用 `krun org create --name "CLI 私库验收"` 创建专用组织。
-
-```sh frame="terminal" title="登录并创建资源"
-krun login
-krun org list
-krun config set org ORG_ID
-
-krun workers create --workspace WORKSPACE_ID --name private-r2-demo
-krun r2 bucket create cli-private-demo --workspace WORKSPACE_ID
-```
-
-从 `workers create` 的输出中复制 `id`，替换后续命令里的 `WORKER_ID`。如果示例桶名已被占用，换一个新名字，并在后续命令和绑定文件中统一使用。
-
-### 3. 授权并绑定私有仓库
+## 授权并绑定私有仓库
 
 先查看当前组织已启用的仓库平台。下方命令使用示例 provider ID `github` 和 `gitlab`，请按 `providers` 的返回值替换。
 
@@ -367,7 +221,7 @@ krun workers repository providers
 
 授权时，浏览器需登录与 CLI 相同的 krun 账号。命令会生成一条一次性链接，浏览器打开后自动跳转到 Git 平台的授权页。在远程终端可加 `--browser=false`，再用已登录的浏览器打开终端给出的链接。
 
-#### GitHub 私库
+### GitHub 私库
 
 **第一步，授权 GitHub 账号。** 运行下面的命令，浏览器会自动打开 GitHub 授权页。核对实际 App 名称后，点 **Authorize**。下图来自 [GitHub 官方示例](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)。GitHub 随后会带你回到 krun。
 
@@ -385,7 +239,7 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
   --provider github --repository owner/private-worker --ref main --directory . --private
 ```
 
-#### GitLab 私库
+### GitLab 私库
 
 运行下面的命令，浏览器会打开所配置的 GitLab 实例。如果出现登录页，先登录，再在授权页确认应用名称以及读取仓库和 API 的权限，点 **Authorize**，然后回到终端。图为 [Debian Salsa GitLab 的登录示例](https://salsa.debian.org/users/sign_in)。
 
@@ -402,81 +256,6 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
 ```
 
 将示例仓库路径换成你的仓库。GitLab 子组仓库使用完整路径。绑定完成后，确认 CLI 返回的 `authorization_status` 为 `connected`。
-
-### 4. 绑定 R2 并上传测试对象
-
-新建 `bindings.json`，将源码中的 `env.FILES` 绑定到刚创建的桶。
-
-```json title="bindings.json"
-{
-  "FILES": "cli-private-demo"
-}
-```
-
-```sh frame="terminal" title="配置 R2 并上传测试对象"
-krun workers environments update --workspace WORKSPACE_ID --worker WORKER_ID --env production \
-  --r2-bindings-file bindings.json
-
-printf 'cli-to-worker\n' > from-cli.txt
-krun r2 object put cli-private-demo/cli-e2e/from-cli.txt --file from-cli.txt --content-type text/plain --workspace WORKSPACE_ID
-```
-
-上传成功后，CLI 会返回对象的 `key` 和 `size`。
-
-### 5. 构建、发布并确认生效
-
-```sh frame="terminal" title="一键构建与发布"
-krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production
-```
-
-CLI 会显示构建和发布进度。最后返回的 JSON 中，`state` 为 `available` 表示运行时已确认发布，`version_id` 是本次发布的版本。下面是关键字段示例。
-
-```json
-{
-  "state": "available",
-  "version_id": "VERSION_ID"
-}
-```
-
-需要核对 Git 提交时，用终端打印的 Build ID 运行 `krun build get --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID`，查看 `repository_source.commit`。构建失败时，用 `krun build logs --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID` 查看日志。
-
-### 6. 验证 Worker 与 R2 双向读写
-
-先将 `WORKER_URL` 设为控制台环境页面显示的 Worker 地址，再用 Worker 读取刚才上传的对象。
-
-```sh frame="terminal" title="Worker 读取 CLI 上传的对象"
-WORKER_URL=https://replace-with-worker-host
-curl --fail --show-error "$WORKER_URL/cli-e2e/from-cli.txt"
-```
-
-再让 Worker 写入另一个对象，并用 CLI 直接显示对象内容。
-
-```sh frame="terminal" title="CLI 读取 Worker 写入的对象"
-printf 'worker-to-cli-a1b2c3d4' > from-worker.txt
-curl --fail --show-error -X PUT --data-binary @from-worker.txt "$WORKER_URL/cli-e2e/from-worker.txt"
-krun r2 object get cli-private-demo/cli-e2e/from-worker.txt --pipe --workspace WORKSPACE_ID
-```
-
-写入命令返回 HTTP 201，读取命令输出 `worker-to-cli-a1b2c3d4`。这条流程已用真实 GitHub 私库验证，两条读写路径的对象内容均逐字节一致。
-
-### 7. 清理测试资源
-
-```sh frame="terminal" title="清理测试资源"
-krun r2 object delete cli-private-demo/cli-e2e/from-cli.txt --workspace WORKSPACE_ID
-krun r2 object delete cli-private-demo/cli-e2e/from-worker.txt --workspace WORKSPACE_ID
-krun workers delete --workspace WORKSPACE_ID --id WORKER_ID
-krun r2 bucket update cli-private-demo --enabled=false --workspace WORKSPACE_ID
-```
-
-### 已绑定仓库的 CI 发布
-
-完成首次用户授权和私库绑定后，在 CI 密钥管理中设置 `KRUN_TOKEN`，并设置 `KRUN_ENDPOINT` 为控制台地址。CI 可以直接运行下面的命令，跳过交互式登录。将示例中的组织、工作空间和 Worker ID 换成你的资源。
-
-```sh frame="terminal" title="CI 发布"
-krun deploy --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production
-```
-
-将构建与发布的 API Key 限定到目标 Worker，授予 `worker.read`、`build.start`、`worker.version.read`、`worker.publish`。如需查看构建日志，授予 `log.read`；服务绑定的调用授权需要具有 `worker.invoke` 权限的用户身份。对象存储读写另需对象权限。
 
 ## 配置 Worker
 
@@ -498,11 +277,9 @@ krun secret list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env 
 
 `secret put` 读取标准输入或 `--file` 的内容。已有发布版本时，Secret 修改默认创建并提交新版本，可用 `--stage` 创建版本后暂缓部署。使用 `--previews-base` 修改新建预览环境的默认 Secret。
 
-构建和发布等写操作支持 `--idempotency-key`。遇到响应丢失时，复用标准错误流中打印的键和原始参数重试。如果命令还打印了 revision，重试时传入相应的 `--revision`、`--configuration-revision` 或 `--repository-revision`，以重放同一请求。自动构建的 `deploy` 或 `versions upload` 重试时，复用同一个发布键和原始 Git ref、仓库 revision；CLI 会由该键计算相同的构建键。已经拿到成功的 Build ID 时，也可以用 `--build BUILD_ID` 跳过构建。提交成功并拿到 ID 后，用对应的 `wait` 命令继续检查。
-
 ## 管理 API Key
 
-以下命令管理组织级 Key。组织级 Key 不能访问工作空间资源。要给工作空间中的 Worker 授权，使用有权限的个人 Key 或参考[双版本灰度](#双版本灰度)签发工作空间 Key。
+以下命令管理组织级 Key。组织级 Key 不能访问工作空间资源。要给工作空间中的 Worker 授权，使用有权限的个人 Key 或参考[工作空间 Key 策略](/docs/guides/cloudflare-workers.html#创建可部署的-api-key)签发工作空间 Key。
 
 ```sh
 krun keys list --org ORG_ID
@@ -530,6 +307,8 @@ statements:
 `expires` 接受如 `24h` 的时长，或 `0` / `never` 表示永不过期。Key 明文只在创建输出中出现一次。
 
 ## 对象存储
+
+Worker 绑定桶、上传和读取对象的完整示例见 [R2 Workers 示例](/docs/guides/examples-r2-workers.html)。
 
 ```sh
 krun r2 bucket create uploads --org ORG_ID

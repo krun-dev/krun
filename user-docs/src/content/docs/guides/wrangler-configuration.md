@@ -101,4 +101,4 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 
 只发布静态资源时可以省略 `main`，仅配置 `assets.directory`。完整的 HTML / CSS / SVG 项目见 [静态页面示例](/docs/guides/examples-static-site.html)，无需编写 Worker 入口或配置 binding。
 
-部署步骤见 [使用 Wrangler 部署 Workers](/docs/guides/cloudflare-workers.html)，运行 API 及网络限制见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)和[对象存储](/docs/guides/component-object-storage.html)。
+部署步骤见 [使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)，运行 API 及网络限制见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)和[对象存储](/docs/guides/component-object-storage.html)。

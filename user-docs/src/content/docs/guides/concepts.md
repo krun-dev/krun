@@ -17,15 +17,15 @@ krun 使用开源的 Cloudflare Workers 运行时 workerd 执行代码，并提�
 
 ## Wrangler 和 krun CLI
 
-[Wrangler](https://developers.cloudflare.com/workers/wrangler/) 是 Cloudflare 提供的命令行工具，用于开发、构建和部署 Workers。它读取项目中的 `wrangler.jsonc`、`wrangler.json` 或 `wrangler.toml`，了解代码入口、兼容日期等配置。通过配置 krun 的兼容 API 地址和 krun API Key，也可以使用已支持的 Wrangler 命令将项目发布到 krun；无需将代码发布到 Cloudflare。步骤见 [使用 Wrangler 部署 Workers](/docs/guides/cloudflare-workers.html)。
+[Wrangler](https://developers.cloudflare.com/workers/wrangler/) 是 Cloudflare 提供的命令行工具，用于开发、构建和部署 Workers。它读取项目中的 `wrangler.jsonc`、`wrangler.json` 或 `wrangler.toml`，了解代码入口、兼容日期等配置。通过配置 krun 的兼容 API 地址和 krun API Key，也可以使用已支持的 Wrangler 命令将项目发布到 krun；无需将代码发布到 Cloudflare。步骤见 [使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
 
 krun CLI 是操作 krun 自身的命令行工具，用于登录、管理组织和对象存储，以及构建、发布和调用 Worker。它使用 krun 控制台地址和登录凭据或 API Key；它不是执行 Worker 代码的运行时。用法见 [krun CLI 使用指南](/docs/guides/krun-cli.html)。
 
 | 需要做什么 | 使用方式 |
 | --- | --- |
 | 在项目目录构建并直接发布已有 Wrangler 项目 | 配置 krun 兼容 API 地址和凭据后使用 `wrangler deploy`；支持范围见 [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html) |
-| 上传本地静态产物或 Worker 项目 | 在控制台拖入目录或 ZIP，也可运行 `krun deploy --path ./project --workspace WORKSPACE_ID --worker WORKER_ID --env production`。见 [部署本地项目](/docs/guides/deploy-local-project.html) |
-| 从已绑定的 Git 仓库构建并发布到 krun 环境 | 使用 `krun deploy --workspace WORKSPACE_ID --worker WORKER_ID --env production`，也可在控制台操作 |
+| 首次发布单文件 JavaScript Worker | 用 curl 调用 [Workers API](/docs/guides/cloudflare-workers.html#直接调用-workers-api) |
+| 发布本地静态产物 | 用 Wrangler 的 `--assets` 指定目录。见[部署本地项目](/docs/guides/deploy-local-project.html) |
 | 管理组织、对象存储和 krun 环境 | 使用 krun 控制台或 krun CLI |
 
 用 Wrangler 直接部署时，Wrangler 在本地构建并上传。从控制台或 krun CLI 上传项目、从仓库构建时，krun 构建器读取项目配置，变量和资源绑定在目标 krun 环境设置。Wrangler 的 `--env` 会按 Wrangler 配置解析 Script 名称，krun CLI 的 `--env` 选择同一个 Worker 的目标环境。[配置兼容范围](/docs/guides/wrangler-configuration.html)
