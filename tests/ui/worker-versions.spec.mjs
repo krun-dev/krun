@@ -861,7 +861,7 @@ test("delete Worker requires its ID and handles rejection and success", async ({
   await expect(dialog.getByRole("alert")).toBeVisible();
   await confirm.click();
   await expect(dialog).toBeHidden();
-  await expect(page).toHaveURL(/page=workers/);
+  await expect(page).toHaveURL(/workspace_resource=workers/);
   expect(requests).toBe(2);
   expect(errors).toEqual([]);
 });

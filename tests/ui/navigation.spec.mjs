@@ -359,7 +359,9 @@ test("viewer deep links retain allowed pages and hide administration and Worker 
   ]);
   await expect(page.getByRole("button", { name: "创建 Worker", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "平台管理", exact: true })).toHaveCount(0);
-  await expect(page).toHaveURL(/page=workers/);
+  await expect(page).toHaveURL(/workspace_resource=workers/);
+  await expect(page.getByText("请联系组织管理员创建工作空间并授予访问权限。")).toBeVisible();
+  await expect(page.getByRole("link", { name: "创建工作空间" })).toHaveCount(0);
 });
 
 test("removed resource catalog links open the current organization overview", async ({ page }) => {
@@ -652,14 +654,13 @@ test("switching organizations from a Worker opens the new organization's Worker 
   await expect(page.getByRole("button", { name: "返回Worker列表" })).toBeVisible();
   await page.getByRole("button", { name: "切换组织: org-a", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "org-new" }).click();
-  await expect(page.getByRole("heading", { name: "还没有 Worker" })).toBeVisible();
-  await expect(page).toHaveURL(origin + "/?page=workers&workspace=org-new");
+  await expect(page.getByRole("heading", { name: "当前没有可用的工作空间" })).toBeVisible();
+  await expect(page).toHaveURL(origin + "/?page=workspaces&workspace=org-new&workspace_resource=workers");
   await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(targetRequests.length).toBeGreaterThan(0);
-  expect(targetRequests.every((query) => !query.has("worker"))).toBe(true);
+  expect(targetRequests).toEqual([]);
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: "还没有 Worker" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "当前没有可用的工作空间" })).toBeVisible();
 });
 
 test("organization switcher supports keyboard selection and escape", async ({ page }) => {
@@ -1458,4 +1459,33 @@ test("users must create a workspace before they can create resources", async ({ 
   await page.getByRole("link", { name: "创建工作空间" }).click();
   await expect(page.getByRole("button", { name: "创建工作空间", exact: true })).toBeVisible();
   expect(requests.some((path) => path.endsWith("/workers"))).toBe(false);
+});
+
+test("old resource bookmarks open the corresponding workspace catalog without organization reads", async ({ page }) => {
+  const { requests } = await fixture(page, {
+    actions: { "org-a": { ...admin, "workspace.create": true, "worker.hostname.read": true } },
+  });
+  for (const [query, resource] of [
+    ["workers", "workers"],
+    ["buckets", "buckets"],
+    ["hyperdrive", "hyperdrive"],
+    ["domains", "domains"],
+    ["workers&workers_tab=hostnames", "domains"],
+  ]) {
+    await page.goto(origin + "/?workspace=org-a&page=" + query);
+    await expect(page.getByRole("link", { name: "创建工作空间" })).toBeVisible();
+    expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+      page: "workspaces", workspace: "org-a", workspace_resource: resource,
+    });
+  }
+  expect(requests.filter((path) => /\/(workers|buckets|domains|hyperdrive\/configs)$/.test(path))).toEqual([]);
+});
+
+test("a new user arriving through a resource link can create an organization first", async ({ page }) => {
+  await fixture(page, { orgs: [] });
+  for (const destination of ["workspaces", "workers", "buckets"]) {
+    await page.goto(origin + "/?page=" + destination);
+    await expect(page.getByRole("button", { name: "创建组织", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "创建工作空间" })).toHaveCount(0);
+  }
 });

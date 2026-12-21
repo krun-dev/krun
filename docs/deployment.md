@@ -97,10 +97,10 @@ API、健康检查和 Runtime 请求继续由原入口处理。CLI 安装脚本�
 静态内容由 OSS/CDN 直接提供时，在静态请求到达 OSS 之前由入口网关执行跳转规则。
 
 使用更新后的 YAML 重启控制面。从已列出的出口网络运行下列命令，将示例域名替换为实际入口。
-预期返回 302，且 `Location` 为目标域名下的 `/?page=workers`。从其他网络执行时，预期返回正常控制台响应。
+预期返回 302，且 `Location` 为目标域名下的 `/?page=workspaces&workspace_resource=workers`。从其他网络执行时，预期返回正常控制台响应。
 
 ```bash
-curl -sSI 'https://console.example.com/?page=workers'
+curl -sSI 'https://console.example.com/?page=workspaces&workspace_resource=workers'
 ```
 
 已发布 CLI 制品时，从同一网络执行 `krun upgrade --check --endpoint https://console.example.com`，

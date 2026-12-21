@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ArrowRight, Boxes } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { errorMessage, t } from "@/lib/i18n";
 import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-resources";
 
 export default function WorkspacesPage({
+  noOrganization,
   organizationID,
   organizationName,
   organizationReference,
@@ -16,6 +17,7 @@ export default function WorkspacesPage({
   account,
   canCreate,
 }: {
+  noOrganization: ReactNode;
   organizationID?: string;
   organizationName?: string;
   organizationReference: string;
@@ -78,6 +80,9 @@ export default function WorkspacesPage({
     }
   }
 
+  if (catalogLoaded && !error && !organizationID && !workspaces.length && !account && !invitation) {
+    return noOrganization;
+  }
   return (
     <>
       {!account && (

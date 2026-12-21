@@ -90,3 +90,32 @@ export function workspaceHref(
   if (resource) params.set("workspace_resource", resource);
   return `/?${params}`;
 }
+
+// Upgrade bookmarks before the router or login form reads the destination.
+// A Worker or bucket without an account can still belong directly to an organization.
+export function normalizeResourceLocation() {
+  const url = new URL(location.href);
+  const params = url.searchParams;
+  if (params.get("view") === "system") return;
+  const page = params.get("page");
+  let resource = workspaceResources.find(({ id }) => id === page)?.id;
+  if (
+    resource === "workers" &&
+    params.get("workers_tab") === "hostnames" &&
+    !params.get("worker")
+  ) {
+    resource = "domains";
+  }
+  if (!resource) return;
+  const detail =
+    resource === "workers"
+      ? params.get("worker")
+      : resource === "buckets"
+        ? params.get("bucket")
+        : null;
+  if (detail && !params.get("account")) return;
+  params.set("page", "workspaces");
+  params.set("workspace_resource", resource);
+  params.delete("workers_tab");
+  history.replaceState(null, "", url);
+}

@@ -3,7 +3,7 @@ title: Workers 观测
 description: 在 Worker 详情的「可观测」中按环境和时间查看指标、业务日志和异常。
 ---
 
-在[控制台的 Workers 列表](/?page=workers)打开你有权查看的 Worker，选择环境，再点「可观测」①。默认显示「指标」。点击「日志」②可以查看同一个 Worker、环境和时间范围内的业务日志。
+在[控制台的 Workers 列表](/?page=workspaces&workspace_resource=workers)打开你有权查看的 Worker，选择环境，再点「可观测」①。默认显示「指标」。点击「日志」②可以查看同一个 Worker、环境和时间范围内的业务日志。
 
 [![① 可观测入口，② 日志页签，③ 时间范围，④ 日志滚动区](/docs/screenshots/workers-observability/worker-logs-console.png)](/docs/screenshots/workers-observability/worker-logs-console.png)
 

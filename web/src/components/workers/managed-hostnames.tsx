@@ -360,12 +360,10 @@ export function ManagedHostnames({
   base,
   resourceID,
   creation,
-  allowCreate = true,
 }: {
   base: string;
   resourceID?: string;
   creation?: { workspaceName: string; close: () => void };
-  allowCreate?: boolean;
 }) {
   const path = base + "/domains";
   const [catalog, setCatalog] = useState<Catalog>();
@@ -389,9 +387,7 @@ export function ManagedHostnames({
     setRevision((value) => value + 1);
   }
 
-  const visible = resourceID
-    ? catalog?.items.filter(({ host }) => host === resourceID)
-    : catalog?.items;
+  const item = catalog?.items.find(({ host }) => host === resourceID);
 
   return (
     <>
@@ -401,15 +397,6 @@ export function ManagedHostnames({
       />
       <Card className="py-0 shadow-none">
         <CardContent className="grid gap-4 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <h2 className="font-semibold">{t("应用域名列表")}</h2>
-            {allowCreate && !resourceID && catalog?.can_manage && catalog.suffixes.length > 0 ? (
-              <Button onClick={() => setEditor("new")}>
-                <Plus size={16} />
-                {t("申请域名")}
-              </Button>
-            ) : null}
-          </div>
           {notice ? (
             <p
               role="status"
@@ -434,22 +421,14 @@ export function ManagedHostnames({
             </div>
           ) : !catalog ? (
             <Loading />
-          ) : !visible?.length ? (
-            <p className="text-sm text-muted-foreground">
-              {resourceID
-                ? t("资源不存在或无权访问。")
-                : catalog.suffixes.length
-                  ? t("还没有应用域名。")
-                  : t("平台尚未开放可申请的域名后缀。")}
-            </p>
+          ) : creation ? null : !item ? (
+            <p className="text-sm text-muted-foreground">{t("资源不存在或无权访问。")}</p>
           ) : (
-            visible.map((item) => (
-              <HostnameCard
-                key={item.host}
-                item={item}
-                edit={catalog.can_manage ? () => setEditor(item) : undefined}
-              />
-            ))
+            <HostnameCard
+              key={item.host}
+              item={item}
+              edit={catalog.can_manage ? () => setEditor(item) : undefined}
+            />
           )}
         </CardContent>
         {editor &&

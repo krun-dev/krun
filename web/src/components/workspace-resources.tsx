@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listHyperdrive } from "@/lib/cloudflare";
@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, Loading, PageHeader, SelectField } from "./common";
+import { EmptyWorkspace } from "./empty-workspace";
 import { BucketsPage } from "./buckets";
 import HyperdrivePage from "./hyperdrive";
 import { DataTable, ErrorState, useData } from "./management";
@@ -97,6 +98,7 @@ async function listResources(
 }
 
 export default function WorkspaceResourcesPage({
+  noOrganization,
   resource,
   filter,
   onFilterChange,
@@ -106,6 +108,7 @@ export default function WorkspaceResourcesPage({
   notify,
   refresh,
 }: {
+  noOrganization: ReactNode;
   resource: WorkspaceResource;
   filter: string;
   onFilterChange: (workspaceID: string) => void;
@@ -150,6 +153,7 @@ export default function WorkspaceResourcesPage({
 
   if (catalog.error) return <ErrorState error={catalog.error} />;
   if (!catalog.data) return <Loading />;
+  if (!organizationID && !workspaces.length && !id && !creating && !filter) return noOrganization;
   if (filter && !selected && !id && !creating) {
     return (
       <Empty
@@ -371,20 +375,9 @@ function ResourceList({
         }
       />
       {!workspaces.length ? (
-        <Empty
-          title={t("当前没有可用的工作空间")}
-          description={
-            canCreateWorkspace
-              ? t("创建资源前，请先创建工作空间。")
-              : t("请联系组织管理员创建工作空间并授予访问权限。")
-          }
-          action={
-            canCreateWorkspace ? (
-              <Button asChild>
-                <a href={workspaceHref(organizationReference)}>{t("创建工作空间")}</a>
-              </Button>
-            ) : undefined
-          }
+        <EmptyWorkspace
+          organizationReference={organizationReference}
+          canCreateWorkspace={canCreateWorkspace}
         />
       ) : (
         <>
@@ -551,8 +544,8 @@ function ResourceDetail({
   );
   const actions = permissions.data?.actions;
   const close = () => location.replace(listHref);
-  const creation = creating ? { workspaceName: workspace.name, close } : undefined;
-  const detail = creating ? undefined : { id, back: close };
+  const creation = { workspaceName: workspace.name, close };
+  const detail = { id, back: close };
   const error = permissions.error || domainCatalog.error;
   return (
     <>
@@ -579,10 +572,9 @@ function ResourceDetail({
       ) : creating ? (
         !canCreateResource(resource, actions, domainCatalog.data || undefined) ? (
           <Empty title={t("此工作空间无法创建该资源。")} />
-        ) : resource.id === "workers" && creation ? (
+        ) : resource.id === "workers" ? (
           <WorkersPage
             base={base}
-            workspaceID={workspace.workspace_id}
             creation={{ ...creation, openWorker: onCreated }}
             canCreate
             domainCatalogHref={domainCatalogHref}
@@ -592,7 +584,6 @@ function ResourceDetail({
           <BucketsPage
             base={base}
             creation={creation}
-            canCreate
             canUpdate={false}
             canWrite={false}
             canDelete={false}
@@ -616,7 +607,6 @@ function ResourceDetail({
       ) : resource.id === "workers" ? (
         <WorkersPage
           base={base}
-          workspaceID={workspace.workspace_id}
           detail={detail}
           canCreate={actions["worker.create"] === true}
           domainCatalogHref={domainCatalogHref}
@@ -626,7 +616,6 @@ function ResourceDetail({
         <BucketsPage
           base={base}
           detail={detail}
-          canCreate={false}
           canUpdate={actions["storage.bucket.update"] === true}
           canWrite={actions["storage.object.write"] === true}
           canDelete={actions["storage.object.delete"] === true}

@@ -67,6 +67,10 @@ func TestCLIRepositoryAuthorizeOpensProviderAndBindsCallback(t *testing.T) {
 			if err := kruncli.Run(t.Context(), args, strings.NewReader(""), io.Discard, &diagnostics); err != nil {
 				t.Fatal(err)
 			}
+			if !strings.Contains(diagnostics.String(), "repository list --org org-a --provider "+tc.id) ||
+				!strings.Contains(diagnostics.String(), "krun workspace list") {
+				t.Fatal("missing repository or workspace guidance")
+			}
 			fields := strings.Fields(diagnostics.String())
 			if len(fields) < 2 || fields[0] != "Open" {
 				t.Fatalf("missing authorization link: %s", &diagnostics)
