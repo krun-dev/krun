@@ -28,7 +28,7 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 	pool := &s.Config.Workers.RuntimePools[0]
 	pool.PrivateEgress = "direct"
 	ctx := t.Context()
-	configs := cfPrefix + "/accounts/org-a/hyperdrive/configs"
+	configs := cfPrefix + "/accounts/" + workerTestWS + "/hyperdrive/configs"
 	response := request(s, http.MethodPost, configs, "krun_cli_admin", `{
 		"name":"orders",
 		"origin":{"scheme":"postgresql","host":"orders.example.test","port":5432,"database":"orders","user":"app","password":"fixture-origin-password"}
@@ -51,7 +51,7 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 		t.Fatal("a different organization can read the configuration")
 	}
 
-	native := "/api/v1/orgs/org-a/workers/svc-a"
+	native := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers/svc-a"
 	environments := request(s, http.MethodGet, native+"/environments", "krun_cli_admin", "")
 	var environmentList struct {
 		Items []struct {
@@ -91,7 +91,7 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 		t.Fatalf("Wrangler binding metadata was not parsed: %v", err)
 	}
 	version := WorkerVersion{
-		ID: "rel-hyperdrive", Organization: "org-a", Worker: "svc-a", Environment: "production",
+		ID: "rel-hyperdrive", Organization: workerTestWS, Worker: "svc-a", Environment: "production",
 		Artifact: "art-hyperdrive", ArchiveDigest: "archive", ModuleDigest: "module",
 		Created: now(), HyperdriveBindings: map[string]string{"DB": id, "DB_ALIAS": id},
 	}

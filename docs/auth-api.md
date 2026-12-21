@@ -163,8 +163,9 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | POST /orgs/:org/api-keys、/system/api-keys | S | 当前用户所有；所有用户支持组织 / 跨工作空间 Key，始终受当前用户权限约束 |
 | GET /orgs/:org/api-keys、/system/api-keys | S K | 逐 Key apiKey.read 后过滤 |
 | GET/PATCH/DELETE /api-keys/:key | GET/DELETE S K，PATCH S | 读取、策略更新、撤销；更新验证选择器、动作兼容性与 Owner 状态，运行时取权限交集 |
-| GET/POST /orgs/:org/workers | S K | list/create，对列表逐资源 read 检查 |
-| GET/PATCH /orgs/:org/workers/:resource | S K | read/update，路径组织与实际归属一致 |
+| GET /orgs/:org/workers | S K | 无工作空间的 Worker 不可见。直接 POST 创建返回 403 WORKSPACE_REQUIRED |
+| GET/POST /orgs/:org/workspaces/:workspace/workers | S K | 列出或创建该工作空间的 Worker |
+| GET/PATCH /orgs/:org/workspaces/:workspace/workers/:resource | S K | read/update，路径组织与实际归属一致 |
 | DELETE /cloudflare/client/v4/accounts/:account/workers/workers/:id | S K | worker.delete，校验账户及工作区归属 |
 | GET/POST /orgs/:org/models | S K | 模型目录元数据 list/create，对列表逐资源 read 检查 |
 | GET/PATCH/DELETE /orgs/:org/models/:resource | S K | 模型目录元数据 read/update/delete；路径组织与实际归属一致 |

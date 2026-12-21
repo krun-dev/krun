@@ -30,10 +30,17 @@ func fixture() (*State, User, User) {
 	st.Assignments["viewer"] = Assignment{ID: "viewer", SubjectKind: "user", SubjectID: viewer.ID, Role: "viewer", ScopeKind: "organization", ScopeID: "org-a"}
 	st.Resources["svc-a"] = Resource{ID: "svc-a", Kind: "worker", Organization: "org-a", Locator: "svc-a", Name: "A", Revision: 1}
 	st.Resources["svc-b"] = Resource{ID: "svc-b", Kind: "worker", Organization: "org-b", Locator: "svc-b", Name: "B", Revision: 1}
+	st.Resources["model-a"] = Resource{ID: "model-a", Kind: "model", Organization: "org-a", Locator: "model-a", Name: "A", Revision: 1}
+	st.Resources["model-b"] = Resource{ID: "model-b", Kind: "model", Organization: "org-b", Locator: "model-b", Name: "B", Revision: 1}
 	return st, admin, viewer
 }
 
 func testServer(t *testing.T) (*Server, *Store) {
+	t.Helper()
+	return serverWithFixture(t, nil)
+}
+
+func serverWithFixture(t *testing.T, prepare func(*State)) (*Server, *Store) {
 	t.Helper()
 	store := postgresTestStore(t)
 	c := appconfig.Config{DB: "postgres://test-only/krun_test", Development: true, PublicURL: "http://127.0.0.1:8080", Providers: []appconfig.ProviderConfig{{ID: "local", Source: "local", Type: "dev", Registration: "jit"}}}
@@ -42,6 +49,9 @@ func testServer(t *testing.T) (*Server, *Store) {
 		t.Fatal(e)
 	}
 	st, admin, viewer := fixture()
+	if prepare != nil {
+		prepare(st)
+	}
 	st.Bootstrapped = true
 	ctx := context.Background()
 	if e = store.Update(ctx, PartitionIAM, func(state *State) error {
@@ -94,7 +104,7 @@ func TestAPIValidationAndLastAdmin(t *testing.T) {
 
 func TestAPIKeyLifecycleAndImmediateUserRevocation(t *testing.T) {
 	s, store := testServer(t)
-	raw := `{"name":"test","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.read"],"resource":{"organization_id":"org-a","kind":"worker","ids":["svc-a"]},"conditions":{}}]}}`
+	raw := `{"name":"test","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["model.read"],"resource":{"organization_id":"org-a","kind":"model","ids":["model-a"]},"conditions":{}}]}}`
 	w := request(s, "POST", "/api/v1/orgs/org-a/api-keys", "krun_cli_viewer", raw)
 	if w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
@@ -103,10 +113,10 @@ func TestAPIKeyLifecycleAndImmediateUserRevocation(t *testing.T) {
 	if e := json.Unmarshal(w.Body.Bytes(), &issued); e != nil {
 		t.Fatal(e)
 	}
-	if request(s, "GET", "/api/v1/orgs/org-a/workers/svc-a", issued.Key, "").Code != 200 {
+	if request(s, "GET", "/api/v1/orgs/org-a/models/model-a", issued.Key, "").Code != 200 {
 		t.Fatal("exact key cannot read")
 	}
-	if request(s, "GET", "/api/v1/orgs/org-b/workers/svc-b", issued.Key, "").Code != 404 {
+	if request(s, "GET", "/api/v1/orgs/org-b/models/model-b", issued.Key, "").Code != 404 {
 		t.Fatal("key escaped organization")
 	}
 	if request(s, "POST", "/api/v1/orgs/org-a/groups", issued.Key, `{"name":"x"}`).Code != 403 {
@@ -117,7 +127,7 @@ func TestAPIKeyLifecycleAndImmediateUserRevocation(t *testing.T) {
 		t.Fatal("secret leaked in metadata")
 	}
 	_ = store.Update(context.Background(), PartitionAll, func(st *State) error { delete(st.Assignments, "viewer"); return nil })
-	if request(s, "GET", "/api/v1/orgs/org-a/workers/svc-a", issued.Key, "").Code != 404 {
+	if request(s, "GET", "/api/v1/orgs/org-a/models/model-a", issued.Key, "").Code != 404 {
 		t.Fatal("removed role remained active")
 	}
 	_ = store.Update(context.Background(), PartitionAll, func(st *State) error { k := st.Keys[issued.ID]; k.Revoked = true; st.Keys[k.ID] = k; return nil })

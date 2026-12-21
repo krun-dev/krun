@@ -45,14 +45,15 @@ krun 优先检查 Wrangler 配置，其次识别静态产物。ZIP 可以直接�
 
 先[安装 krun CLI](/docs/guides/krun-cli.html#安装)，[配置控制台地址](/docs/guides/krun-cli.html#配置-endpoint)并[登录](/docs/guides/krun-cli.html#登录和退出)。CI 使用 [API Key 登录](/docs/guides/krun-cli.html#自动化与非交互登录)。按 [API Key 策略示例](/docs/guides/krun-cli.html#管理-api-key)将权限限定到目标 Worker，并授予 `worker.read`、`build.start`、`worker.version.read` 和 `worker.publish`。
 
-把 `ORG_ID` 换成 `krun org list` 返回的组织 ID，把 `WORKER_ID` 换成 `krun workers list --org "$ORG_ID"` 返回的 Worker ID。以下两条命令按本地内容任选一条，并将 `./dist` 或 `./worker.zip` 换成实际路径。
+把 `ORG_ID` 换成 `krun org list` 返回的组织 ID，把 `WORKSPACE_ID` 换成 `krun workspace list` 返回的工作空间 ID，把 `WORKER_ID` 换成 `krun workers list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 返回的 Worker ID。以下两条命令按本地内容任选一条，并将 `./dist` 或 `./worker.zip` 换成实际路径。
 
 ```sh
 ORG_ID=replace-with-organization-id
+WORKSPACE_ID=replace-with-workspace-id
 WORKER_ID=replace-with-worker-id
 
-krun deploy --org "$ORG_ID" --worker "$WORKER_ID" --env production --path ./dist
-krun deploy --org "$ORG_ID" --worker "$WORKER_ID" --env production --path ./worker.zip
+krun deploy --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --path ./dist
+krun deploy --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --path ./worker.zip
 ```
 
 CLI 等待构建成功并提交发布，默认继续等待运行时确认。使用 `--wait=false` 可在提交后返回。ZIP 包含多个项目时，可以加 `--project-root repo/apps/site`。构建失败时，用命令输出的 Build ID 查看日志。[构建并部署 Worker](/docs/guides/krun-cli.html#构建并部署-worker)

@@ -37,7 +37,9 @@ test("UI publishes a saved version at a fractional percentage on the real runtim
   const org = await api(context, "/api/v1/orgs", "POST", {
     name: "Gradual console " + run,
   });
-  const orgBase = "/api/v1/orgs/" + org.id;
+  const organization = "/api/v1/orgs/" + org.id;
+  const { workspace_id: account } = await api(context, organization + "/workspaces", "POST", { name: "Worker " + run });
+  const orgBase = organization + "/workspaces/" + account;
   const worker = await api(context, orgBase + "/workers", "POST", { name: "canary-" + run });
   const workerBase = orgBase + "/workers/" + worker.id;
   const environment = workerBase + "/environments/production";
@@ -69,7 +71,7 @@ test("UI publishes a saved version at a fractional percentage on the real runtim
     tag: "fractional-" + run,
     idempotency_key: randomUUID(),
   });
-  await page.goto("/?page=workers&workspace=" + org.id + "&worker=" + worker.id);
+  await page.goto("/?page=workspaces&workspace_resource=workers&workspace=" + org.id + "&account=" + account + "&resource=" + worker.id);
   await page.getByRole("tab", { name: "版本与流量", exact: true }).click();
   await page
     .getByLabel("版本 " + candidate.id, { exact: true })

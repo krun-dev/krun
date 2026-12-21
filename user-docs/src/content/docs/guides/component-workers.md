@@ -73,8 +73,8 @@ export default {
 指定版本不存在或无权限时不会回退到默认版本。
 
 ```bash
-krun deployments propagation --org TEAM --worker WORKER --env production
-krun deployments propagation --org TEAM --worker WORKER --env production --wait --timeout 2m
+krun deployments propagation --org TEAM --workspace WORKSPACE_ID --worker WORKER --env production
+krun deployments propagation --org TEAM --workspace WORKSPACE_ID --worker WORKER --env production --wait --timeout 2m
 ```
 
 ## 命名配置版本
@@ -101,10 +101,10 @@ Secret 引用一起保存；保存不会改变当前运行。
 
 [![② 输入 Worker ID 确认删除](/docs/screenshots/worker-delete/02-confirm.png)](/docs/screenshots/worker-delete/02-confirm.png)
 
-也可以使用 krun CLI。先登录并选择组织，或在命令中指定组织；将 `ORG_ID`、`WORKER_ID` 替换为实际 ID（可通过 `krun org list` 和 `krun workers list --org ORG_ID` 查询）：
+也可以使用 krun CLI。先登录并选择组织，或在命令中指定组织；将 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID` 替换为实际 ID（可通过 `krun org list`、`krun workspace list` 和 `krun workers list --org ORG_ID --workspace WORKSPACE_ID` 查询）：
 
 ```sh
-krun workers delete --org ORG_ID --id WORKER_ID
+krun workers delete --org ORG_ID --workspace WORKSPACE_ID --id WORKER_ID
 ```
 
-CLI 命令直接执行删除，不会要求输入二次确认。删除后运行 `krun workers get --org ORG_ID --id WORKER_ID`，预期资源不存在。后台异步清理该 Worker 的构建 Job、Pod 和输入 Secret；共享的运行池、Service 和 HTTPRoute 不随单个 Worker 删除。
+CLI 命令直接执行删除，不会要求输入二次确认。删除后运行 `krun workers get --org ORG_ID --workspace WORKSPACE_ID --id WORKER_ID`，预期资源不存在。后台异步清理该 Worker 的构建 Job、Pod 和输入 Secret；共享的运行池、Service 和 HTTPRoute 不随单个 Worker 删除。

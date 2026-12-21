@@ -27,7 +27,7 @@ func TestConfigurationVersionsSaveCopyAndPublishWithCloudflareAPI(t *testing.T) 
 	server, store, cfBase := cfTestServer(t)
 	original := seedPublishedWorker(t, store)
 	enableWorkerSecrets(server.Config.Workers)
-	base := "/api/v1/orgs/org-a/workers/svc-a"
+	base := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers/svc-a"
 	path := base + "/environments/production/configurations"
 	payload := `{"name":"XXX 测试","message":"测试支付重试","expected_configuration_revision":1,"variables":{"PLAIN":"candidate","JSON":{"count":2}},"secrets":{"API_TOKEN":"configuration-only-fixture"},"idempotency_key":"save-config"}`
 	var configuration domain.WorkerConfiguration
@@ -89,7 +89,7 @@ func TestConfigurationVersionsSaveCopyAndPublishWithCloudflareAPI(t *testing.T) 
 	}
 	// The existing Cloudflare Previews Base contract remains independent of
 	// the configuration library and production drafts.
-	previewBase := cfPrefix + "/accounts/org-a/workers/workers/fixture"
+	previewBase := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/fixture"
 	configurationRequest(t, server, "PATCH", previewBase, `{"previews_base_config":{"env":{"LABEL":{"type":"plain_text","text":"cf-preview-default"}}}}`, 200, nil)
 	configurationRequest(t, server, "POST", previewBase+"/previews", `{"name":"cf-preview"}`, 200, nil)
 	var snapshot domain.WorkerConfiguration
@@ -138,8 +138,8 @@ func TestConfigurationVersionCanBeSavedBeforeCodeAndRemovedWithPreview(t *testin
 	path := base + "/environments/fix-demo/configurations"
 	var c domain.WorkerConfiguration
 	configurationRequest(t, server, "POST", path, `{"name":"首次部署配置","expected_configuration_revision":1,"variables":{"TEXT":"before-build"},"idempotency_key":"before-code"}`, 201, &c)
-	configurationRequest(t, server, "DELETE", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews/fix-demo", "", 200, nil)
-	configurationRequest(t, server, "POST", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews", `{"name":"fix-demo"}`, 200, nil)
+	configurationRequest(t, server, "DELETE", cfPrefix+"/accounts/"+workerTestWS+"/workers/workers/svc-a/previews/fix-demo", "", 200, nil)
+	configurationRequest(t, server, "POST", cfPrefix+"/accounts/"+workerTestWS+"/workers/workers/svc-a/previews", `{"name":"fix-demo"}`, 200, nil)
 	var result struct {
 		Items []domain.WorkerConfiguration `json:"items"`
 	}

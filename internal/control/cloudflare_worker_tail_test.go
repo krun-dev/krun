@@ -27,7 +27,7 @@ func TestCloudflareWorkerTail(t *testing.T) {
 	s, _, _ := workerTestServer(t)
 	closed := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := `component:="worker-business" AND organization:="org-a" AND worker:="svc-a" AND environment:="production"`
+		start := `component:="worker-business" AND organization:="` + workerTestWS + `" AND worker:="svc-a" AND environment:="production"`
 		if r.Method != http.MethodPost || r.URL.Path != "/select/logsql/tail" || !strings.HasPrefix(r.FormValue("query"), start) {
 			t.Errorf("unexpected VictoriaLogs request: %s %s %v", r.Method, r.URL, r.Form)
 		}
@@ -42,14 +42,14 @@ func TestCloudflareWorkerTail(t *testing.T) {
 	defer server.Close()
 	s.Config.PublicURL = server.URL
 
-	path := cfPrefix + "/accounts/org-a/workers/scripts/svc-a/tails"
+	path := cfPrefix + "/accounts/" + workerTestWS + "/workers/scripts/svc-a/tails"
 	body := `{"filters":[]}`
 	for _, tc := range []struct {
 		path, token, body string
 		status            int
 	}{
 		{path, "", body, 401},
-		{strings.Replace(path, "org-a", "org-b", 1), "krun_cli_viewer", body, 404},
+		{strings.Replace(path, workerTestWS, "org-b", 1), "krun_cli_viewer", body, 404},
 		{path, "krun_cli_viewer", `{"filters":[{"search":"boom"}]}`, 422},
 	} {
 		response := request(s, http.MethodPost, tc.path, tc.token, tc.body)

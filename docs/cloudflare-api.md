@@ -5,7 +5,7 @@
 入口为同源 `/api/v1/cloudflare/client/v4`。使用 krun API Key 或 OAuth Token。
 新资源的 `account_id` 使用 krun Workspace ID。Script 名使用 Worker 定位符。先用
 `krun workspace list` 查看 `workspace_id`，然后设为 `CLOUDFLARE_ACCOUNT_ID`。
-控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。存量组织级资源仍可通过其原来的组织 ID 或短名定位。
+控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。所有 Worker 操作都需要工作空间。组织级旧 Worker 不能继续读取、上传或发布。使用组织 ID 或短名创建新 Worker（包括 Wrangler 首次上传时隐式创建）会返回 HTTP 403。
 
 ## 客户端迁移
 

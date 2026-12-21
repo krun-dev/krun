@@ -100,18 +100,9 @@ if (!loginUser.system_admin) {
 }
 csrf = (await api("/api/auth/csrf", "POST", undefined, true)).csrf_token;
 const credential = await api(
-  "/api/v1/system/api-keys",
+  "/api/v1/me/api-keys",
   "POST",
-  {
-    name: "CF protocol verification",
-    expires_in: 3600,
-    policy: {
-      schema_version: 1,
-      statements: [
-        { effect: "allow", actions: ["*"], resource: { kind: "*", all_in_system: true } },
-      ],
-    },
-  },
+  { name: "CF protocol verification", expires_in: 3600 },
   true,
   201,
 );
@@ -126,11 +117,19 @@ const org = await api(
 );
 assert.equal(org.short_name, "cf-locator-" + locatorSuffix);
 const script = "tu-pian-chu-li-" + locatorSuffix;
-const orgNative = "/api/v1/orgs/" + org.short_name;
-const native = orgNative + "/workers/" + script;
-const nativeWorker = await api(orgNative + "/workers", "POST", { name: script }, false, 201);
+const orgPath = "/api/v1/orgs/" + org.short_name;
+const { workspace_id: workspace } = await api(
+  orgPath + "/workspaces",
+  "POST",
+  { name: script },
+  true,
+  201,
+);
+const scope = orgPath + "/workspaces/" + workspace;
+const native = scope + "/workers/" + script;
+const nativeWorker = await api(scope + "/workers", "POST", { name: script }, false, 201);
 assert.equal(nativeWorker.locator, script);
-const cf = "/api/v1/cloudflare/client/v4/accounts/" + org.id;
+const cf = "/api/v1/cloudflare/client/v4/accounts/" + workspace;
 const scriptPath = cf + "/workers/scripts/" + script;
 const deploymentPath = scriptPath + "/deployments";
 const workerPath = cf + "/workers/workers/" + script;
@@ -164,7 +163,7 @@ function code(marker) {
   );
 }
 let commandCount = 0;
-async function wrangler(args, input = "", account = org.short_name) {
+async function wrangler(args, input = "", account = workspace) {
   const env = {
     ...process.env,
     CI: "true",
@@ -221,7 +220,7 @@ let firstVersion;
 let secondVersion;
 await check("official Wrangler deploy uploads modules and publishes production", async () => {
   code("first");
-  const output = await wrangler(["deploy"], "", org.id);
+  const output = await wrangler(["deploy"]);
   const details = (await api(workerPath)).result;
   assert.equal(details.tag, nativeWorker.id);
   await invoke("production", { marker: "first", label: "production" });
@@ -230,13 +229,12 @@ await check("official Wrangler deploy uploads modules and publishes production",
   assert(output.includes("Current Version ID: " + firstVersion));
 });
 await check(
-  "official Wrangler deploy by organization short name updates the same native Worker",
+  "official Wrangler deploy updates the same workspace Worker identified by native short name",
   async () => {
     const first = firstVersion;
     code("short-name");
-    const output = await wrangler(["deploy"], "", org.short_name);
-    const alias = "/api/v1/cloudflare/client/v4/accounts/" + org.short_name;
-    const details = (await api(alias + "/workers/workers/" + script)).result;
+    const output = await wrangler(["deploy"]);
+    const details = (await api(workerPath)).result;
     assert.equal(details.tag, nativeWorker.id);
     assert.equal((await api(native)).id, nativeWorker.id);
     const versions = (await api(scriptPath + "/versions")).result.items;
@@ -630,7 +628,7 @@ await check("official Wrangler deploy supports an assets-only Worker", async () 
   );
   await wrangler(["deploy"]);
   const details = (await api(cf + "/workers/workers/" + other)).result;
-  const base = "/api/v1/orgs/" + org.id + "/workers/" + details.tag;
+  const base = "/api/v1/orgs/" + org.id + "/workspaces/" + workspace + "/workers/" + details.tag;
   await assertEventually(async () => {
     const gateway = await workerGateway(base, "production", "internal", gatewayOrigin);
     const r = await gatewayRequest(gateway, "/");
@@ -1008,7 +1006,7 @@ await check("only authorized production overrides reach a zero-weight candidate"
   const unauthenticated = await gatewayRequest(gradualGateway, "/version", override);
   assert.equal(unauthenticated.status, 403);
   const reader = await api(
-    orgNative + "/api-keys",
+    scope + "/api-keys",
     "POST",
     {
       name: "Gradual read only",
@@ -1019,7 +1017,7 @@ await check("only authorized production overrides reach a zero-weight candidate"
           {
             effect: "allow",
             actions: ["worker.read", "worker.version.read"],
-            resource: { kind: "worker", organization_id: org.id, ids: [nativeWorker.id] },
+            resource: { kind: "worker", ids: [nativeWorker.id] },
           },
         ],
       },
@@ -1220,9 +1218,9 @@ await check(
     const publicOrigin = process.env.KRUN_CF_E2E_PUBLIC_GATEWAY_ORIGIN;
     assert(publicOrigin, "Expose workers-public Gateway for response-cache verification");
     const name = "cf-cache-" + locatorSuffix;
-    const worker = orgNative + "/workers/" + name;
+    const worker = scope + "/workers/" + name;
     const endpoint = cf + "/workers/scripts/" + name;
-    const resource = await api(orgNative + "/workers", "POST", { name }, false, 201);
+    const resource = await api(scope + "/workers", "POST", { name }, false, 201);
     assert.equal(resource.locator, name);
     await api(worker + "/network-profile", "PUT", {
       network_profile: "external-service",
@@ -1337,17 +1335,11 @@ await check(
   async () => {
     const targetName = "cf-isolated-" + locatorSuffix;
     const callerName = "cf-caller-" + locatorSuffix;
-    const targetWorker = orgNative + "/workers/" + targetName;
-    const callerWorker = orgNative + "/workers/" + callerName;
+    const targetWorker = scope + "/workers/" + targetName;
+    const callerWorker = scope + "/workers/" + callerName;
     const targetScript = cf + "/workers/scripts/" + targetName;
     const callerScript = cf + "/workers/scripts/" + callerName;
-    const targetResource = await api(
-      orgNative + "/workers",
-      "POST",
-      { name: targetName },
-      false,
-      201,
-    );
+    const targetResource = await api(scope + "/workers", "POST", { name: targetName }, false, 201);
     await api(targetWorker + "/network-profile", "PUT", {
       network_profile: "isolated-service",
       expected_revision: 0,
@@ -1434,7 +1426,7 @@ await check(
 `,
       );
       const callerResource = await api(
-        orgNative + "/workers",
+        scope + "/workers",
         "POST",
         { name: callerName },
         false,
@@ -1491,32 +1483,12 @@ await check(
           FIXED_LOCAL: { service: script, version_id: gradualVersions[1] },
         },
       });
+      // Workspace machine keys cannot grant worker.invoke. Use a disposable
+      // personal key to verify revocation of a binding from its original grantor.
       bindingGrant = await api(
-        orgNative + "/api-keys",
+        "/api/v1/me/api-keys",
         "POST",
-        {
-          name: "Delegated service binding",
-          expires_in: 3600,
-          policy: {
-            schema_version: 1,
-            statements: [
-              {
-                effect: "allow",
-                actions: ["worker.read", "worker.publish"],
-                resource: { kind: "worker", organization_id: org.id, ids: [callerResource.id] },
-              },
-              {
-                effect: "allow",
-                actions: ["worker.invoke"],
-                resource: {
-                  kind: "worker",
-                  organization_id: org.id,
-                  ids: [targetResource.id, nativeWorker.id],
-                },
-              },
-            ],
-          },
-        },
+        { name: "Delegated service binding", expires_in: 3600 },
         true,
         201,
       );
@@ -1562,7 +1534,7 @@ await check(
         }),
       );
 
-      await api("/api/v1/api-keys/" + bindingGrant.id, "DELETE", undefined, true, 204);
+      await api("/api/v1/me/api-keys/" + bindingGrant.id, "DELETE", undefined, true, 204);
       bindingGrant = undefined;
       const revokedBinding = await callerBinding(gateway, "/fixed", "service-fixed");
       assert.equal(revokedBinding.status, 403, "revoked grant remained callable");
@@ -1577,7 +1549,7 @@ await check(
       assert([403, 404].includes(revoked.status), "deleted target remained callable");
     } finally {
       if (bindingGrant) {
-        await api("/api/v1/api-keys/" + bindingGrant.id, "DELETE", undefined, true, 204);
+        await api("/api/v1/me/api-keys/" + bindingGrant.id, "DELETE", undefined, true, 204);
       }
       await api(callerScript, "DELETE");
       if (!targetDeleted) {
@@ -1619,7 +1591,7 @@ await check("deleting a Worker by ID retires its name and identity", async () =>
   await api(endpoint, "GET", undefined, false, 404);
   await api(workersPath, "POST", { name: replacement }, false, 409);
   await api(workersPath + "/" + id, "GET", undefined, false, 404);
-  await api(orgNative + "/workers/" + id, "GET", undefined, false, 404);
+  await api(scope + "/workers/" + id, "GET", undefined, false, 404);
 });
 gatewayAgent.destroy();
 console.log("CF WRANGLER E2E PASSED " + results.length + " cases");

@@ -82,7 +82,7 @@ Access Token、Refresh Token 和到期时间保存在控制面的私有凭据表
 5. Kubernetes Job 根据唯一锁文件执行 frozen install，并由固定 Wrangler dry-run 构建已经配置好的 Workers 项目。安装和 custom build 在无上传凭据的 init container 中执行；可信 packer 在单独主容器校验输出、生成 `workerd-bundle-v2` 并上传。Job 不接收 Git 平台凭据或 S3 长期凭据。
 6. 选历史制品发布到生产环境（`production`）或该 Worker 已创建的预览环境，沿用候选验证 → Version 提交 → 副本确认流程。
 
-`GET /api/v1/orgs/{org}/workers` 返回按用户环境权限过滤的列表；`GET /api/v1/orgs/{org}/workers/repository-providers` 返回当前组织启用的来源和当前用户的授权状态。用户在 `POST /api/v1/orgs/{org}/worker-repositories/{provider}/repositories` 中传入 `page`，按需验证授权并读取自己可用的仓库。源码上传与仓库构建是两种独立输入模式，产品页面使用仓库构建。
+`GET /api/v1/orgs/{org}/workspaces/{workspace}/workers` 返回按用户环境权限过滤的列表；`GET /api/v1/orgs/{org}/workers/repository-providers` 返回当前组织启用的来源和当前用户的授权状态。用户在 `POST /api/v1/orgs/{org}/worker-repositories/{provider}/repositories` 中传入 `page`，按需验证授权并读取自己可用的仓库。源码上传与仓库构建是两种独立输入模式，产品页面使用仓库构建。
 
 ## 当前范围与网络
 

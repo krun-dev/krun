@@ -41,15 +41,15 @@ description: 让同一个 Worker 的两个版本按百分比分担流量，验�
 
 ### krun CLI
 
-安装 krun CLI，使用浏览器登录，或在 CI 设置 `KRUN_ENDPOINT` 和 `KRUN_TOKEN`。把 `ORG_ID`、`WORKER_ID` 换成实际 ID。所需权限、API Key 策略和上传步骤见 [krun CLI 灰度指南](/docs/guides/krun-cli.html#双版本灰度)。
+安装 krun CLI，使用浏览器登录，或在 CI 设置 `KRUN_ENDPOINT` 和 `KRUN_TOKEN`。把 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID` 换成实际 ID。所需权限、API Key 策略和上传步骤见 [krun CLI 灰度指南](/docs/guides/krun-cli.html#双版本灰度)。
 
 ```sh
-krun versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --org "$ORG_ID" --worker "$WORKER_ID" --env production --yes
-krun versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --org "$ORG_ID" --worker "$WORKER_ID" --env production --yes
-krun deployments status --org "$ORG_ID" --worker "$WORKER_ID" --env production
+krun versions deploy "${STABLE_VERSION}@100%" "${CANDIDATE_VERSION}@0%" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes
+krun versions deploy "${STABLE_VERSION}@95%" "${CANDIDATE_VERSION}@5%" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes
+krun deployments status --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production
 ```
 
-晋级时执行 `versions deploy`，只传候选版本和 `@100%`。回滚时执行 `krun rollback "$STABLE_VERSION" --org "$ORG_ID" --worker "$WORKER_ID" --env production --yes`。默认等待操作进入 `available`。
+晋级时执行 `versions deploy`，只传候选版本和 `@100%`。回滚时执行 `krun rollback "$STABLE_VERSION" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --yes`。默认等待操作进入 `available`。
 
 ### Wrangler
 

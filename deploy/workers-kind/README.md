@@ -119,6 +119,7 @@ kubectl -n kgateway-system port-forward service/workers-mvp 4382:8080 --address=
 ```sh
 KRUN_TOKEN="$(node -p 'require("./deploy/workers-kind/generated/api-key.json").key')" \
   KRUN_CLI_E2E_ORG="$(node -p 'require("./deploy/workers-kind/generated/test-service.json").org')" \
+  KRUN_CLI_E2E_WORKSPACE="$(node -p 'require("./deploy/workers-kind/generated/test-service.json").workspace')" \
   KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
   KRUN_CLI_E2E_GATEWAY_ORIGIN=http://127.0.0.1:4382 \
   node deploy/workers-kind/cli.e2e.mjs

@@ -21,12 +21,26 @@ func ResolveReference(st *domain.State, kind, ref, env string) (Target, error) {
 		return Target{}, domain.NotFound()
 	}
 	parts := strings.Split(ref, "/")
+	workspace := ""
+	if len(parts) == 5 && parts[1] == "workspaces" && parts[2] != "" {
+		workspace = parts[2]
+		parts = []string{parts[0], parts[3], parts[4]}
+	}
 	if len(parts) != 3 || parts[1] != kind+"s" || parts[2] == "" {
 		return Target{}, domain.NotFound()
 	}
-	org := organizationByShortName(st, parts[0])
+	org := parts[0]
+	if _, ok := st.Organizations[org]; !ok {
+		org = organizationByShortName(st, org)
+	}
+	if org == "" {
+		return Target{}, domain.NotFound()
+	}
+	if resource, ok := st.Resources[parts[2]]; ok && resource.Organization == org && resource.Workspace == workspace && resource.Kind == kind {
+		return Resolve(st, kind, resource.ID, env)
+	}
 	for _, resource := range st.Resources {
-		if resource.Organization == org && resource.Kind == kind && resource.Locator == parts[2] {
+		if resource.Organization == org && resource.Workspace == workspace && resource.Kind == kind && resource.Locator == parts[2] {
 			return Resolve(st, kind, resource.ID, env)
 		}
 	}

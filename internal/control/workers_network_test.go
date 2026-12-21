@@ -207,7 +207,7 @@ func TestNetworkProfileApprovalAndPublishedPlacementLock(t *testing.T) {
 		s.Config.Workers = c
 		s.routes()
 		if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
-			service := s.worker(st, Target{ID: "svc-a", Organization: "org-a"})
+			service := s.worker(st, Target{ID: "svc-a", Organization: "org-a", Workspace: workerTestWS})
 			env := service.Environments[appconfig.WorkerBaseline]
 			env.Version = "version-existing"
 			service.Environments[appconfig.WorkerBaseline] = env
@@ -913,7 +913,7 @@ func TestProcessOperationValidationMembers(t *testing.T) {
 					}
 					grant := payload.Artifact.Storage
 					if grant.Endpoint != s3Server.URL || grant.Region != "us-east-1" || grant.Bucket != "artifacts" ||
-						grant.Prefix != "v1/org-a/sha256/"+code.ArchiveDigest+"/" || grant.AccessKeyID != "access" || grant.SecretAccessKey != "secret" {
+						grant.Prefix != "v1/"+workerTestWS+"/sha256/"+code.ArchiveDigest+"/" || grant.AccessKeyID != "access" || grant.SecretAccessKey != "secret" {
 						t.Error("candidate artifact read grant is incomplete or outside the artifact scope")
 					}
 					if payload.Secrets.Version != "rel-cas" || payload.Secrets.Values["API_SECRET"] != "candidate-only" || payload.Secrets.Digest == "" {
@@ -978,10 +978,10 @@ func TestProcessOperationValidationMembers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			version := WorkerVersion{ID: "rel-cas", Worker: "svc-a", Organization: "org-a", Environment: "production", Artifact: "art-cas", Profile: code.Profile, ArchiveDigest: code.ArchiveDigest, ModuleDigest: code.Digest, CompatibilityDate: code.CompatibilityDate, CompatibilityFlags: code.CompatibilityFlags, Created: now()}
-			artifact := WorkerArtifact{ID: "art-cas", Organization: "org-a", State: "finalized", Profile: code.Profile, ArchiveDigest: code.ArchiveDigest, ManifestDigest: manifest, ModuleDigest: code.Digest, CompatibilityDate: code.CompatibilityDate, CompatibilityFlags: code.CompatibilityFlags, Size: len(raw), ObjectKey: "v1/org-a/sha256/" + code.ArchiveDigest + "/bundle.tar.gz", StorageLocation: "test", Bucket: "artifacts", Created: now()}
+			version := WorkerVersion{ID: "rel-cas", Worker: "svc-a", Organization: workerTestWS, Environment: "production", Artifact: "art-cas", Profile: code.Profile, ArchiveDigest: code.ArchiveDigest, ModuleDigest: code.Digest, CompatibilityDate: code.CompatibilityDate, CompatibilityFlags: code.CompatibilityFlags, Created: now()}
+			artifact := WorkerArtifact{ID: "art-cas", Organization: workerTestWS, State: "finalized", Profile: code.Profile, ArchiveDigest: code.ArchiveDigest, ManifestDigest: manifest, ModuleDigest: code.Digest, CompatibilityDate: code.CompatibilityDate, CompatibilityFlags: code.CompatibilityFlags, Size: len(raw), ObjectKey: "v1/" + workerTestWS + "/sha256/" + code.ArchiveDigest + "/bundle.tar.gz", StorageLocation: "test", Bucket: "artifacts", Created: now()}
 			op := WorkerOperation{
-				ID: "op-cas", Kind: "publish", Worker: "svc-a", Organization: "org-a",
+				ID: "op-cas", Kind: "publish", Worker: "svc-a", Organization: workerTestWS,
 				Environment: "production", State: "validating", Version: version.ID,
 				ExpectedRevision: 99, Created: now(),
 				Steps: []domain.WorkerStep{
@@ -991,14 +991,14 @@ func TestProcessOperationValidationMembers(t *testing.T) {
 					{Name: "synchronize", State: "pending"},
 				},
 			}
-			encrypted, err := workerapp.EncryptWorkerSecret(c, "org-a", "svc-a", "production", "API_SECRET", "admin", "candidate-only")
+			encrypted, err := workerapp.EncryptWorkerSecret(c, workerTestWS, "svc-a", "production", "API_SECRET", "admin", "candidate-only")
 			if err != nil {
 				t.Fatal(err)
 			}
 			version.SecretVersions = map[string]string{"API_SECRET": encrypted.Version.ID}
 			version.SecretDigest = workerapp.WorkerSecretsDigest(version.SecretVersions)
 			state := WorkerState{
-				Placements: map[string]WorkerPlacement{"svc-a\x00" + sourcePool: {Worker: "svc-a", Organization: "org-a", Pool: sourcePool, Role: "primary", State: "active", Revision: 1, Created: now(), Updated: now()}},
+				Placements: map[string]WorkerPlacement{"svc-a\x00" + sourcePool: {Worker: "svc-a", Organization: workerTestWS, Pool: sourcePool, Role: "primary", State: "active", Revision: 1, Created: now(), Updated: now()}},
 				Versions:   map[string]WorkerVersion{version.ID: version}, Artifacts: map[string]WorkerArtifact{artifact.ID: artifact},
 				Operations: map[string]WorkerOperation{op.ID: op}, OperationPrivate: map[string]WorkerOperationPrivate{op.ID: {Actor: WorkerActor{User: "admin", AuthVersion: 1}}},
 			}

@@ -14,8 +14,8 @@ func TestPostgresDeploymentCommitPublishesPinnedRouteAndProtectsVersion(t *testi
 	store := postgresTestStore(t)
 	ctx := context.Background()
 	seedPerformanceSites(t, store, 2)
-	artifact := WorkerArtifact{ID: "artifact", Organization: "tenant", State: "finalized", Created: now()}
-	version := WorkerVersion{ID: "version", Organization: "tenant", Worker: "site-000002", Environment: "production", Artifact: artifact.ID, Created: now(), Variables: map[string]any{}}
+	artifact := WorkerArtifact{ID: "artifact", Organization: "ws-tenant", State: "finalized", Created: now()}
+	version := WorkerVersion{ID: "version", Organization: "ws-tenant", Worker: "site-000002", Environment: "production", Artifact: artifact.ID, Created: now(), Variables: map[string]any{}}
 	op := WorkerOperation{ID: "op-deploy", Kind: "publish", Organization: version.Organization, Worker: version.Worker, Environment: version.Environment, Version: version.ID, State: "queued", Created: now(), Steps: []domain.WorkerStep{{Name: "artifact"}, {Name: "candidate"}, {Name: "commit"}, {Name: "synchronize"}}}
 	if err := store.Update(ctx, PartitionWorkers, func(st *State) error {
 		st.Workers.Artifacts[artifact.ID] = artifact
@@ -79,15 +79,15 @@ func TestPostgresGradualDeploymentQueueAndProjection(t *testing.T) {
 	seedPerformanceSites(t, store, 2)
 	const worker = "site-000002"
 	op := WorkerOperation{
-		ID: "op-gradual", Kind: "publish", Organization: "tenant", Worker: worker,
+		ID: "op-gradual", Kind: "publish", Organization: "ws-tenant", Worker: worker,
 		Environment: "production", Version: "stable", State: "queued", Created: now(),
 		Steps:                []domain.WorkerStep{{Name: "artifact"}, {Name: "candidate"}, {Name: "commit"}, {Name: "synchronize"}},
 		WorkerGradualRelease: domain.WorkerGradualRelease{Candidate: "candidate", CandidateWeight: 125},
 	}
 	err := store.Update(ctx, PartitionWorkers, func(st *State) error {
 		for _, id := range []string{"stable", "candidate"} {
-			st.Workers.Artifacts[id] = WorkerArtifact{ID: id, Organization: "tenant", State: "finalized", Created: now()}
-			st.Workers.Versions[id] = WorkerVersion{ID: id, Organization: "tenant", Worker: worker, Environment: "production", Artifact: id, Created: now(), Variables: map[string]any{}}
+			st.Workers.Artifacts[id] = WorkerArtifact{ID: id, Organization: "ws-tenant", State: "finalized", Created: now()}
+			st.Workers.Versions[id] = WorkerVersion{ID: id, Organization: "ws-tenant", Worker: worker, Environment: "production", Artifact: id, Created: now(), Variables: map[string]any{}}
 		}
 		st.Workers.Operations[op.ID] = op
 		workerapp.RememberDeployment(st, op, "Canary")

@@ -15,18 +15,18 @@ func TestWorkerActivityTracksVisibleWorkWithoutHistory(t *testing.T) {
 	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
 		st.Workers.Builds["build-production"] = WorkerBuild{
-			ID: "build-production", Organization: "org-a", Worker: "svc-a",
+			ID: "build-production", Organization: workerTestWS, Worker: "svc-a",
 			Environment: "production", State: "queued", Created: created,
 		}
 		st.Workers.Operations["op-preview"] = WorkerOperation{
-			ID: "op-preview", Organization: "org-a", Worker: "svc-a",
+			ID: "op-preview", Organization: workerTestWS, Worker: "svc-a",
 			Environment: "fix-demo", State: "validating", Created: created,
 			Steps: []WorkerStep{{Name: "candidate", State: "running"}},
 		}
 		for i := 0; i < 100; i++ {
 			id := fmt.Sprintf("op-terminal-%03d", i)
 			st.Workers.Operations[id] = WorkerOperation{
-				ID: id, Organization: "org-a", Worker: "svc-a",
+				ID: id, Organization: workerTestWS, Worker: "svc-a",
 				Environment: "production", State: "available", Created: created.Add(time.Minute),
 			}
 		}
@@ -35,10 +35,10 @@ func TestWorkerActivityTracksVisibleWorkWithoutHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	issue := request(s, http.MethodPost, "/api/v1/orgs/org-a/api-keys", "krun_cli_admin", `{
+	issue := request(s, http.MethodPost, "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", "krun_cli_admin", `{
 		"name":"preview activity","expires_in":3600,"policy":{"schema_version":1,"statements":[{
 			"effect":"allow","actions":["worker.read","worker.version.read"],
-			"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},
+			"resource":{"kind":"worker","ids":["svc-a"]},
 			"conditions":{"environments":["fix-demo"]}
 		}]}
 	}`)
@@ -82,8 +82,9 @@ func TestWorkerActivityTracksVisibleWorkWithoutHistory(t *testing.T) {
 	previewBefore := checkActivity(preview.Key, true)
 
 	scoped := httptest.NewRequest(http.MethodGet, base+"/activity", nil)
-	scoped.Pattern = "GET /api/v1/orgs/{org}/workers/{resource}/activity"
+	scoped.Pattern = "GET /api/v1/orgs/{org}/workspaces/{workspace}/workers/{resource}/activity"
 	scoped.SetPathValue("org", "org-a")
+	scoped.SetPathValue("workspace", workerTestWS)
 	scoped.SetPathValue("resource", "svc-a")
 	scoped, err := s.scopedRequest(scoped, authCredentials{session: Session{User: "admin"}})
 	if err != nil {

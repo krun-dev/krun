@@ -58,18 +58,19 @@ func TestCLIWorkerWorkflow(t *testing.T) {
 		}
 		return out
 	}
+	ws := newWorkerWorkspace(t, s, "org-a")
 	var worker Resource
-	if err := json.Unmarshal([]byte(mustRun("workers", "create", "--org", "cli-test", "--name", "cli-pipeline")), &worker); err != nil || worker.ID == "" {
+	if err := json.Unmarshal([]byte(mustRun("workers", "create", "--org", "cli-test", "--workspace", ws, "--name", "cli-pipeline")), &worker); err != nil || worker.ID == "" {
 		t.Fatalf("Worker identity: %+v (%v)", worker, err)
 	}
 	var readWorker Resource
-	if err := json.Unmarshal([]byte(mustRun("workers", "get", "--id", "cli-test/workers/cli-pipeline")), &readWorker); err != nil || readWorker.ID != worker.ID {
+	if err := json.Unmarshal([]byte(mustRun("workers", "get", "--id", worker.ResourcePath)), &readWorker); err != nil || readWorker.ID != worker.ID {
 		t.Fatalf("get Worker by full resource path: %+v (%v)", readWorker, err)
 	}
-	if _, err := run("", "workers", "get", "--org", "org-b", "--id", "cli-test/workers/cli-pipeline"); err == nil {
+	if _, err := run("", "workers", "get", "--org", "org-b", "--id", worker.ResourcePath); err == nil {
 		t.Fatal("accepted conflicting organization and resource path")
 	}
-	target := []string{"--org", "org-a", "--worker", worker.ID}
+	target := []string{"--worker", worker.ResourcePath}
 	preview := append(append([]string{}, target...), "--env", "cli-preview")
 	call := func(scope []string, args ...string) string {
 		t.Helper()
@@ -95,14 +96,24 @@ func TestCLIWorkerWorkflow(t *testing.T) {
 	}
 
 	policy := filepath.Join(dir, "build-policy.yaml")
-	policyYAML := "schema_version: 1\nstatements:\n  - effect: allow\n    actions: [build.start]\n    resource:\n      kind: worker\n      organization_id: org-a\n      ids: [" + worker.ID + "]\n"
+	policyYAML := `name: Build trigger
+expires_in: 3600
+policy:
+  schema_version: 1
+  statements:
+    - effect: allow
+      actions: [build.start]
+      resource:
+        kind: worker
+        ids: [` + worker.ID + `]
+`
 	if err := os.WriteFile(policy, []byte(policyYAML), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var key struct {
 		Token string `json:"key"`
 	}
-	if err := json.Unmarshal([]byte(mustRun("keys", "create", "--org", "org-a", "--name", "Build trigger", "--policy", policy)), &key); err != nil || key.Token == "" {
+	if err := json.Unmarshal([]byte(mustRun("workspace-keys", "create", "--org", "org-a", "--workspace", ws, "--file", policy)), &key); err != nil || key.Token == "" {
 		t.Fatalf("create CI key: %v", err)
 	}
 	t.Setenv("KRUN_TOKEN", key.Token)
@@ -114,7 +125,7 @@ func TestCLIWorkerWorkflow(t *testing.T) {
 	}
 	t.Setenv("KRUN_TOKEN", "krun_cli_admin")
 	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
-		st.Workers.Artifacts["art_cli"] = domain.WorkerArtifact{ID: "art_cli", Organization: "org-a", State: "finalized"}
+		st.Workers.Artifacts["art_cli"] = domain.WorkerArtifact{ID: "art_cli", Organization: ws, State: "finalized"}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

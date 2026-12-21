@@ -312,6 +312,17 @@ func evaluate(ps *cedar.PolicySet, kind, id, action string, t Target) (bool, err
 }
 
 func Authorize(st *domain.State, p Principal, action string, t Target) (Decision, error) {
+	// Enforce this before evaluating any role, including system administrators
+	// and persisted grants used to resume queued builds and deployments.
+	if (t.Kind == "worker" && t.Workspace == "") ||
+		(action == "worker.create" && (t.Kind != "workspace" || t.Workspace == "")) {
+		return Decision{Revision: st.Revision, Reason: "WORKSPACE_REQUIRED"}, nil
+	}
+	// Hyperdrive has historically shared the worker.create grant. Keep its
+	// OAuth scopes and existing policies without allowing organization Workers.
+	if action == "hyperdrive.manage" {
+		action = "worker.create"
+	}
 	cache := p.cache
 	if cache != nil && (cache.state != st || cache.revision != st.Revision) {
 		cache = nil

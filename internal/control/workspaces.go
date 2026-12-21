@@ -38,7 +38,9 @@ func (s *Server) workspaceRoutes(m *recordingMux) {
 		base := workspace + "/" + kind
 		m.useScope(scopeOrganization)
 		if kind == "workers" {
+			m.useScope(scopeWorkerSummary)
 			m.HandleFunc("GET "+base, s.protectedWorkersWithBodyLimit(false, apiJSONBodyMax, s.workerList))
+			m.useScope(scopeOrganization)
 		} else {
 			m.HandleFunc("GET "+base, s.protected(false, s.resourceList))
 		}

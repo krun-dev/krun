@@ -38,7 +38,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	}
 	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.preview_urls_disabled, s.domains
 		FROM krun_workers s
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.workspace_id=s.org_id
 		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY s.worker_id`, targetIDs)
@@ -77,7 +77,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 		p.role, p.state, p.revision, p.created_at, p.updated_at
 		FROM krun_worker_placements p
 		JOIN krun_workers s ON s.worker_id=p.worker_id AND s.org_id=p.org_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.workspace_id=s.org_id
 		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY p.worker_id, p.pool_id`, targetIDs)
@@ -102,7 +102,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	rows, err = tx.Query(ctx, `SELECT e.worker_id, e.env_name, e.enabled
 		FROM krun_worker_environments e
 		JOIN krun_workers s ON s.worker_id=e.worker_id
-		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=s.org_id
+		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.workspace_id=s.org_id
 		JOIN krun_organizations o ON o.org_id=r.org_id
 		WHERE e.env_name<>'@previews-base' AND ($1::text[] IS NULL OR s.worker_id=ANY($1))
 		ORDER BY e.worker_id, e.env_name`, targetIDs)

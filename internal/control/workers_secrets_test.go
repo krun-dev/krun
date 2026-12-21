@@ -44,14 +44,14 @@ func enableWorkerSecrets(config *appconfig.WorkersConfig) {
 func seedPublishedWorker(t *testing.T, store *Store) WorkerVersion {
 	t.Helper()
 	version := WorkerVersion{
-		ID: "rel_secret_base", Organization: "org-a", Worker: "svc-a", Environment: "production",
+		ID: "rel_secret_base", Organization: workerTestWS, Worker: "svc-a", Environment: "production",
 		Artifact: "art_secret", ArchiveDigest: strings.Repeat("a", 64), ModuleDigest: strings.Repeat("b", 64),
 		ConfigRevision: 1, Variables: map[string]any{"PLAIN": "visible"}, Created: now(),
 		SecretVersions: map[string]string{},
 	}
 	err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
 		st.Workers.Artifacts[version.Artifact] = WorkerArtifact{
-			ID: version.Artifact, Organization: "org-a", State: "finalized",
+			ID: version.Artifact, Organization: version.Organization, State: "finalized",
 			ArchiveDigest: version.ArchiveDigest, ModuleDigest: version.ModuleDigest, Created: now(),
 		}
 		st.Workers.Versions[version.ID] = version

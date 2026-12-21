@@ -264,7 +264,11 @@ func (s *Service) saveHostname(ctx context.Context, st *domain.State, p authoriz
 	defer func() { st.PendingAudits = st.PendingAudits[:before] }()
 	s.audit(st, p, action, item.Host, true)
 	for i := before; i < len(st.PendingAudits); i++ {
-		st.PendingAudits[i].Organization = item.Organization
+		org := item.Organization
+		if ws, ok := st.Workspaces[org]; ok {
+			org = ws.Organization
+		}
+		st.PendingAudits[i].Organization = org
 	}
 	return s.Store.SaveManagedHostname(ctx, item, revision, st.PendingAudits[before:])
 }

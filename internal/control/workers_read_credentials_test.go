@@ -54,7 +54,7 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 		artifact := st.Workers.Artifacts[version.Artifact]
 		artifact.StorageLocation = c.ArtifactStorage.LocationID
 		artifact.Bucket = c.ArtifactStorage.Bucket
-		artifact.ObjectKey = "v1/org-a/sha256/" + artifact.ArchiveDigest + "/bundle.tar.gz"
+		artifact.ObjectKey = "v1/" + workerTestWS + "/sha256/" + artifact.ArchiveDigest + "/bundle.tar.gz"
 		st.Workers.Artifacts[artifact.ID] = artifact
 		return nil
 	}); err != nil {
@@ -71,10 +71,10 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 		return out
 	}
 	cases := []struct{ method, path, prefix string }{
-		{http.MethodGet, "/artifacts/" + version.Artifact, "v1/org-a/sha256/" + version.ArchiveDigest + "/"},
-		{http.MethodGet, "/versions/" + version.ID + "/assets", "int/org-a/svc-a/" + version.ArchiveDigest + "/"},
-		{http.MethodPost, "/versions/" + version.ID + "/assets/credentials", "int/org-a/svc-a/" + version.ArchiveDigest + "/"},
-		{http.MethodPost, "/static-assets/int/org-a/svc-a/" + version.ArchiveDigest + "/credentials", "int/org-a/svc-a/" + version.ArchiveDigest + "/"},
+		{http.MethodGet, "/artifacts/" + version.Artifact, "v1/" + workerTestWS + "/sha256/" + version.ArchiveDigest + "/"},
+		{http.MethodGet, "/versions/" + version.ID + "/assets", "int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/"},
+		{http.MethodPost, "/versions/" + version.ID + "/assets/credentials", "int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/"},
+		{http.MethodPost, "/static-assets/int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/credentials", "int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 				t.Fatal("trusted transport omitted session credentials")
 			}
 			scope := recorder.scopes[len(recorder.scopes)-1]
-			if scope.Access != domain.StorageRead || scope.Organization != "org-a" ||
+			if scope.Access != domain.StorageRead || scope.Organization != workerTestWS ||
 				scope.Bucket != c.ArtifactStorage.Bucket || scope.Prefix != "installation/dev/"+tc.prefix {
 				t.Fatalf("incorrect read scope: %#v", scope)
 			}
@@ -120,7 +120,7 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 	if out := invoke(http.MethodPost, "/versions/unknown/assets/credentials", pool.RuntimeToken, pool.ID); out.Code != http.StatusNotFound {
 		t.Fatal("unknown Version acquired a grant")
 	}
-	if out := invoke(http.MethodPost, "/static-assets/pub/org-a/svc-a/"+version.ArchiveDigest+"/credentials", pool.RuntimeToken, pool.ID); out.Code != http.StatusForbidden {
+	if out := invoke(http.MethodPost, "/static-assets/pub/"+workerTestWS+"/svc-a/"+version.ArchiveDigest+"/credentials", pool.RuntimeToken, pool.ID); out.Code != http.StatusForbidden {
 		t.Fatal("private runtime acquired public-origin credentials")
 	}
 	if len(recorder.scopes) != before {
@@ -128,7 +128,7 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/versions/" + version.ID + "/assets/index.html",
-		"/static-assets/int/org-a/svc-a/" + version.ArchiveDigest + "/index.html",
+		"/static-assets/int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/index.html",
 	} {
 		if out := invoke(http.MethodGet, path, pool.RuntimeToken, pool.ID); out.Code != http.StatusNotFound {
 			t.Fatal("legacy per-file presigned endpoint is still registered")
@@ -146,9 +146,9 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 }
 
 func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
-	store := postgresTestStore(t)
-	server, _, _ := workerTestServer(t)
-	server.Store = store
+	server, store := serverWithFixture(t, workerFixture)
+	server.Config.Workers = testWorkersConfig()
+	server.routes()
 	cfg := server.Config.Workers
 	pool := &cfg.RuntimePools[0]
 	pool.Access = []string{"public", "private"}
@@ -163,7 +163,7 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 	db := postgresTestPool(store)
 	_, err := db.Exec(ctx, `
 		INSERT INTO krun_worker_versions (version_id, org_id, worker_id, env_name, artifact_id, archive_digest)
-		VALUES ('release', 'org-a', 'svc-a', 'production', 'artifact', $1)`, digest)
+		VALUES ('release', '`+workerTestWS+`', 'svc-a', 'production', 'artifact', $1)`, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 			VALUES ('svc-a', 'production', 'release', true)
 		), placement AS (
 			INSERT INTO krun_worker_placements (worker_id, pool_id, org_id, network_profile, role, state)
-			VALUES ('svc-a', $1, 'org-a', 'default', 'primary', 'active')
+			VALUES ('svc-a', $1, '`+workerTestWS+`', 'default', 'primary', 'active')
 		)
 		INSERT INTO worker_runtime_bindings (worker_id, host, pool, enabled, env_name, public)
 		VALUES ('svc-a', 'svc.private.example.test', $1, true, 'production', false),
@@ -181,7 +181,7 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/internal/workers/static-assets/pub/org-a/svc-a/" + digest + "/credentials"
+	path := "/api/internal/workers/static-assets/pub/" + workerTestWS + "/svc-a/" + digest + "/credentials"
 	requestGrant := func() int {
 		req := httptest.NewRequest(http.MethodPost, path, nil)
 		req.Header.Set("Authorization", "Bearer "+pool.RuntimeToken)

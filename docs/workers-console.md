@@ -64,7 +64,7 @@ committed 阶段仍展示上一个已确认版本；失败不会把候选配置�
 
 版本与部署记录分别分页，每页可选 20、50 或 100 条，翻页互不影响。版本可按 ID、标签、
 说明或保存者搜索，部署记录可按部署 ID、版本 ID 或状态搜索。两个列表接口分别是
-`GET /api/v1/orgs/{org}/workers/{worker}/versions` 和 `/deployments`，接受
+`GET /api/v1/orgs/{org}/workspaces/{workspace}/workers/{worker}/versions` 和 `/deployments`，接受
 `environment`、`q`、`limit`（1–200，默认 100）和不透明的 `after` 游标，返回
 `items` 和 `next_after`。先做环境过滤与权限检查，再按创建时间倒序、同时间 ID 升序分页。
 CF 兼容接口继续使用 Cloudflare envelope 与既有完整列表，不应用控制台的搜索和游标参数。

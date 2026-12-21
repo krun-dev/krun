@@ -17,45 +17,42 @@ Wrangler 是 Cloudflare 提供的 Workers 开发和部署命令行工具；它�
 
 ## 1. 准备账号
 
-准备 Node.js、npm、krun 控制台地址、组织短名或 ID，以及有 Worker 发布权限的 krun API Key。在控制台确认组织短名或 ID，并在「API Keys」页面创建 API Key。
+准备 Node.js、npm、krun CLI 和控制台地址。已有凭据时，确认目标工作空间 ID 和 Key 的权限。首次使用可运行 `krun login`，再用 `krun workspace list` 查找 `workspace_id`。如果列表为空，请组织管理员创建工作空间并邀请你加入。
 
-在终端配置连接，将组织短名或 ID 和 API Key 替换为自己的值：
+控制台创建 Worker 时也要确认目标工作空间 ①。
+
+![① 创建资源时选中的工作空间](../../../../../docs/images/workspace-resource-create.png)
+
+把下面的工作空间 ID 和 Key 换成真实值。CI 通过密钥管理系统注入 Token。项目配置里如果有 `account_id`，它也应指向同一个工作空间。
 
 ```sh
 export CLOUDFLARE_API_BASE_URL={{KRUN_ORIGIN}}/api/v1/cloudflare/client/v4
-export CLOUDFLARE_ACCOUNT_ID=replace-with-organization-short-name
+export CLOUDFLARE_ACCOUNT_ID=replace-with-workspace-id
 export CLOUDFLARE_API_TOKEN=replace-with-krun-api-key
 ```
 
-API Key 是凭据，请勿提交到代码仓库。以下命令使用当前终端中的配置，目标是 krun。
-
 ### 创建可部署的 API Key
 
-API Key 携带一份策略（policy）。**策略决定 Wrangler 部署能否成功：`CLOUDFLARE_API_TOKEN` 鉴权通过但策略不覆盖所需动作时，兼容接口会返回 `code 10000 没有访问权限`。**
-
-部署 Worker 至少需要 `worker.create`、`worker.read`、`worker.list`、`worker.version.read`、`worker.publish`（按需再加 `build.start`、`log.read`、`worker.invoke`、R2 对象权限）。注意通配符的展开规则：
-
-- `actions: ["*"]` **只会展开到选择器 `kind` 匹配的动作**。`kind: organization` 的 `*` 不含 `worker.create` 等 Worker 级动作——这是「Key 能登录却部署失败」的最常见原因。
-- 组织内全量部署用 `kind: "*"` + `all_in_organization: true`；最小授权用 `kind: worker` + `ids: [Worker 定位符]`。
-
-在控制台「API Keys」页面创建并填写策略。也可选择用 krun CLI 创建（`--policy` 文件只包含策略对象本身，`--name`、`--expires` 单独传参）：
+工作空间管理员可以签发下面的机器 Key，用于首次创建和发布 Worker。运行前将 `ORG_ID` 和 `WORKSPACE_ID` 替换为目标组织和工作空间的 ID。仅更新已有 Worker 时，移除 `worker.create`，并把 `all_in_workspace: true` 换成 `ids: [WORKER_ID]`，限定到指定的 Worker。
 
 ```sh
 cat > deploy-policy.yaml <<'EOF'
-schema_version: 1
-statements:
-  - effect: allow
-    actions: ['*']
-    resource:
-      kind: '*'
-      organization_id: replace-with-organization-id
-      all_in_organization: true
+name: wrangler-deploy
+expires_in: 86400
+policy:
+  schema_version: 1
+  statements:
+    - effect: allow
+      resource: {kind: workspace, ids: [WORKSPACE_ID]}
+      actions: [workspace.read, worker.list, worker.create, worker.hostname.read, worker.hostname.manage]
+    - effect: allow
+      resource: {kind: worker, all_in_workspace: true}
+      actions: [worker.read, worker.update, worker.version.read, worker.version.create, worker.publish]
 EOF
-
-krun keys create --org ORG_ID --name wrangler-deploy --expires 24h --policy deploy-policy.yaml
+krun workspace-keys create --org ORG_ID --workspace WORKSPACE_ID --file deploy-policy.yaml
 ```
 
-命令输出的 `key`（`krun_key_` 开头，仅显示一次）填入 `CLOUDFLARE_API_TOKEN`。策略仍与创建者本人的权限取交集；更细粒度的样例见仓库 [config/key-policy.example.yaml](https://github.com/krun-dev/krun/blob/dev/config/key-policy.example.yaml)。也可以在控制台「API Keys」页面创建。
+把只显示一次的 `key` 设为 `CLOUDFLARE_API_TOKEN`，请勿提交到代码仓库。工作空间 Key 要显式列出动作。组织级 Key 的通配符无法授权工作空间资源。
 
 ## 2. 创建 Workers 项目
 
@@ -166,8 +163,8 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 
 | Wrangler 报错 | 平台原因 | 处理 |
 | --- | --- | --- |
-| `code 10000 没有访问权限` | Token 无效，或 API Key 策略未覆盖该接口所需动作（见上文通配符展开规则） | 核对 `CLOUDFLARE_API_TOKEN`；用 `krun check --kind worker --id ORG/WORKER --action worker.publish --env production` 验证策略 |
-| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该组织 | 在控制台确认 Worker 和组织，或核对 `CLOUDFLARE_ACCOUNT_ID` 组织短名 |
+| `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID 和 Key。已有 Worker 可用 `krun check --kind worker --id WORKER_ID --action worker.publish --env production` 验证策略 |
+| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该工作空间 | 运行 `krun workspace list`，核对 `CLOUDFLARE_ACCOUNT_ID` 和 Worker 名称 |
 | `code 10021`（创建 R2 桶等资源） | 兼容接口不会按 `wrangler.jsonc` 自动创建桶等资源 | 先在 krun 创建资源并绑定，再把配置中的 `bucket_name` 指向实际桶名 |
 | `HYPERDRIVE_NOT_CONFIGURED` | 控制面未配置 Workers 密钥环 | 请平台管理员配置 Workers 密钥环 |
 

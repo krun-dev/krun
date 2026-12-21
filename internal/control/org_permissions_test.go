@@ -45,6 +45,9 @@ func TestOrganizationPermissions(t *testing.T) {
 					t.Errorf("unexpected %s permission: %+v", action, result.Actions)
 				}
 			}
+			if _, exposed := result.Actions["worker.create"]; exposed {
+				t.Fatal("organization response included workspace-only Worker creation")
+			}
 			if _, exposed := result.Actions["system.user.read"]; exposed {
 				t.Fatal("organization response included system permissions")
 			}

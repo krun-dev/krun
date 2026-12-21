@@ -18,7 +18,7 @@ func TestCloudflareBuildLogPaginationAndIsolation(t *testing.T) {
 	var buildID string
 	logs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.FormValue("query")
-		if !strings.Contains(query, `organization:="org-a" AND worker:="svc-a" AND build_id:="`+buildID+`"`) {
+		if !strings.Contains(query, `organization:="`+workerTestWS+`" AND worker:="svc-a" AND build_id:="`+buildID+`"`) {
 			t.Errorf("query must use the authorized build scope: %s", query)
 		}
 		start, end := 0, 129
@@ -36,7 +36,7 @@ func TestCloudflareBuildLogPaginationAndIsolation(t *testing.T) {
 
 	b := seedWorkerBuild(t, s, store, base)
 	buildID = b.ID
-	path := cfPrefix + "/accounts/org-a/builds/builds/" + buildID + "/logs"
+	path := cfPrefix + "/accounts/" + workerTestWS + "/builds/builds/" + buildID + "/logs"
 
 	fromCF := func(cursor string) (string, [][2]any) {
 		t.Helper()
@@ -66,7 +66,7 @@ func TestCloudflareBuildLogPaginationAndIsolation(t *testing.T) {
 		code        int
 	}{
 		{path, "", http.StatusUnauthorized},
-		{strings.Replace(path, "/org-a/", "/org-b/", 1), "krun_cli_admin", http.StatusNotFound},
+		{strings.Replace(path, "/"+workerTestWS+"/", "/org-b/", 1), "krun_cli_admin", http.StatusNotFound},
 		{path + "?cursor=invalid", "krun_cli_admin", http.StatusUnprocessableEntity},
 	} {
 		if response := request(s, http.MethodGet, tc.path, tc.token, ""); response.Code != tc.code {
@@ -92,18 +92,16 @@ func TestCloudflareBuildLogPaginationAndIsolation(t *testing.T) {
 	if response := request(s, http.MethodGet, path, login("user:read"), ""); response.Code != http.StatusForbidden {
 		t.Fatalf("missing build log scope: %d %s", response.Code, response.Body)
 	}
-	if response := request(s, http.MethodGet, cfPrefix+"/accounts/org-a/workers/scripts/svc-a/versions", token, ""); response.Code != http.StatusForbidden {
+	if response := request(s, http.MethodGet, cfPrefix+"/accounts/"+workerTestWS+"/workers/scripts/svc-a/versions", token, ""); response.Code != http.StatusForbidden {
 		t.Fatalf("unexpected Worker version access with build log scope: %d %s", response.Code, response.Body)
 	}
 	if err := store.Update(t.Context(), PartitionIAM, func(st *State) error {
-		assignment := st.Assignments["viewer"]
-		assignment.Conditions = Conditions{Environments: []string{"fix-demo"}}
-		st.Assignments[assignment.ID] = assignment
+		delete(st.WorkspaceMembers, memberKey(workerTestWS, "viewer"))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if response := request(s, http.MethodGet, path, token, ""); response.Code != http.StatusForbidden {
-		t.Fatalf("build log scope bypassed the user's environment permission: %d %s", response.Code, response.Body)
+		t.Fatalf("build log scope survived workspace membership revocation: %d %s", response.Code, response.Body)
 	}
 }

@@ -17,7 +17,7 @@ func (s *Store) loadWorkers(ctx context.Context, st *domain.State) error {
 	}
 	scope, ok := ctx.Value(ReadScopeKey{}).(ReadScope)
 	if ok && scope.WorkerActivityOnly {
-		return s.loadWorkerActivity(ctx, st, scope.Organization, scope.Worker)
+		return s.loadWorkerActivity(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker)
 	}
 	batch := &pgx.Batch{}
 	queueStateRead(ctx, batch, "krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`)

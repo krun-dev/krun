@@ -6,6 +6,8 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 
 个人 Key 通过 Session 签发。默认跟随用户的当前资源权限，也可以通过 `policy` 收窄到指定 Workspace、资源、动作和环境。撤销 Workspace 成员关系后，Session 和已经签发的个人 Key 都立即失去该成员关系所授予的权限。机器 Key 由 Workspace 持有，可在创建者停用后继续使用，签发时要写明权限。两类 Key 有效期为 60 秒到 90 天，secret 仅在签发和轮换时返回。
 
+新建 Worker 必须指定 Workspace，服务端不会自动选择或创建 Workspace。没有 Workspace 的存量 Worker 无法读取、修改、构建、发布或调用，运行池也不再为其下发可用路由。升级前请先核查并清理旧资源，升级不会自动迁移或删除它们。CLI 支持将完整的 `resource_path` 传给 `--worker` 或 `workers get --id`。
+
 ## API
 
 | 方法与路径 | 输入与结果 |
@@ -113,6 +115,7 @@ CLI 依次使用 `krun workspace-transfers plan --file plan.json`、`krun worksp
 
 ```sh
 krun workspace create --org "$ORG_ID" --name Orders
+krun workers create --org "$ORG_ID" --workspace "$WS_ID" --name orders-api
 krun models create --org "$ORG_ID" --workspace "$WS_ID" --name Catalog
 krun workspace invite --org "$ORG_ID" --workspace "$WS_ID" --user "$GUEST_USER_ID" --role viewer
 krun workspace invitations --org "$ORG_ID" --workspace "$WS_ID"

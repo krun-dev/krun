@@ -78,7 +78,9 @@ func ValidateWorkspacePolicy(st *domain.State, p Principal, workspace string, po
 				return domain.Invalid("POLICY_INVALID", "Action is unavailable for the selected resource")
 			}
 			envs := statement.Conditions.Environments
-			if len(envs) > 0 && !environmentAction(action) {
+			// A Worker read may be narrowed to named environments. Unrestricted
+			// reads also cover resource metadata, so retain their global check below.
+			if len(envs) > 0 && !environmentAction(action) && action != "worker.read" {
 				return domain.Invalid("POLICY_INVALID", "Action does not support an environment selector")
 			}
 			if len(envs) == 0 {

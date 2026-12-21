@@ -27,7 +27,7 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 	managedTargets := map[string]domain.EdgeConfigRoute{}
 	for id, ws := range st.Workers.Workers {
 		resource, ok := st.Resources[id]
-		if !ok || resource.Kind != "worker" || domain.WorkerNamespace(resource.Organization, resource.Workspace) != ws.Organization {
+		if !ok || resource.Kind != "worker" || resource.Workspace == "" || resource.Workspace != ws.Organization {
 			continue
 		}
 		if _, ok := st.Organizations[resource.Organization]; !ok {
@@ -134,8 +134,12 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 		if !ok {
 			continue
 		}
-		if locator := st.Resources[deployment.Worker].Locator; locator != "" {
-			worker.AddressName = locator
+		resource := st.Resources[deployment.Worker]
+		if resource.Workspace == "" || resource.Workspace != worker.Organization {
+			continue
+		}
+		if resource.Locator != "" {
+			worker.AddressName = resource.Locator
 		}
 		_, ok = worker.Environments[deployment.Environment]
 		if !ok {

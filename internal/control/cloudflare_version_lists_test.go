@@ -50,7 +50,7 @@ func TestCloudflareVersionListsKeepTheirProtocolWhenConsolePages(t *testing.T) {
 	}
 
 	for _, endpoint := range []string{"versions", "deployments"} {
-		response := request(server, http.MethodGet, "/api/v1/orgs/org-a/workers/svc-a/"+endpoint+"?limit=1", "krun_cli_admin", "")
+		response := request(server, http.MethodGet, "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers/svc-a/"+endpoint+"?limit=1", "krun_cli_admin", "")
 		var native struct {
 			Items []json.RawMessage `json:"items"`
 			Next  string            `json:"next_after"`
@@ -95,7 +95,7 @@ func TestCloudflareVersionListsKeepTheirProtocolWhenConsolePages(t *testing.T) {
 		}
 	}
 
-	modern := cfPrefix + "/accounts/org-a/workers/workers/fixture/versions"
+	modern := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/fixture/versions"
 	response := request(server, "GET", modern+"?page=2&per_page=10", "krun_cli_admin", "")
 	var page struct {
 		Result []map[string]any `json:"result"`

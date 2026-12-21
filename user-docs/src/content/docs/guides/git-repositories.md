@@ -38,13 +38,14 @@ krun workspace create --org "$ORG_ID" --name my-project
 
 ## 使用 krun CLI 部署
 
-绑定仓库后，可以运行以下命令从默认 ref 构建并发布。先[安装 krun CLI](/docs/guides/krun-cli.html#安装)，[配置控制台地址](/docs/guides/krun-cli.html#配置-endpoint)并[登录](/docs/guides/krun-cli.html#登录和退出)。把 `ORG_ID` 换成 `krun org list` 返回的组织 ID，把 `WORKER_ID` 换成 `krun workers list --org "$ORG_ID"` 返回的 Worker ID。发布到预览环境时，将 `production` 换成已创建的预览环境名。
+绑定仓库后，可以运行以下命令从默认 ref 构建并发布。先[安装 krun CLI](/docs/guides/krun-cli.html#安装)，[配置控制台地址](/docs/guides/krun-cli.html#配置-endpoint)并[登录](/docs/guides/krun-cli.html#登录和退出)。把 `ORG_ID` 换成 `krun org list` 返回的组织 ID，把 `WORKSPACE_ID` 换成 `krun workspace list` 返回的工作空间 ID，把 `WORKER_ID` 换成 `krun workers list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 返回的 Worker ID。发布到预览环境时，将 `production` 换成已创建的预览环境名。
 
 ```sh
 ORG_ID=replace-with-organization-id
+WORKSPACE_ID=replace-with-workspace-id
 WORKER_ID=replace-with-worker-id
 
-krun deploy --org "$ORG_ID" --worker "$WORKER_ID" --env production
+krun deploy --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production
 ```
 
 CI 使用 API Key 登录，权限可限制到目标 Worker。[已绑定仓库的 CI 发布](/docs/guides/krun-cli.html#已绑定仓库的-ci-发布)

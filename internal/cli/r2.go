@@ -16,7 +16,7 @@ import (
 	"github.com/krun-dev/krun/internal/securetoken"
 )
 
-const r2Help = `Usage: krun r2 bucket|object COMMAND [--org ID]
+const r2Help = `Usage: krun r2 bucket|object COMMAND [--org ID] [--workspace ID]
   bucket list|info|create|update
   object list|head|put|get|delete|url
 
@@ -46,7 +46,7 @@ func (c *Client) r2(ctx context.Context, args []string) error {
 
 func (c *Client) r2Bucket(ctx context.Context, action string, args []string) error {
 	f := flags("r2 bucket "+action, c.Err)
-	org := c.orgFlag(f)
+	scope := c.resourceFlags(f)
 	var value, operandName string
 	var enabled bool
 	var revision int64
@@ -73,7 +73,7 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 	if err := parseFlags(f, args); err != nil {
 		return err
 	}
-	base, err := organizationPath(*org)
+	base, err := scope.base()
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,11 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 		if err != nil {
 			return err
 		}
-		return c.cloudflareCall(ctx, http.MethodPost, cloudflareAccount(*org)+"/r2/buckets", map[string]string{"name": name})
+		account, err := c.resourceAccount(ctx, scope)
+		if err != nil {
+			return err
+		}
+		return c.cloudflareCall(ctx, http.MethodPost, cloudflareAccount(account)+"/r2/buckets", map[string]string{"name": name})
 	}
 	id, err := c.r2BucketID(ctx, path, value)
 	if err != nil {
@@ -114,7 +118,7 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 
 func (c *Client) r2Object(ctx context.Context, action string, args []string) error {
 	f := flags("r2 object "+action, c.Err)
-	org := c.orgFlag(f)
+	scope := c.resourceFlags(f)
 	var bucket, key, prefix, cursor, file, reference string
 	metadata := map[string]*string{}
 	var limit int
@@ -152,7 +156,7 @@ func (c *Client) r2Object(ctx context.Context, action string, args []string) err
 	if err := parseFlags(f, args); err != nil {
 		return err
 	}
-	base, err := organizationPath(*org)
+	base, err := scope.base()
 	if err != nil {
 		return err
 	}

@@ -57,6 +57,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	m.useScope(scopeWorkerSummary)
 	m.HandleFunc("GET /api/v1/orgs/{org}/workers", s.protectedWorkersWithBodyLimit(false, apiJSONBodyMax, s.workerList))
 	m.useScope(scopeOrganization)
+	m.HandleFunc("GET "+workspace+"/workers/domains", protect(false, s.workerDomains))
 	m.HandleFunc("GET /api/v1/orgs/{org}/workers/domains", protect(false, s.workerDomains))
 	hostnames := "/api/v1/orgs/{org}/worker-hostnames"
 	hostnameEndpoint := func(fn endpoint) http.HandlerFunc {
@@ -93,12 +94,12 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	m.useScope(scopeWorkerActivity)
 	registerWorker("GET", "/activity", protect(false, s.workerActivity))
 	m.useScope(scopeWorker)
-	m.HandleFunc("GET "+base+"/domains", protect(false, s.workerRoutingDomains))
+	registerWorker("GET", "/domains", protect(false, s.workerRoutingDomains))
 	registerWorker("GET", "/hostnames", hostnameEndpoint(s.workerManagedHostnames))
 	registerWorker("POST", "/hostnames", hostnameEndpoint(s.workerSaveCustomDomain))
 	registerWorker("DELETE", "/hostnames/{host}", hostnameEndpoint(s.workerSaveCustomDomain))
 	registerWorker("PUT", "/hostnames/{host}/routes", hostnameEndpoint(s.workerSaveApplicationRoutes))
-	m.HandleFunc("PUT "+base+"/domains", protect(false, s.workerRoutingDomainsUpdate))
+	registerWorker("PUT", "/domains", protect(false, s.workerRoutingDomainsUpdate))
 	registerWorker("PUT", "/network-profile", protect(false, s.workerNetworkProfileUpdate))
 	registerWorker("GET", "/repository", protect(false, s.workerRepositoryGet))
 	registerWorker("PUT", "/repository", protect(false, s.workerRepositoryUpdate))

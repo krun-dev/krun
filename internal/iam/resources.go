@@ -56,6 +56,10 @@ func (s Service) CreateWorkerScript(st *domain.State, t authorization.Target, na
 }
 
 func (s Service) createResource(st *domain.State, t authorization.Target, kind, name, locator string) (domain.Resource, error) {
+	// Both native creation and implicit script creation (Wrangler) land here.
+	if kind == "worker" && (t.Kind != "workspace" || t.Workspace == "") {
+		return domain.Resource{}, domain.Forbidden()
+	}
 	if !nameValid(name) {
 		return domain.Resource{}, domain.Invalid("INVALID_REQUEST", "Name required (max 128 bytes)")
 	}

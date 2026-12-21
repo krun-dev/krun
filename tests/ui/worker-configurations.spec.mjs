@@ -32,13 +32,15 @@ test("named configurations save independently, preserve frozen Secrets, and surv
   }
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Configurations " + run });
-  const orgBase = "/api/v1/orgs/" + org.id;
+  const organization = "/api/v1/orgs/" + org.id;
+  const { workspace_id: account } = await api(organization + "/workspaces", "POST", { name: "Worker " + run });
+  const orgBase = organization + "/workspaces/" + account;
   const worker = await api(orgBase + "/workers", "POST", { name: "configurations-" + run });
   const base = orgBase + "/workers/" + worker.id;
-  const previews = "/api/v1/cloudflare/client/v4/accounts/" + org.id + "/workers/workers/" + worker.id + "/previews";
+  const previews = "/api/v1/cloudflare/client/v4/accounts/" + account + "/workers/workers/" + worker.id + "/previews";
   const path = base + "/environments/production/configurations";
   await page.goto(
-    "/?page=workers&workspace=" + org.id + "&worker=" + worker.id + "&worker_tab=configurations",
+    "/?page=workspaces&workspace_resource=workers&workspace=" + org.id + "&account=" + account + "&resource=" + worker.id + "&worker_tab=configurations",
   );
   await expect(page.getByRole("region", { name: "环境管理", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "预览管理", exact: true })).toHaveCount(0);

@@ -119,9 +119,9 @@ FROM krun_worker_versions v
 JOIN krun_worker_artifacts a ON a.artifact_id=v.artifact_id AND a.state='finalized'
 JOIN krun_worker_placements p ON p.worker_id=v.worker_id AND p.org_id=v.org_id
 	AND p.pool_id=$2 AND p.state IN ('preparing','ready','active')
-JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND COALESCE(r.workspace_id,r.org_id)=p.org_id
+JOIN krun_resources r ON r.resource_id=p.worker_id AND r.kind='worker' AND r.workspace_id=p.org_id
 LEFT JOIN LATERAL jsonb_each_text(NULLIF(v.hyperdrive_bindings, 'null'::jsonb)) binding(name, config_id) ON true
-LEFT JOIN krun_worker_hyperdrive_configs h ON h.config_id=binding.config_id AND h.org_id=COALESCE(r.workspace_id,v.org_id)
+LEFT JOIN krun_worker_hyperdrive_configs h ON h.config_id=binding.config_id AND h.org_id=r.workspace_id
 WHERE v.version_id=$1 AND (
 	binding.name IS NULL OR (
 		p.role='primary' AND p.state='active' AND EXISTS (

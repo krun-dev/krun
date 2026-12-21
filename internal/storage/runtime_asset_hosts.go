@@ -12,6 +12,7 @@ func (s *Store) PublishedAssetHosts(ctx context.Context, organization, worker, d
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT r.host
 		FROM worker_runtime_bindings r
+		JOIN krun_resources res ON res.resource_id=r.worker_id AND res.kind='worker' AND res.workspace_id=$2
 		JOIN krun_worker_environments e ON e.worker_id=r.worker_id AND e.env_name=r.env_name AND e.enabled
 		JOIN krun_worker_placements p ON p.worker_id=r.worker_id AND p.pool_id=r.pool AND p.org_id=$2 AND p.role='primary' AND p.state='active'
 		JOIN krun_worker_versions v ON v.worker_id=r.worker_id AND v.env_name=r.env_name AND (

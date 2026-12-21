@@ -118,11 +118,17 @@ const login=await api('/api/auth/local/login','POST',new URLSearchParams({return
 const callback=new URL(login.redirect_url,origin);await api(callback.pathname+callback.search,'GET',undefined,303,{session:true});
 let me=await api('/api/auth/me','GET',undefined,200,{session:true});if(!me.system_admin)kubectl('exec','-n','workers-mvp','deploy/backend','-c','backend','--','/app/krun-server','bootstrap','--config','/config/control.yaml','--user',me.user.user_id);
 csrf=(await api('/api/auth/csrf','POST',undefined,200,{session:true})).csrf_token;
-const credential=await api('/api/v1/system/api-keys','POST',{name:'Workers kind verification',expires_in:86400,policy:{schema_version:1,statements:[{effect:'allow',actions:['*'],resource:{kind:'*',all_in_system:true}}]}},201,{session:true});key=credential.key;
-writeFileSync(generatedPath('api-key.json'),JSON.stringify({key,expires_at:credential.expires_at}),{mode:0o600});chmodSync(generatedPath('api-key.json'),0o600);
-const run=randomUUID().slice(0,8);
-const org=await api('/api/v1/orgs','POST',{name:'Workers '+run},201,{session:true});const service=await api('/api/v1/orgs/'+org.id+'/workers','POST',{name:'orders-'+run},201);const base='/api/v1/orgs/'+org.id+'/workers/'+service.id;
-const previewsPath='/api/v1/cloudflare/client/v4/accounts/'+org.id+'/workers/workers/'+service.id+'/previews';
+const run = randomUUID().slice(0, 8);
+const org = await api('/api/v1/orgs', 'POST', {name: 'Workers ' + run}, 201, {session: true});
+const {workspace_id: workspace} = await api('/api/v1/orgs/' + org.id + '/workspaces', 'POST', {name: 'Workers ' + run}, 201, {session: true});
+const scope = '/api/v1/orgs/' + org.id + '/workspaces/' + workspace;
+const credential = await api('/api/v1/me/api-keys', 'POST', {name: 'Workers kind verification', expires_in: 86400}, 201, {session: true});
+key = credential.key;
+writeFileSync(generatedPath('api-key.json'), JSON.stringify({key, expires_at: credential.expires_at}), {mode: 0o600});
+chmodSync(generatedPath('api-key.json'), 0o600);
+const service = await api(scope + '/workers', 'POST', {name: 'orders-' + run}, 201);
+const base = scope + '/workers/' + service.id;
+const previewsPath = '/api/v1/cloudflare/client/v4/accounts/' + workspace + '/workers/workers/' + service.id + '/previews';
 async function createPreview(name){return (await api(previewsPath,'POST',{name},200)).result;}
 const initialPods=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp).map(p=>({name:p.metadata.name,uid:p.metadata.uid,restarts:p.status.containerStatuses[0].restartCount}));
 await check('candidate validator is isolated from the serving Service',async()=>{
@@ -228,7 +234,7 @@ await check('authenticated real Kubernetes build finalizes S3 archive', async ()
 });
 await check('preview version waits for actual runtime and Gateway adoption',async()=>{await createPreview('fix-auth');const op=await publish(b1.id,'fix-auth',0);assert(op.steps.every(s=>s.state==='done'));const envs=(await api(base+'/environments')).items;hostTest=environmentHost(envs.find(e=>e.name==='fix-auth'));hostProd=environmentHost(envs.find(e=>e.name==='production'));assert(hostTest&&hostProd);const r=await invoke(hostTest,'/orders?id=1');assert.equal(r.status,200);assert.equal(r.body.version,'v1-'+run);assert.equal(r.body.environment,'fix-auth');assert(r.body.url.includes('/orders?id=1'));assert.equal(envs.find(e=>e.name==='production').deployment_revision,0);return {operation:op.id,response:r.body};});
 await check('repository build uses TLS Git and the Wrangler build-pack Job',async()=>{
- const providers=await api('/api/v1/orgs/'+org.id+'/workers/repository-providers');assert(providers.items.some(provider=>provider.id==='kind-git'));
+ const providers=await api(scope+'/workers/repository-providers');assert(providers.items.some(provider=>provider.id==='kind-git'));
  const binding=await api(base+'/repository','PUT',{source:{provider_id:'kind-git',repository:'fixture/worker',ref:'main',root_directory:'.'},expected_revision:0});assert.equal(binding.revision,1);
  repositoryBuild=await build({source_type:'repository',repository_revision:binding.revision,ref:'main'});assert(repositoryBuild.artifact_id);assert.match(repositoryBuild.repository_source.commit,/^[0-9a-f]{40}$/);
  const job=JSON.parse(kubectl('get','job',repositoryBuild.job,'-n','workers-mvp','-o','json'));assert.deepEqual(job.spec.template.spec.initContainers.map(container=>container.name),['builder-build']);assert.deepEqual(job.spec.template.spec.containers.map(container=>container.name),['builder-pack']);
@@ -275,13 +281,30 @@ await check('compiler cannot read files outside project', async () => {
   return { build_id: b.id };
 });
 await check('candidate module initialization failure leaves current Version',async()=>{const bad=await build({entrypoint:'index.ts',files:{'index.ts':`throw new Error('candidate-init-failed'); export default {fetch(){return new Response('bad')}}`}});const op=await api(base+'/environments/production/deployments','POST',{build_id:bad.id,expected_revision:3,idempotency_key:randomUUID()},202);const result=await poll(base+'/operations/'+op.id,['failed']);assert(result.error.includes('Candidate'));assert.equal((await invoke(hostProd)).body.version,'v1-'+run);assert.equal((await api(base+'/environments')).items.find(e=>e.name==='production').deployment_revision,3);return {operation:op.id,error:result.error};});
-await check('API Key is scoped to environment and cannot publish production',async()=>{const limited=await api('/api/v1/orgs/'+org.id+'/api-keys','POST',{name:'test only',expires_in:3600,policy:{schema_version:1,statements:[{effect:'allow',actions:['worker.publish','worker.read','worker.version.read'],resource:{kind:'worker',organization_id:org.id,ids:[service.id]},conditions:{environments:['fix-auth']}}]}},201,{session:true});const r=await request(base+'/environments/production/deployments','POST',{build_id:b1.id,expected_revision:3,idempotency_key:randomUUID()},{token:limited.key});assert.equal(r.status,403);const visible=await api(base+'/environments','GET',undefined,200,{token:limited.key});assert.deepEqual(visible.items.map(e=>e.name),['fix-auth']);assert.equal((await api(base+'/builds','GET',undefined,200,{token:limited.key})).items.length,0);return {denied:r.status,visible:['fix-auth']};});
+await check('API Key is scoped to environment and cannot publish production', async () => {
+ const limited = await api(scope + '/api-keys', 'POST', {
+  name: 'test only', expires_in: 3600,
+  policy: {schema_version: 1, statements: [{
+   effect: 'allow', actions: ['worker.publish', 'worker.version.read'],
+   resource: {kind: 'worker', ids: [service.id]}, conditions: {environments: ['fix-auth']}
+  }]}
+ }, 201, {session: true});
+ const auth = {token: limited.key};
+ const r = await request(base + '/environments/production/deployments', 'POST', {
+  build_id: b1.id, expected_revision: 3, idempotency_key: randomUUID()
+ }, auth);
+ assert.equal(r.status, 403);
+ const versions = await api(base + '/versions', 'GET', undefined, 200, auth);
+ assert.deepEqual([...new Set(versions.items.map(v => v.environment))], ['fix-auth']);
+ assert.equal((await api(base + '/builds', 'GET', undefined, 200, auth)).items.length, 0);
+ return {denied: r.status, visible: ['fix-auth']};
+});
 await check('preview lifecycle: create, publish with own variables, then delete',async()=>{await createPreview('demo-preview');await api(base+'/environments/demo-preview','PATCH',{expected_revision:1,variables:{GREETING:'preview-value'}});await publish(b1.id,'demo-preview',0);const envs=(await api(base+'/environments')).items;const stage=envs.find(e=>e.name==='demo-preview');assert.equal((await invoke(environmentHost(stage))).body.greeting,'preview-value');await api(previewsPath+'/demo-preview','DELETE',undefined,200);assert.equal((await api(base+'/environments')).items.some(e=>e.name==='demo-preview'),false);const recreated=await createPreview('demo-preview');await api(previewsPath+'/demo-preview','DELETE',undefined,200);return {deleted:'demo-preview',recreated:recreated.name,baseline:envs.find(e=>e.name==='production').name};});
 await check('business network and platform credentials are absent',async()=>{const r=await invoke(hostTest,'/probe');assert.equal(r.status,200);assert.equal(r.body.blocked,true);assert.equal(r.body.tcpBlocked,true);assert(!r.body.bindings.some(n=>['PLATFORM','LOADER','RUNTIME_TOKEN','MANAGEMENT_TOKEN'].includes(n)));return r.body;});
 await check('build idempotency and content addressed Artifact deduplication',async()=>{const data={environment:'fix-auth',...source('v1-'+run),idempotency_key:randomUUID()};const a=await api(base+'/builds','POST',data,202);const b=await api(base+'/builds','POST',data);assert.equal(a.id,b.id);const done=await poll(base+'/builds/'+a.id,['succeeded']);assert.equal(done.artifact_id,b1.artifact_id);const conflict=await request(base+'/builds','POST',{...data,...source('different')});assert.equal(conflict.status,409);return {same_build:a.id,artifact:done.artifact_id};});
-await check('invalid paths and cross-service Artifact access rejected',async()=>{const r=await request(base+'/builds','POST',{environment:'fix-auth',entrypoint:'../bad.ts',files:{'../bad.ts':'x'},idempotency_key:randomUUID()});assert.equal(r.status,422);const other=await api('/api/v1/orgs/'+org.id+'/workers','POST',{name:'unrelated'},201);const x=await request('/api/v1/orgs/'+org.id+'/workers/'+other.id+'/artifacts/'+b1.artifact_id);assert.equal(x.status,404);return {path:r.status,other_service:x.status};});
+await check('invalid paths and cross-service Artifact access rejected',async()=>{const r=await request(base+'/builds','POST',{environment:'fix-auth',entrypoint:'../bad.ts',files:{'../bad.ts':'x'},idempotency_key:randomUUID()});assert.equal(r.status,422);const other=await api(scope+'/workers','POST',{name:'unrelated'},201);const x=await request(scope+'/workers/'+other.id+'/artifacts/'+b1.artifact_id);assert.equal(x.status,404);return {path:r.status,other_service:x.status};});
 await check('publishing never restarted the runtime Pods',async()=>{const now=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp);assert.deepEqual(now.map(p=>p.metadata.uid).sort(),initialPods.map(p=>p.uid).sort());assert(now.every(p=>p.status.containerStatuses[0].restartCount===initialPods.find(x=>x.uid===p.metadata.uid).restarts));return initialPods;});
-writeFileSync(generatedPath('test-service.json'),JSON.stringify({org:org.id,service:service.id,base,hostTest,hostProd,b1:b1.id,prodFirst:prodFirst.version_id},null,2));
+writeFileSync(generatedPath('test-service.json'),JSON.stringify({org:org.id,workspace,service:service.id,base,hostTest,hostProd,b1:b1.id,prodFirst:prodFirst.version_id},null,2));
 await check('control restart recovers durable state and object-backed code',async()=>{kubectl('rollout','restart','deployment/backend','-n','workers-mvp');kubectl('rollout','status','deployment/backend','-n','workers-mvp','--timeout=120s');await startForward();const history=await api(base+'/environments/production/history');assert.equal(history.items.length,3);assert.equal((await invoke(hostProd)).body.version,'v1-'+run);return {history:history.items.length};});
 let recoveryBuild;
 await check('control interruption during build resumes the durable Job',async()=>{
@@ -393,7 +416,7 @@ await check('Secret put and delete create configuration-only Versions and deploy
  return {put_version:deployed.version_id,delete_version:removed.version_id,artifact:assetBuild.artifact_id,value_exposed:false};
 });
 await check('static domains authorize reads while the artifact bucket stays private', async () => {
-  const path = '/' + org.id + '/' + service.id + '/' + assetArtifact.archive_sha256 + '/index.html';
+  const path = '/' + workspace + '/' + service.id + '/' + assetArtifact.archive_sha256 + '/index.html';
   let staticResponse;
   for (let attempt = 0; attempt < 20; attempt++) {
     staticResponse = await invoke('static.workers.test', path);
@@ -409,7 +432,7 @@ await check('static domains authorize reads while the artifact bucket stays priv
   const privateObjects = [
     '/pub' + path,
     '/int' + path,
-    '/v1/' + org.id + '/sha256/' + assetArtifact.archive_sha256 + '/bundle.tar.gz',
+    '/v1/' + workspace + '/sha256/' + assetArtifact.archive_sha256 + '/bundle.tar.gz',
   ];
   for (const object of privateObjects) {
     assert.equal(testerGet(storage + object).status, 403, object);
@@ -426,8 +449,8 @@ await check('gateway instances are isolated per domain binding',async()=>{
  assert.equal(mixed.status,422);
  // Publish a separate external-profile service so both Gateway instances have
  // a real route, then prove neither accepts the other service's Host header.
- const publicService=await api('/api/v1/orgs/'+org.id+'/workers','POST',{name:'public-'+run},201);
- const publicBase='/api/v1/orgs/'+org.id+'/workers/'+publicService.id;
+ const publicService=await api(scope+'/workers','POST',{name:'public-'+run},201);
+ const publicBase=scope+'/workers/'+publicService.id;
  const profile=await api(publicBase+'/network-profile','PUT',{network_profile:'external-service',expected_revision:0});
  assert.equal(profile.network_profile.id,'external-service');assert.deepEqual(profile.selected,['external']);
  const publicBuild=await buildAt(publicBase,source('public-'+run));
@@ -458,12 +481,12 @@ await check('exported console and API share the same origin',async()=>{
 });
 await check('site pagination is complete and shared Gateway routes stay bounded',async()=>{
  const routeCount=()=>JSON.parse(kubectl('get','httproutes','-n','workers-mvp','-o','json')).items.filter(r=>r.metadata.name.startsWith('workers-')).length;
- const before=routeCount();const expected=new Set((await api('/api/v1/orgs/'+org.id+'/workers')).items.map(r=>r.id));
- const profiles=await api('/api/v1/orgs/'+org.id+'/workers/network-profiles');const profile=profiles.items.find(p=>p.default)?.id||profiles.items[0].id;
- for(let i=0;i<105;i++){const r=await api('/api/v1/orgs/'+org.id+'/workers','POST',{name:'cursor-'+run+'-'+i},201);await api('/api/v1/orgs/'+org.id+'/workers/'+r.id+'/network-profile','PUT',{network_profile:profile,expected_revision:0});expected.add(r.id)}
+ const before=routeCount();const expected=new Set((await api(scope+'/workers')).items.map(r=>r.id));
+ const profiles=await api(scope+'/workers/network-profiles');const profile=profiles.items.find(p=>p.default)?.id||profiles.items[0].id;
+ for(let i=0;i<105;i++){const r=await api(scope+'/workers','POST',{name:'cursor-'+run+'-'+i},201);await api(scope+'/workers/'+r.id+'/network-profile','PUT',{network_profile:profile,expected_revision:0});expected.add(r.id)}
  const seen=new Set();let after='',pages=0;
  do{
-  const page=await api('/api/v1/orgs/'+org.id+'/workers?limit=37&after='+encodeURIComponent(after));assert(page.items.length<=37);
+  const page=await api(scope+'/workers?limit=37&after='+encodeURIComponent(after));assert(page.items.length<=37);
   for(const item of page.items){assert(!seen.has(item.id));seen.add(item.id)}
   after=page.next_after||'';pages++;assert(pages<10);
  }while(after);
@@ -490,13 +513,13 @@ await check('resource configuration separates deployment targets and reports cur
  return {protocol:2,target_generation:stored,applied:propagation.applied,unsubscribed:propagation.unsubscribed,ready_members:propagation.total};
 });
 await check('background GC removes indexed artifact files and preserves live assets',async()=>{
- const doomed=await api('/api/v1/orgs/'+org.id+'/workers','POST',{name:'gc-'+run},201);
- const target='/api/v1/orgs/'+org.id+'/workers/'+doomed.id;
+ const doomed=await api(scope+'/workers','POST',{name:'gc-'+run},201);
+ const target=scope+'/workers/'+doomed.id;
  const input=sourceBundle({'index.ts':'export default {fetch(){return new Response("gc")}}'},{'index.html':'GC fixture'});
  const upload=await api(target+'/source-uploads','POST',{},201);testerPut(upload.upload_url,input.toString('base64'));
  const b=await buildAt(target,{source_type:'upload',entrypoint:'index.ts',source_upload:upload.source_upload,assets:{directory:'public',run_worker_first:[],not_found_handling:'none',html_handling:'none'}});
  const artifact=await api(target+'/artifacts/'+b.artifact_id);
- const objectURL=storage+'/pub/'+org.id+'/'+doomed.id+'/'+artifact.archive_sha256+'/index.html';assert.equal(controlStorageGet(objectURL).status,200);
+ const objectURL=storage+'/pub/'+workspace+'/'+doomed.id+'/'+artifact.archive_sha256+'/index.html';assert.equal(controlStorageGet(objectURL).status,200);
  assert.equal(Number(sql(`SELECT count(*) FROM worker_asset_objects WHERE artifact_id='${artifact.id}'`)),2);
  sql(`WITH private AS(DELETE FROM krun_worker_build_private WHERE build_id='${b.id}') DELETE FROM krun_worker_builds WHERE build_id='${b.id}'`);
  sql(`UPDATE krun_worker_artifacts SET created_at=now()-interval '31 days' WHERE artifact_id='${artifact.id}'`);
@@ -505,7 +528,7 @@ await check('background GC removes indexed artifact files and preserves live ass
   if(Number(sql(`SELECT count(*) FROM krun_worker_artifacts WHERE artifact_id='${artifact.id}'`))===0){removed=true;break}await sleep(1000);
  }
  assert(removed,'artifact GC did not converge');assert.equal(Number(sql(`SELECT count(*) FROM worker_asset_objects WHERE artifact_id='${artifact.id}'`)),0);assert.equal(controlStorageGet(objectURL).status,404);
- const live=await invoke('static.workers.test','/'+org.id+'/'+service.id+'/'+assetArtifact.archive_sha256+'/index.html');assert.equal(live.status,200);
+ const live=await invoke('static.workers.test','/'+workspace+'/'+service.id+'/'+assetArtifact.archive_sha256+'/index.html');assert.equal(live.status,200);
  return {removed_artifact:artifact.id,removed_files:2,live_assets:live.status};
 });
 let savedVersion,previewDeployment,pinnedHost;

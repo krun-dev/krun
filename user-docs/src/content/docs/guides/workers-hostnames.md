@@ -69,54 +69,54 @@ Worker 名称超过 40 个字符时无法生成固定部署地址，超过 54 �
 ## krun CLI
 
 需要安装 krun CLI 和 curl。交互使用 `krun login`；CI 设置 `KRUN_ENDPOINT` 与
-`KRUN_TOKEN`。组织管理员可以操作，API Key 还需要在组织资源上允许
-`worker.hostname.read`、`worker.hostname.manage`，在目标 Worker 的 production
-环境上允许 `worker.read` 和 `worker.update`。两个入口修改 Worker 路由时都使用这套权限；改绑时需要修改原目标与新目标的权限。按 [API Key 创建指南](/docs/guides/krun-cli.html) 授权，
-将以下策略中的 `ORG_ID`、`WEB_ID`、`API_ID` 替换为真实 ID：
+`KRUN_TOKEN`。工作空间管理员可通过 `krun workspace list` 确认工作空间 ID，把下列策略保存为 `hostname-key.yaml`，将 `WORKSPACE_ID`、`WEB_ID`、`API_ID` 替换为工作空间和两个目标 Worker 的真实 ID。改绑时需要同时具备原目标和新目标的修改权限。
 
 ```yaml
-schema_version: 1
-statements:
-  - effect: allow
-    actions: [worker.hostname.read, worker.hostname.manage]
-    resource: {organization_id: ORG_ID, kind: organization, ids: [ORG_ID]}
-    conditions: {}
-  - effect: allow
-    actions: [worker.read, worker.update]
-    resource: {organization_id: ORG_ID, kind: worker, ids: [WEB_ID, API_ID]}
-    conditions: {environments: [production]}
+name: hostnames
+expires_in: 86400
+policy:
+  schema_version: 1
+  statements:
+    - effect: allow
+      actions: [worker.hostname.read, worker.hostname.manage]
+      resource: {kind: workspace, ids: [WORKSPACE_ID]}
+    - effect: allow
+      actions: [worker.read, worker.update]
+      resource: {kind: worker, ids: [WEB_ID, API_ID]}
 ```
+
+将 `ORG_ID`、`WORKSPACE_ID` 设为实际 ID，执行 `krun workspace-keys create --org "$ORG_ID" --workspace "$WORKSPACE_ID" --file hostname-key.yaml` 签发工作空间 Key。
 
 要绑定整域，先把 `ORG_ID` 设为组织 ID，`WORKER` 设为 Worker 短名或 ID。从 `list`
 的 `suffixes` 读取 Worker 自定义后缀 ID，设为 `CUSTOM_SUFFIX_ID`。绑定成功后，可从
 `items` 中读取域名和 revision，设为 `CUSTOM_HOST`、`CUSTOM_REVISION` 后解绑。
 
 ```sh
-krun workers custom-domains list --org "$ORG_ID" --worker "$WORKER"
-krun workers custom-domains attach --org "$ORG_ID" --worker "$WORKER" --suffix "$CUSTOM_SUFFIX_ID" --label orders
-krun workers custom-domains detach --org "$ORG_ID" --worker "$WORKER" --host "$CUSTOM_HOST" --revision "$CUSTOM_REVISION"
+krun workers custom-domains list --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER"
+krun workers custom-domains attach --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER" --suffix "$CUSTOM_SUFFIX_ID" --label orders
+krun workers custom-domains detach --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER" --host "$CUSTOM_HOST" --revision "$CUSTOM_REVISION"
 ```
 
 先把 `ORG_ID` 设为组织 ID，执行 `list`，从 `suffixes` 中取得后缀 ID。
 把 `SUFFIX_ID`、`WEB_WORKER`、`API_WORKER` 设为后缀 ID 和两个目标 Worker 的短名或 ID。
 
 ```sh
-krun domains list --org "$ORG_ID"
+krun domains list --org "$ORG_ID" --workspace "$WORKSPACE_ID"
 cat > hostname-routes.json <<EOF_ROUTES
 [
   {"match":"prefix","path":"/","worker_id":"$WEB_WORKER","enabled":true},
   {"match":"prefix","path":"/api","worker_id":"$API_WORKER","enabled":true}
 ]
 EOF_ROUTES
-krun domains claim --org "$ORG_ID" --suffix "$SUFFIX_ID" --label shop --routes hostname-routes.json
-krun domains list --org "$ORG_ID" --worker "$API_WORKER"
+krun domains claim --org "$ORG_ID" --workspace "$WORKSPACE_ID" --suffix "$SUFFIX_ID" --label shop --routes hostname-routes.json
+krun domains list --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$API_WORKER"
 ```
 
 申请成功会返回 `host` 和 `revision`。后续从列表读取最新值并设为 `HOST` 和 `REVISION`。
 `set` 提交完整路径表；改完文件后执行：
 
 ```sh
-krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes hostname-routes.json
+krun domains set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --host "$HOST" --revision "$REVISION" --routes hostname-routes.json
 ```
 
 要从 Worker 的角度编辑，用 `krun domains list --worker` 查该 Worker 的绑定和可选域名
@@ -124,20 +124,20 @@ krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes 
 路由文件列出这个域名下指向当前 Worker 的全部规则，目标由 `--worker` 指定。
 
 ```sh
-krun domains list --org "$ORG_ID" --worker "$API_WORKER"
+krun domains list --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$API_WORKER"
 cat > worker-hostname-routes.json <<'EOF_WORKER_ROUTES'
 [
   {"match":"prefix","path":"/api","enabled":true},
   {"match":"exact","path":"/api/health","enabled":true}
 ]
 EOF_WORKER_ROUTES
-krun domains set --org "$ORG_ID" --worker "$API_WORKER" --host "$HOST" --revision "$REVISION" --routes worker-hostname-routes.json
+krun domains set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$API_WORKER" --host "$HOST" --revision "$REVISION" --routes worker-hostname-routes.json
 ```
 
 要撤除全部流量并保留域名占用，从列表重新读取 revision 后执行：
 
 ```sh
-krun domains retire --org "$ORG_ID" --host "$HOST" --revision "$REVISION"
+krun domains retire --org "$ORG_ID" --workspace "$WORKSPACE_ID" --host "$HOST" --revision "$REVISION"
 ```
 
 `krun domains list` 中的 `origins` 是可用的静态站点和 HTTP 服务列表。在路由文件
@@ -152,7 +152,7 @@ cat > hostname-routes.json <<EOF_ROUTES
   {"match":"prefix","path":"/api","worker_id":"$API_WORKER","enabled":true}
 ]
 EOF_ROUTES
-krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes hostname-routes.json
+krun domains set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --host "$HOST" --revision "$REVISION" --routes hostname-routes.json
 ```
 
 ## Cloudflare API 与 Wrangler
@@ -178,7 +178,7 @@ krun domains set --org "$ORG_ID" --host "$HOST" --revision "$REVISION" --routes 
 ```sh
 export CLOUDFLARE_API_BASE_URL="$KRUN_ENDPOINT/api/v1/cloudflare/client/v4"
 export CLOUDFLARE_API_TOKEN="$KRUN_TOKEN"
-export CLOUDFLARE_ACCOUNT_ID="$ORG_ID"
+export CLOUDFLARE_ACCOUNT_ID="$WORKSPACE_ID"
 npx wrangler@4.173.1 triggers deploy --config wrangler.jsonc
 ```
 

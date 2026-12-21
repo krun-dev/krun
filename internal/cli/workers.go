@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-const workersHelp = `Usage: krun workers COMMAND [--org ID]
+const workersHelp = `Usage: krun workers COMMAND [--org ID] [--workspace ID]
+  krun workers create --workspace ID --name NAME (find IDs with krun workspace list)
   list, create, get, delete           Manage Worker resources (names are immutable)
   environments                      Manage production and preview environments
   previews-base                     Configure defaults for new previews
@@ -89,8 +90,11 @@ func (c *Client) workerLogEntries(ctx context.Context, args []string) error {
 
 func (c *Client) workerResource(ctx context.Context, action string, args []string) error {
 	f := flags("workers "+action, c.Err)
-	org := c.orgFlag(f)
 	var id, name, after, search string
+	target := workerScope{resourceScope: c.resourceFlags(f), worker: &id}
+	if action == "get" || action == "delete" {
+		f.StringVar(&id, "id", "", "Worker ID, locator or full resource path")
+	}
 	var limit int
 	switch action {
 	case "list":
@@ -99,20 +103,14 @@ func (c *Client) workerResource(ctx context.Context, action string, args []strin
 		f.StringVar(&search, "search", "", "Search by Worker name or ID")
 	case "create":
 		f.StringVar(&name, "name", "", "Globally unique lowercase Worker name (immutable DNS label)")
-	default:
-		f.StringVar(&id, "id", "", "Worker ID, locator or full resource path")
 	}
 	if err := parseFlags(f, args); err != nil {
 		return err
 	}
-	if err := resolveResourcePath(f, "workers", org, &id); err != nil {
-		return err
-	}
-	orgPath, err := organizationPath(*org)
+	base, err := target.collectionPath(f)
 	if err != nil {
 		return err
 	}
-	base := orgPath + "/workers"
 	switch action {
 	case "list":
 		if limit < 1 || limit > 200 {
@@ -127,6 +125,9 @@ func (c *Client) workerResource(ctx context.Context, action string, args []strin
 		}
 		return c.call(ctx, "GET", base+"?"+query.Encode(), nil)
 	case "create":
+		if *target.workspace == "" {
+			return errors.New("--workspace is required to create a Worker. Run krun workspace list to find its ID")
+		}
 		if err := requireID(name, "name"); err != nil {
 			return err
 		}
@@ -138,7 +139,11 @@ func (c *Client) workerResource(ctx context.Context, action string, args []strin
 	path := base + "/" + url.PathEscape(id)
 	switch action {
 	case "delete":
-		return c.cloudflareCall(ctx, "DELETE", cloudflareWorker(*org, id), nil)
+		account, err := c.resourceAccount(ctx, target.resourceScope)
+		if err != nil {
+			return err
+		}
+		return c.cloudflareCall(ctx, "DELETE", cloudflareWorker(account, id), nil)
 	default:
 		return c.call(ctx, "GET", path, nil)
 	}
@@ -156,11 +161,11 @@ func (c *Client) routing(ctx context.Context, group string, args []string) error
 	action, args := args[0], args[1:]
 	f := flags("workers "+group+" "+action, c.Err)
 	if action == "list" {
-		org := c.orgFlag(f)
+		scope := c.resourceFlags(f)
 		if err := parseFlags(f, args); err != nil {
 			return err
 		}
-		base, err := organizationPath(*org)
+		base, err := scope.base()
 		if err != nil {
 			return err
 		}

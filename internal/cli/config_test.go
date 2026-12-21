@@ -209,9 +209,13 @@ func TestDefaultOrganizationScope(t *testing.T) {
 		path string
 	}{
 		{[]string{"workers", "list"}, "/api/v1/orgs/org-default/workers"},
+		{[]string{"workers", "create", "--workspace", "ws-a", "--name", "demo"}, "/api/v1/orgs/org-default/workspaces/ws-a/workers"},
+		{[]string{"workers", "list", "--workspace", "ws-a"}, "/api/v1/orgs/org-default/workspaces/ws-a/workers"},
+		{[]string{"build", "logs", "--worker", "org-a/workspaces/ws-a/workers/demo", "--build", "build"}, "/api/v1/orgs/org-a/workspaces/ws-a/workers/demo/builds/build/logs"},
 		{[]string{"workers", "repository", "providers"}, "/api/v1/orgs/org-default/workers/repository-providers"},
 		{[]string{"workers", "list", "--org", "org-explicit"}, "/api/v1/orgs/org-explicit/workers"},
 		{[]string{"build", "logs", "--worker", "worker", "--build", "build"}, "/api/v1/orgs/org-default/workers/worker/builds/build/logs"},
+		{[]string{"r2", "bucket", "list", "--workspace", "ws-a"}, "/api/v1/orgs/org-default/workspaces/ws-a/buckets"},
 		{[]string{"r2", "bucket", "list"}, "/api/v1/orgs/org-default/buckets"},
 		{[]string{"members", "list"}, "/api/v1/orgs/org-default/members"},
 		{[]string{"groups", "list", "--system"}, "/api/v1/system/groups"},
@@ -234,6 +238,10 @@ func TestDefaultOrganizationScope(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"workers", "list", "--endpoint", otherEndpoint.URL},
+		{"workers", "create", "--name", "demo"},
+		{"workers", "create", "--workspace", "..", "--name", "demo"},
+		{"workers", "get", "--id", "org-a/workspaces/ws-a/workers/demo", "--workspace", "ws-b"},
+		{"workers", "get", "--id", "org-a/workers/demo", "--workspace", "ws-a"},
 		{"audit", "--system", "--org", "org-explicit"},
 		{"audit", "--org="},
 	} {

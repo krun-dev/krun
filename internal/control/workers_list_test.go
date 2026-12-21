@@ -19,14 +19,14 @@ func TestWorkerSearchPaginationAndCreationTime(t *testing.T) {
 	if err := store.Update(context.Background(), PartitionAll, func(st *State) error {
 		for i := 0; i < 5; i++ {
 			id := fmt.Sprintf("list-%02d", i)
-			st.Resources[id] = Resource{ID: id, Kind: "worker", Organization: "org-a", Name: "Search Demo", Revision: 1, Created: created}
+			st.Resources[id] = Resource{ID: id, Kind: "worker", Organization: "org-a", Workspace: workerTestWS, Name: "Search Demo", Revision: 1, Created: created}
 		}
 		st.Resources["list-other"] = Resource{ID: "list-other", Kind: "worker", Organization: "org-b", Name: "Search Demo", Revision: 1}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	base := "/api/v1/orgs/org-a/workers"
+	base := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers"
 	var page struct {
 		Items     []workerapp.WorkerSummary `json:"items"`
 		NextAfter string                    `json:"next_after"`
@@ -66,22 +66,23 @@ func TestWorkerSearchPaginationAndCreationTime(t *testing.T) {
 		t.Fatal(response.Code, response.Body.String())
 	}
 
-	response = request(s, "POST", "/api/v1/orgs/org-a/workers", "krun_cli_admin", `{"name":"fresh-worker"}`)
+	ws := newWorkerWorkspace(t, s, "org-a")
+	response = request(s, "POST", "/api/v1/orgs/org-a/workspaces/"+ws+"/workers", "krun_cli_admin", `{"name":"fresh-worker"}`)
 	var resource Resource
 	if err := json.Unmarshal(response.Body.Bytes(), &resource); err != nil || response.Code != 201 || resource.Created.IsZero() {
 		t.Fatalf("creation time missing: %d %s", response.Code, response.Body.String())
 	}
-	response = request(s, "PATCH", "/api/v1/orgs/org-a/workers/"+resource.ID, "krun_cli_admin", `{"name":"renamed-worker","expected_revision":1}`)
+	response = request(s, "PATCH", "/api/v1/orgs/"+resource.ResourcePath, "krun_cli_admin", `{"name":"renamed-worker","expected_revision":1}`)
 	if response.Code != 422 {
 		t.Fatalf("Worker rename accepted: %d %s", response.Code, response.Body.String())
 	}
 	// The CF projection includes native Workers and has its own paging contract.
-	response = request(s, "GET", cfPrefix+"/accounts/org-a/workers/scripts?q=missing&limit=1", "krun_cli_admin", "")
+	response = request(s, "GET", cfPrefix+"/accounts/"+ws+"/workers/scripts?q=missing&limit=1", "krun_cli_admin", "")
 	var cf struct {
 		Success bool                  `json:"success"`
 		Result  []struct{ ID string } `json:"result"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &cf); err != nil || !cf.Success || len(cf.Result) != 2 || cf.Result[0].ID != "fixture" || cf.Result[1].ID != "fresh-worker" {
+	if err := json.Unmarshal(response.Body.Bytes(), &cf); err != nil || !cf.Success || len(cf.Result) != 1 || cf.Result[0].ID != "fresh-worker" {
 		t.Fatalf("CF scripts changed: %d %s", response.Code, response.Body.String())
 	}
 }
