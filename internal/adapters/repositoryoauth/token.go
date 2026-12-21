@@ -26,6 +26,12 @@ func (c *Client) Exchange(ctx context.Context, provider appconfig.WorkerReposito
 	defer cancel()
 	token, err := c.RepositoryOAuthConfig(provider).Exchange(confined, code)
 	if err != nil {
+		// A failed CONNECT, timeout or upstream outage is not a rejected grant.
+		var response *oauth2.RetrieveError
+		if !errors.As(err, &response) || response.Response == nil ||
+			response.Response.StatusCode >= 500 || response.Response.StatusCode == http.StatusTooManyRequests {
+			return Grant{}, &Unavailable{Cause: err}
+		}
 		return Grant{}, err
 	}
 	return Grant{AccessToken: token.AccessToken, TokenType: token.TokenType, RefreshToken: token.RefreshToken, Expiry: token.Expiry}, nil

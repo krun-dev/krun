@@ -34,6 +34,7 @@ workers:
       enabled: true
       priority: 20
       base_url: https://github.com
+      github_proxy_url: ${KRUN_REPO_GITHUB_PROXY_URL:-}
     - id: gitlab
       type: gitlab
       name: GitLab.com
@@ -53,7 +54,24 @@ workers:
 
 Access Token、Refresh Token 和到期时间保存在控制面的私有凭据表。列表请求只发送到配置的 Git 平台，分页按用户操作触发。API 响应和构建 Job 输入只包含所需的仓库元数据。OAuth 和仓库 API 请求固定到受信任的来源并拒绝重定向，受连接、响应体和总时限约束。可信内网 GitLab 通过 `allow_private_network` 显式放行。
 
-仓库 ref 解析和浅克隆统一使用 [Git smart HTTP](https://git-scm.com/docs/http-protocol)，直接访问 provider 的固定 HTTPS origin（例如 `https://github.com/<owner>/<repo>.git`）。公开仓库匿名读取；私有仓库只在 Git 请求的 Basic Auth 中使用短期或管理员只读 Token，错误和构建日志会清理 URL 与凭据。控制面把 commit 固定后只拉取该 commit；服务端不支持 exact-SHA want 时最多回退到深度 32 的指定 ref，并在 checkout 前再次核对 commit。
+仓库 ref 解析和浅克隆统一使用 [Git smart HTTP](https://git-scm.com/docs/http-protocol)，使用 provider 的固定 HTTPS origin（例如 `https://github.com/<owner>/<repo>.git`）。公开仓库匿名读取；私有仓库只在 Git 请求的 Basic Auth 中使用短期或管理员只读 Token，错误和构建日志会清理 URL 与凭据。控制面把 commit 固定后只拉取该 commit；服务端不支持 exact-SHA want 时最多回退到深度 32 的指定 ref，并在 checkout 前再次核对 commit。
+
+## 仅为 GitHub 仓库配置出口代理
+
+如果浏览器可以完成 GitHub 授权，但控制面无法访问 GitHub，可以在对应的 `workers.repository_providers` 条目中设置 `github_proxy_url`。此选项只接受 `type: github`。留空或省略时沿用原来的连接方式。
+
+使用上面的环境变量引用时，在控制面的启动环境中设置 `KRUN_REPO_GITHUB_PROXY_URL`，例如 `http://proxy.example.com:3128` 或 `https://proxy.example.com:8443`。填写受信任的 HTTP 或 HTTPS 代理地址，不带用户名、密码、路径、查询串或片段。HTTPS 代理的证书必须受控制面信任。
+
+代理需支持 CONNECT，并允许以下两个目标。代理解析 GitHub 的域名，控制面仍校验隧道内的 GitHub TLS 证书。连接失败时不会绕过代理直连。
+
+| 目标 | 请求 |
+| --- | --- |
+| `github.com:443` | OAuth 授权码交换、令牌刷新、Git 引用解析和源码拉取 |
+| `api.github.com:443` | 已授权仓库列表 |
+
+浏览器授权页和回调地址保持不变。此配置不影响 GitLab、控制台登录、构建任务中的依赖下载或 Worker 的出网策略。无需设置进程级 `HTTP_PROXY` 或 `HTTPS_PROXY`，这些变量可能影响其他客户端。
+
+重启控制面后，从「个人设置 → Git 仓库授权」连接 GitHub，列出仓库，再用测试仓库触发构建，核对代理上的 CONNECT 目标。命令行也可用 `krun workers repository authorize --org ORG_ID --provider github` 完成授权，再执行 `krun workers repository list --org ORG_ID --provider github`。使用其他来源 ID 时替换 `github`。清空该配置并重启控制面即可关闭代理。
 
 ## 后端流程
 

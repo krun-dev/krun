@@ -11,6 +11,7 @@ func TestLocalBuilderEnvironmentDoesNotInheritControlPlaneSecrets(t *testing.T) 
 	t.Setenv("PATH", "/trusted/bin")
 	t.Setenv("HTTPS_PROXY", "http://proxy.test:8080")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
+	t.Setenv("KRUN_REPO_GITHUB_PROXY_URL", "https://git-proxy.example.com")
 	t.Setenv("npm_config_userconfig", "/control-plane/.npmrc")
 	t.Setenv("NODE_OPTIONS", "--require=/control-plane/inject.js")
 
@@ -31,7 +32,7 @@ func TestLocalBuilderEnvironmentDoesNotInheritControlPlaneSecrets(t *testing.T) 
 			t.Fatalf("builder environment is missing %q: %v", strings.TrimSpace(want), env)
 		}
 	}
-	for _, forbidden := range []string{"AWS_SECRET_ACCESS_KEY", "npm_config_userconfig", "NODE_OPTIONS", "must-not-leak", ".npmrc", "inject.js"} {
+	for _, forbidden := range []string{"KRUN_REPO_GITHUB_PROXY_URL", "AWS_SECRET_ACCESS_KEY", "npm_config_userconfig", "NODE_OPTIONS", "must-not-leak", ".npmrc", "inject.js"} {
 		if strings.Contains(joined, forbidden) {
 			t.Fatalf("builder environment leaked %q: %v", forbidden, env)
 		}

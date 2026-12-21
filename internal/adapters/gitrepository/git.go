@@ -32,13 +32,20 @@ type Client struct{ Config *appconfig.Config }
 
 var RepositoryCommit = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
-// repositoryCloneURL is the HTTPS URL git talks to.
+// RepositoryCloneURL is always the canonical, user-visible URL.
 func RepositoryCloneURL(provider appconfig.WorkerRepositoryProvider, repository string) string {
-	if provider.Type == "github" {
-		return provider.BaseURL + "/" + repository + ".git"
-	}
-
 	return provider.BaseURL + "/" + repository + ".git"
+}
+
+func repositoryRemote(provider appconfig.WorkerRepositoryProvider, repository string) (*config.RemoteConfig, transport.ProxyOptions) {
+	origin := RepositoryCloneURL(provider, repository)
+	var proxy transport.ProxyOptions
+	if provider.Type == "github" && provider.GitHubProxyURL != "" {
+		origin = githubProxyScheme + "://github.com/" + repository + ".git"
+		proxy.URL = provider.GitHubProxyURL
+	}
+	remote := &config.RemoteConfig{Name: "origin", URLs: []string{origin}}
+	return remote, proxy
 }
 
 // repositoryAuth builds git credentials from a token. An empty token means an
@@ -59,11 +66,9 @@ func RepositoryAuth(provider appconfig.WorkerRepositoryProvider, token string) t
 func (s *Client) ResolveRepositoryCommit(ctx context.Context, provider appconfig.WorkerRepositoryProvider, source domain.WorkerRepositorySource, token string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	remote := git.NewRemote(memory.NewStorage(), &config.RemoteConfig{
-		Name: "origin",
-		URLs: []string{RepositoryCloneURL(provider, source.Repository)},
-	})
-	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: RepositoryAuth(provider, token)})
+	cfg, proxy := repositoryRemote(provider, source.Repository)
+	remote := git.NewRemote(memory.NewStorage(), cfg)
+	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: RepositoryAuth(provider, token), ProxyOptions: proxy})
 	if err != nil {
 		if IsAuthFailure(err) {
 			return "", fmt.Errorf("Repository access denied; connect the provider or check the administrator token")
@@ -149,7 +154,8 @@ func CloneRepository(ctx context.Context, provider appconfig.WorkerRepositoryPro
 		_ = os.RemoveAll(dir)
 		return nil, "", fmt.Errorf("Unable to prepare repository checkout")
 	}
-	remote, err := repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{RepositoryCloneURL(provider, repository)}})
+	cfg, proxy := repositoryRemote(provider, repository)
+	remote, err := repo.CreateRemote(cfg)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, "", fmt.Errorf("Unable to prepare repository checkout")
@@ -159,11 +165,12 @@ func CloneRepository(ctx context.Context, provider appconfig.WorkerRepositoryPro
 	monitorDone := make(chan struct{})
 	go MonitorRepositoryClone(cloneCtx, cancel, dir, workerartifact.RepositoryCloneDiskLimit, overLimit, monitorDone)
 	err = remote.FetchContext(cloneCtx, &git.FetchOptions{
-		Auth:     RepositoryAuth(provider, token),
-		Depth:    1,
-		Tags:     git.NoTags,
-		Force:    true,
-		RefSpecs: []config.RefSpec{config.RefSpec("+" + commit + ":refs/krun/pinned")},
+		Auth:         RepositoryAuth(provider, token),
+		ProxyOptions: proxy,
+		Depth:        1,
+		Tags:         git.NoTags,
+		Force:        true,
+		RefSpecs:     []config.RefSpec{config.RefSpec("+" + commit + ":refs/krun/pinned")},
 	})
 	if errors.Is(err, git.ErrExactSHA1NotSupported) && ref != "" {
 		fallback := ref
@@ -172,11 +179,12 @@ func CloneRepository(ctx context.Context, provider appconfig.WorkerRepositoryPro
 		}
 
 		err = remote.FetchContext(cloneCtx, &git.FetchOptions{
-			Auth:     RepositoryAuth(provider, token),
-			Depth:    32,
-			Tags:     git.NoTags,
-			Force:    true,
-			RefSpecs: []config.RefSpec{config.RefSpec("+" + fallback + ":refs/krun/fallback")},
+			Auth:         RepositoryAuth(provider, token),
+			ProxyOptions: proxy,
+			Depth:        32,
+			Tags:         git.NoTags,
+			Force:        true,
+			RefSpecs:     []config.RefSpec{config.RefSpec("+" + fallback + ":refs/krun/fallback")},
 		})
 		if errors.Is(err, git.NoErrAlreadyUpToDate) {
 			err = nil
