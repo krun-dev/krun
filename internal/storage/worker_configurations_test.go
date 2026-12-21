@@ -23,6 +23,12 @@ func TestPostgresConfigurationSnapshotsRoundTripCASAndRetention(t *testing.T) {
 		st.Workers.Buckets["config-bucket"] = domain.WorkerBucket{ID: "config-bucket", Organization: c.Organization, Name: "uploads", Store: "default", Enabled: true, Revision: 1, Created: old}
 		st.Workers.Configurations[c.ID] = c
 		st.PendingWorkerConfigurationGuards = map[string]int{c.ID: 1}
+		for _, id := range []string{"config-serving", "config-queued"} {
+			snapshot := c
+			snapshot.ID = id
+			st.Workers.Configurations[id] = snapshot
+			st.PendingWorkerConfigurationGuards[id] = 1
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -71,6 +77,17 @@ func TestPostgresConfigurationSnapshotsRoundTripCASAndRetention(t *testing.T) {
 		st.PendingWorkerConfigurationGuards = map[string]int{expired.ID: 2}
 		st.Workers.Artifacts["config-artifact"] = domain.WorkerArtifact{ID: "config-artifact", Organization: c.Organization, State: "finalized", Created: now()}
 		st.Workers.Versions["config-release"] = domain.WorkerVersion{ID: "config-release", Organization: c.Organization, Worker: c.Worker, Environment: c.Environment, Artifact: "config-artifact", Configuration: c.ID, Created: now(), Variables: map[string]any{}}
+		for _, id := range []string{"serving", "queued"} {
+			version := st.Workers.Versions["config-release"]
+			version.ID = id
+			version.Configuration = "config-" + id
+			st.Workers.Versions[id] = version
+		}
+		st.Workers.Operations["gradual"] = domain.WorkerOperation{
+			ID: "gradual", Organization: c.Organization, Worker: c.Worker, Environment: c.Environment,
+			Kind: "publish", State: "queued", Version: "config-release", Created: now(),
+			WorkerGradualRelease: domain.WorkerGradualRelease{Candidate: "queued"},
+		}
 		w := st.Workers.Workers[c.Worker]
 		env := w.Environments[c.Environment]
 		env.Version = "config-release"
@@ -81,6 +98,10 @@ func TestPostgresConfigurationSnapshotsRoundTripCASAndRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.pool.Exec(ctx, `UPDATE krun_worker_environments SET candidate_version_id='serving'
+		WHERE worker_id=$1 AND env_name=$2`, c.Worker, c.Environment); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.RetainExpired(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +110,10 @@ func TestPostgresConfigurationSnapshotsRoundTripCASAndRetention(t *testing.T) {
 			t.Fatalf("expired snapshot/binding retained in %s: %d %v", table, n, err)
 		}
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_configurations WHERE configuration_id=$1`, c.ID).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("active configuration expired: %d %v", n, err)
+	for _, id := range []string{c.ID, "config-serving", "config-queued"} {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_configurations WHERE configuration_id=$1`, id).Scan(&n); err != nil || n != 1 {
+			t.Errorf("active configuration %s expired: %d %v", id, n, err)
+		}
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_secret_versions WHERE secret_version_id=$1`, secret.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("saved configuration lost its secret: %d %v", n, err)

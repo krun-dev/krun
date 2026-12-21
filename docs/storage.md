@@ -110,6 +110,7 @@ Key 本身的到期时间和撤销状态保存在 `krun_api_keys`，对当前和
 | `krun_worker_artifacts` | 无 version 引用且超过 30 天 |
 | `krun_worker_idempotency` | 7 天 |
 | `krun_worker_history` | 每 (service, env) 最近 50 条 |
+| `krun_worker_hyperdrive_configs` | 连接配置和加密凭据长期保留，仅显式删除。`org_id` 存放工作空间 ID 或历史组织 ID。即使找不到归属记录，后台任务也不会删除配置。 |
 | `krun_worker_secret_versions` | 无环境或 Version 引用后保留 30 天 |
 | `krun_worker_asset_sessions` / `krun_worker_asset_session_files` | 资产上传能力及逐文件清单，一小时过期；文件先删、会话后删 |
 
@@ -196,12 +197,13 @@ Worker Version 的 `created_by` 与 `created_by_name` 保存创建者 ID 和保�
 
 ## Worker 命名配置历史
 
-`krun_worker_configurations` 一份配置一行，普通变量在该实体的 `variables` 列中；
-Secret 引用与 R2 引用分别按绑定名称保存在 `krun_worker_configuration_secrets`、
-`krun_worker_configuration_r2`。配置不可变，不包含代码、域名和流量指针。
+`krun_worker_configurations` 一份配置一行，普通变量保存在 `variables` 列中。
+Secret、R2 和 Hyperdrive 引用分别保存在同一行的 `secret_bindings`、`r2_bindings` 和
+`hyperdrive_bindings` 列中。配置不可变，不包含代码、域名和流量指针。
 `krun_worker_versions.configuration_id` 记录配置来源，发布仍使用版本中冻结的完整配置。
 
-创建时校验环境 revision，在同一小事务中保存配置及引用，不新增外键。删除预览显式删除
-配置绑定及配置行；删除 Worker 的后台清理也覆盖这三张表。非活动配置 30 天过期，当前、
-已确认和进行中的部署引用受保护；`RetainExpired` 每批清理最多 1000 份。Secret 版本清理
+创建时校验环境 revision，在同一小事务中保存配置及引用，不新增外键。删除预览时显式删除
+对应配置行，删除 Worker 后由后台清理其配置。非活动配置 30 天过期。当前版本、已确认版本、
+灰度候选版本和进行中的部署所引用的主版本及候选版本都保留对应配置。
+`RetainExpired` 每批清理最多 1000 份。Secret 版本清理
 同时检查配置引用，防止尚存配置丢失 Secret。配置接口见 [Workers 后端](workers-backend.md)。

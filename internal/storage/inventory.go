@@ -69,12 +69,14 @@ func (s *Store) listResourceInventory(ctx context.Context, projection, after, se
 // ListKeyInventory projects API key metadata without reading authentication hashes.
 func (s *Store) ListKeyInventory(ctx context.Context, after, search, status string, limit int) ([]InventoryKey, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT k.key_id, k.owner_user_id, k.org_id, k.scope_kind, k.name, k.prefix, k.policy,
+		SELECT k.key_id, k.owner_user_id, coalesce(w.org_id, k.org_id), k.workspace_id, k.scope_kind, k.name, k.prefix, k.policy,
 		       k.expires_at, k.revoked, k.revision, coalesce(o.name, '')
 		FROM krun_api_keys k
-		LEFT JOIN krun_organizations o ON o.org_id = k.org_id
+		LEFT JOIN krun_workspaces w ON k.scope_kind = 'workspace' AND w.workspace_id = k.workspace_id
+		LEFT JOIN krun_organizations o ON o.org_id = coalesce(w.org_id, k.org_id)
 		WHERE k.key_id > $1
-		  AND ($2 = '' OR strpos(lower(concat_ws(' ', k.key_id, k.name, k.prefix, k.owner_user_id, k.org_id, o.name, o.short_name)), lower($2)) > 0)
+		  AND ($2 = '' OR strpos(lower(concat_ws(' ', k.key_id, k.name, k.prefix, k.owner_user_id,
+		      coalesce(w.org_id, k.org_id), o.name, o.short_name, k.workspace_id, w.name)), lower($2)) > 0)
 		  AND ($3 = 'all'
 		    OR ($3 = 'revoked' AND k.revoked)
 		    OR ($3 = 'expired' AND NOT k.revoked AND k.expires_at <= now())
@@ -88,7 +90,7 @@ func (s *Store) ListKeyInventory(ctx context.Context, after, search, status stri
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InventoryKey, error) {
 		var key InventoryKey
 		err := row.Scan(
-			&key.ID, &key.Owner, &key.Organization, &key.ScopeKind, &key.Name, &key.Prefix,
+			&key.ID, &key.Owner, &key.Organization, &key.Workspace, &key.ScopeKind, &key.Name, &key.Prefix,
 			&key.Policy, &key.Expires, &key.Revoked, &key.Revision, &key.OrganizationName,
 		)
 		return key, err

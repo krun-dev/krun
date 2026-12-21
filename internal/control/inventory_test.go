@@ -21,6 +21,7 @@ func TestSystemInventoryAcrossOrganizations(t *testing.T) {
 			{ID: "key-a", Organization: "org-a", ScopeKind: "organization", Owner: "admin", Name: "Deploy", Prefix: "krun_key_example", Policy: domain.Policy{Version: 1}, Revision: 1},
 			{ID: "key-b", Organization: "org-b", ScopeKind: "organization", Owner: "viewer", Name: "Backup", Revoked: true, Policy: domain.Policy{Version: 1}, Revision: 1},
 			{ID: "key-c", ScopeKind: "system", Owner: "admin", Name: "Personal", Policy: domain.Policy{Version: 1}, Revision: 1},
+			{ID: "key-d", Workspace: "ws-inventory", ScopeKind: "workspace", Name: "Uploader", Policy: domain.Policy{Version: 1}, Revision: 1},
 		} {
 			st.Keys[key.ID] = key
 		}
@@ -84,9 +85,14 @@ func TestSystemInventoryAcrossOrganizations(t *testing.T) {
 		t.Fatalf("unexpected Buckets search: %v", buckets)
 	}
 	keys, _ := readPage(base + "api-keys")
-	if len(keys) != 3 || keys[0]["prefix"] != "krun_key_example" ||
+	if len(keys) != 4 || keys[0]["prefix"] != "krun_key_example" ||
 		keys[1]["organization_name"] != "org-b" || keys[2]["organization_id"] != nil {
 		t.Fatalf("unexpected API keys: %v", keys)
+	}
+	keys, _ = readPage(base + "api-keys?q=ws-inventory")
+	if len(keys) != 1 || keys[0]["workspace_id"] != "ws-inventory" ||
+		keys[0]["organization_id"] != "org-b" || keys[0]["organization_name"] != "org-b" {
+		t.Fatalf("missing workspace key ownership: %v", keys)
 	}
 	keys, _ = readPage(base + "api-keys?status=revoked")
 	if len(keys) != 1 || keys[0]["id"] != "key-b" || keys[0]["revoked"] != true {
