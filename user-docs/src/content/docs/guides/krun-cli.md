@@ -7,7 +7,9 @@ krun CLI 用于登录控制台、管理组织与工作空间、配置 Worker 和
 
 ## 安装
 
-在装有 curl 和 Python 3 的 macOS 或 Linux 终端运行：
+Windows AMD64 用户可直接[下载 krun-windows-amd64.exe](/downloads/krun-windows-amd64.exe)，重命名为 `krun.exe` 并放入 PATH 中的目录。
+
+macOS ARM64（Apple 芯片）和 Linux AMD64（x86-64）用户可在装有 curl 和 Python 3 的终端运行以下命令。
 
 ```sh
 (
@@ -20,13 +22,13 @@ krun CLI 用于登录控制台、管理组织与工作空间、配置 Worker 和
 )
 ```
 
-脚本自动识别 Intel/AMD 64 位和 ARM64，无需 root，安装到 `~/.local/bin/krun`；安装前会对照同源发布清单验证 SHA-256，再次运行会更新该文件。脚本不会修改 shell 配置。如果安装目录不在 PATH 中，按提示运行下面的命令，即可在当前终端使用：
+脚本自动识别系统和架构，对照同源发布清单验证 SHA-256 后安装到 `~/.local/bin/krun`，无需 root。再次运行会更新该文件。脚本不会修改 shell 配置。如果安装目录不在 PATH 中，运行下面的命令即可在当前终端使用。
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-要让后续终端也能使用，将同一行加入 `~/.zshrc`（zsh）或 `~/.bashrc`（bash），然后重新打开终端。运行 `krun --help` 检查安装。Windows 请从 [Quick Start](/docs/) 手动下载对应版本。
+要让后续终端也能使用，将同一行加入 `~/.zshrc`（zsh）或 `~/.bashrc`（bash），然后重新打开终端。运行 `krun --help` 检查安装。
 
 ## 配置 endpoint
 
@@ -80,7 +82,7 @@ krun upgrade
 
 在终端成功执行连接控制台的命令后，正式版 CLI 每 24 小时最多向该控制台检查一次更新。有更高版本时，终端会提示用 `krun upgrade` 安装。提示写到 stderr。CI、非交互调用和开发版跳过检查。也可以用全局参数 `--no-update-check` 关闭本次自动检查。
 
-升级会从配置的控制台下载当前系统和架构的已发布 CLI，支持 macOS、Linux、Windows 的 amd64/arm64。无需登录，也不会发送 API Token。`--check` 只检查，不替换文件。
+升级会从配置的控制台下载当前系统和架构的已发布 CLI，仅支持 macOS ARM64、Linux AMD64 和 Windows AMD64。无需登录，也不会发送 API Token。`--check` 只检查，不替换文件。
 
 未保存 endpoint 时，可直接运行：
 

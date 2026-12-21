@@ -8,16 +8,11 @@ if [ -z "$origin" ]; then
 fi
 origin=${origin%/}
 
-case "$(uname -s)" in
-  Darwin) os=darwin ;;
-  Linux) os=linux ;;
-  *) echo "Unsupported operating system: $(uname -s)" >&2; exit 1 ;;
-esac
-
-case "$(uname -m)" in
-  arm64 | aarch64) arch=arm64 ;;
-  x86_64 | amd64) arch=amd64 ;;
-  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+platform="$(uname -s)/$(uname -m)"
+case "$platform" in
+  Darwin/arm64 | Darwin/aarch64) name=krun-darwin-arm64 ;;
+  Linux/x86_64 | Linux/amd64) name=krun-linux-amd64 ;;
+  *) echo "Unsupported platform: $platform. This installer supports macOS ARM64 and Linux AMD64." >&2; exit 1 ;;
 esac
 
 for command in curl python3; do
@@ -68,7 +63,6 @@ download() {
   fi
 }
 
-name="krun-$os-$arch"
 download manifest.json "$staging/manifest.json" 1048576
 download "$name" "$staging/$name" 134217728
 python3 - "$staging" "$name" <<'PYTHON'

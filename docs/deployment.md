@@ -19,7 +19,7 @@ document 设为 `index.html` 即可。只有 bucket 域名、没有同域 `/api/
 
 CLI 的正式版本来自当前干净提交上的唯一 `cli-vYYYY.M.N` Git 标签。月和当月发布序号从 1 开始，不补零。发布者按 UTC 月份分配序号，建议在发布提交上创建注解标签，例如 `cli-v2026.11.3`，再从该标签构建控制台。同一标签重建时继续使用同一版本号。未打标签的构建使用 `dev+<提交号>`，有本地改动时再加 `.dirty`。
 
-下载清单的版本号与打包进二进制的版本号一致，并记录提交、发布时间和各平台文件的 SHA-256。控制台用户的自动检查只读取当前同源入口的 `/downloads/manifest.json`。上传时先上传二进制，最后更新下载清单。
+控制台只构建 macOS ARM64、Linux AMD64 和 Windows AMD64 三个 CLI 下载包。下载清单的版本号与打包进二进制的版本号一致，并记录提交、发布时间和各平台文件的 SHA-256。控制台用户的自动检查只读取当前同源入口的 `/downloads/manifest.json`。上传时先上传二进制，最后更新下载清单。
 
 加载包含 Workers 的配置示例前，先提供各 pool 的随机 Runtime 和管理令牌（例如
 `openssl rand -hex 32`），以及 `workers.secrets_keys` 对应的环境变量（`openssl rand -base64 32`）。
