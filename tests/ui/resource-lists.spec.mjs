@@ -29,7 +29,9 @@ test("Workers and R2 lists search across pages and keep details addressable", as
   await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "List UI " + run });
-  const base = "/api/v1/orgs/" + org.id;
+  const organization = "/api/v1/orgs/" + org.id;
+  const { workspace_id: account } = await api(organization + "/workspaces", "POST", { name: "Worker " + run });
+  const base = organization + "/workspaces/" + account;
   const profiles = await api(base + "/workers/network-profiles");
   const profile = profiles.items.find((item) => item.default)?.id || profiles.items[0].id;
   const resources = { workers: [], buckets: [] };
@@ -41,7 +43,7 @@ test("Workers and R2 lists search across pages and keep details addressable", as
       expected_revision: 0,
     });
     resources.workers.push(service);
-    const { result } = await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets", "POST", { name: "list-images-" + suffix });
+    const { result } = await api("/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets", "POST", { name: "list-images-" + suffix });
     resources.buckets.push(await api(base + "/buckets/" + result.name));
   }
   for (const kind of ["workers", "buckets"]) {

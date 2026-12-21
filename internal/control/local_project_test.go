@@ -73,7 +73,7 @@ func TestLocalUploadMultipartSelectsOnlyArchive(t *testing.T) {
 }
 
 func TestPostgresLocalUploadQueuesStaticAndWorkerProjects(t *testing.T) {
-	s, store := testServer(t)
+	s, store := serverWithFixture(t, workerFixture)
 	ctx := context.Background()
 	s.Config.Workers = &appconfig.WorkersConfig{ArtifactStorage: appconfig.WorkerArtifactStorageConfig{
 		Bucket:     "test",
@@ -96,7 +96,7 @@ func TestPostgresLocalUploadQueuesStaticAndWorkerProjects(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/v1/orgs/org-a/workers/svc-a/environments/production/local-builds"
+	path := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers/svc-a/environments/production/local-builds"
 	submit := func(token, key string, files map[string]string, asZIP bool) *httptest.ResponseRecorder {
 		t.Helper()
 		var body bytes.Buffer

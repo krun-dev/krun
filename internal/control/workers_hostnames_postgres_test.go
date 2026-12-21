@@ -42,15 +42,15 @@ func TestManagedHostnameOwnershipAndRuntimeProjection(t *testing.T) {
 	host := "shop." + suffix.Domain
 	secondWorker := "svc-api"
 	err := store.Update(ctx, PartitionAll, func(st *State) error {
-		st.Resources[secondWorker] = Resource{ID: secondWorker, Organization: "org-a", Kind: "worker", Locator: "orders", Name: "Orders", Revision: 1}
-		s.worker(st, Target{ID: secondWorker, Organization: "org-a"})
+		st.Resources[secondWorker] = Resource{ID: secondWorker, Organization: "org-a", Workspace: workerTestWS, Kind: "worker", Locator: "orders", Name: "Orders", Revision: 1}
+		s.worker(st, Target{ID: secondWorker, Organization: "org-a", Workspace: workerTestWS})
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	base := "/api/v1/orgs/org-a/worker-hostnames"
+	base := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/domains"
 	admin := "krun_cli_admin"
 	payload := fmt.Sprintf(`{"suffix_id":%q,"label":"Shop","routes":[
 		{"match":"prefix","path":"/","worker_id":"svc-a","enabled":true},
@@ -136,18 +136,18 @@ func TestWorkerApplicationRoutesShareTableAndAuthorization(t *testing.T) {
 	cfg := s.Config.Workers
 	suffix, customSuffix := addTypedHostnameSuffixes(cfg)
 	cfg.ManagedOrigins = []appconfig.ManagedOrigin{
-		{Host: "site.origin.example.com", Kind: "static", Service: "site", Port: 80, Organizations: []string{"org-a"}, Suffixes: []string{suffix.ID}},
+		{Host: "site.origin.example.com", Kind: "static", Service: "site", Port: 80, Organizations: []string{workerTestWS}, Suffixes: []string{suffix.ID}},
 	}
 	if err := store.Update(t.Context(), PartitionAll, func(st *State) error {
-		st.Resources["svc-other"] = Resource{ID: "svc-other", Organization: "org-a", Kind: "worker", Locator: "other", Name: "Other Worker", Revision: 1}
-		s.worker(st, Target{ID: "svc-other", Organization: "org-a"})
+		st.Resources["svc-other"] = Resource{ID: "svc-other", Organization: "org-a", Workspace: workerTestWS, Kind: "worker", Locator: "other", Name: "Other Worker", Revision: 1}
+		s.worker(st, Target{ID: "svc-other", Organization: "org-a", Workspace: workerTestWS})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	const admin = "krun_cli_admin"
-	const catalog = "/api/v1/orgs/org-a/domains"
+	const catalog = "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/domains"
 	host := "shared." + suffix.Domain
 	scoped := worker + "/hostnames/" + host + "/routes"
 	do := func(method, path, token, body string, status int, code string) []byte {
@@ -167,10 +167,10 @@ func TestWorkerApplicationRoutesShareTableAndAuthorization(t *testing.T) {
 
 	keyFor := func(orgActions, workerActions string) string {
 		t.Helper()
-		raw := do("POST", "/api/v1/orgs/org-a/api-keys", admin, fmt.Sprintf(`{
+		raw := do("POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", admin, fmt.Sprintf(`{
 			"name":"route-scope", "expires_in":3600, "policy":{"schema_version":1,"statements":[
-				{"effect":"allow","actions":%s,"resource":{"kind":"organization","organization_id":"org-a","ids":["org-a"]},"conditions":{}},
-				{"effect":"allow","actions":%s,"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},"conditions":{"environments":["production"]}}
+				{"effect":"allow","actions":%s,"resource":{"kind":"workspace","ids":["`+workerTestWS+`"]},"conditions":{}},
+				{"effect":"allow","actions":%s,"resource":{"kind":"worker","ids":["svc-a"]}}
 			]}}`, orgActions, workerActions), 201, "")
 		var out struct{ Key string }
 		if err := json.Unmarshal(raw, &out); err != nil || out.Key == "" {
@@ -208,14 +208,14 @@ func TestWorkerApplicationRoutesShareTableAndAuthorization(t *testing.T) {
 	do("PUT", scoped, editor, add, 409, "REVISION_CONFLICT")
 	do("PUT", catalog+"/"+host, editor, `{"expected_revision":2,"routes":[]}`, 403, "PERMISSION_DENIED")
 	do("PUT", scoped, editor, `{"expected_revision":2,"routes":[{"match":"exact","path":"/orders","enabled":false}]}`, 200, "")
-	full, err := store.ManagedHostname(t.Context(), "org-a", host)
+	full, err := store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || full.Revision != 3 || len(full.Routes) != 3 ||
 		full.Routes[0].Path != "/orders" || full.Routes[0].Enabled ||
 		full.Routes[1].Origin != "site.origin.example.com" || full.Routes[2].Worker != "svc-other" {
 		t.Fatalf("route table after scoped edit: %+v (%v)", full, err)
 	}
 	do("PUT", scoped, editor, `{"expected_revision":3,"routes":[]}`, 200, "")
-	full, err = store.ManagedHostname(t.Context(), "org-a", host)
+	full, err = store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || full.Revision != 4 || len(full.Routes) != 2 || !full.GatewayManaged {
 		t.Fatalf("route table after scoped removal: %+v (%v)", full, err)
 	}
@@ -237,7 +237,7 @@ func TestCLIManagedHostnameWorkflow(t *testing.T) {
 		t.Helper()
 		var out, diagnostics bytes.Buffer
 		flags := append([]string{"--no-update-check", "--profile", filepath.Join(dir, "profile.yaml")}, args...)
-		flags = append(flags, "--org", "org-a")
+		flags = append(flags, "--org", "org-a", "--workspace", workerTestWS)
 		if err := kruncli.Run(t.Context(), flags, strings.NewReader(""), &out, &diagnostics); err != nil {
 			t.Fatalf("krun %v: %v (%s)", args, err, diagnostics.String())
 		}
@@ -291,16 +291,16 @@ func TestCloudflareHostnameAPIsShareOrganizationRoutes(t *testing.T) {
 	suffix, customSuffix := addTypedHostnameSuffixes(cfg)
 	host := "shop." + suffix.Domain
 	cfg.ManagedOrigins = []appconfig.ManagedOrigin{
-		{Host: "shop-static.origin.example.com", Kind: "static", Service: "storefront", Port: 80, Organizations: []string{"org-a"}, Suffixes: []string{suffix.ID}},
-		{Host: "legacy.origin.example.com", Kind: "http", Service: "legacy", Port: 8080, Organizations: []string{"org-a"}, Suffixes: []string{suffix.ID}},
+		{Host: "shop-static.origin.example.com", Kind: "static", Service: "storefront", Port: 80, Organizations: []string{workerTestWS}, Suffixes: []string{suffix.ID}},
+		{Host: "legacy.origin.example.com", Kind: "http", Service: "legacy", Port: 8080, Organizations: []string{workerTestWS}, Suffixes: []string{suffix.ID}},
 	}
 	if _, err := postgresTestPool(store).Exec(t.Context(), `UPDATE krun_resources SET locator='storefront' WHERE resource_id='svc-a'`); err != nil {
 		t.Fatal(err)
 	}
 
 	cloud := cfPrefix
-	native := "/api/v1/orgs/org-a/domains"
-	account := cloud + "/accounts/org-a"
+	native := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/domains"
+	account := cloud + "/accounts/" + workerTestWS
 	script := account + "/workers/scripts/storefront"
 	admin := "krun_cli_admin"
 	do := func(method, path, token, body string, status int) []byte {
@@ -314,7 +314,7 @@ func TestCloudflareHostnameAPIsShareOrganizationRoutes(t *testing.T) {
 	var zones struct {
 		Result []struct{ ID, Name string }
 	}
-	raw := do(http.MethodGet, cloud+"/zones?name="+suffix.Domain+"&account.id=org-a", admin, "", 200)
+	raw := do(http.MethodGet, cloud+"/zones?name="+suffix.Domain+"&account.id="+workerTestWS, admin, "", 200)
 	if err := json.Unmarshal(raw, &zones); err != nil || len(zones.Result) != 1 || zones.Result[0].Name != suffix.Domain {
 		t.Fatalf("zone discovery: %s (%v)", raw, err)
 	}
@@ -336,7 +336,7 @@ func TestCloudflareHostnameAPIsShareOrganizationRoutes(t *testing.T) {
 		{"action":"route","expression":%q,"enabled":false,"action_parameters":{"origin":{"host":"legacy.origin.example.com","port":8080}}}
 	]}`, expression, expression+` and (http.request.uri.path eq "/legacy" or starts_with(http.request.uri.path, "/legacy/"))`)
 	do(http.MethodPut, origins, admin, payload, 200)
-	item, err := store.ManagedHostname(t.Context(), "org-a", host)
+	item, err := store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || !item.GatewayManaged || len(item.Routes) != 3 {
 		t.Fatalf("mixed routes: %+v (%v)", item, err)
 	}
@@ -363,7 +363,7 @@ func TestCloudflareHostnameAPIsShareOrganizationRoutes(t *testing.T) {
 	do(http.MethodDelete, account+"/workers/domains/"+records.Result[0].ID, admin, "", 200)
 	do(http.MethodDelete, zone+"/workers/routes/"+created.Result.ID, admin, "", 200)
 	do(http.MethodPut, origins, admin, strings.Replace(payload, "legacy.origin.example.com", "private.other.example.com", 1), 422)
-	item, err = store.ManagedHostname(t.Context(), "org-a", host)
+	item, err = store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || len(item.Routes) != 2 {
 		t.Fatalf("a rejected ruleset update changed the remaining routes: %+v (%v)", item, err)
 	}
@@ -386,7 +386,6 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	previewOnly := "wrangler-preview." + suffix.Domain
 	if _, err := postgresTestPool(store).Exec(t.Context(), `
 		UPDATE krun_resources SET locator='storefront' WHERE resource_id='svc-a';
-		UPDATE krun_organizations SET short_name='store-org' WHERE org_id='org-a';
 	`); err != nil {
 		t.Fatal(err)
 	}
@@ -395,10 +394,10 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	defer server.Close()
 	dir := t.TempDir()
 	cfg := fmt.Sprintf(`{
-		"name":"storefront", "account_id":"store-org", "main":"index.js", "compatibility_date":"2026-09-28", "preview_urls":false,
+		"name":"storefront", "account_id":%q, "main":"index.js", "compatibility_date":"2026-09-28", "preview_urls":false,
 		"routes":[{"pattern":%q,"zone_name":%q},{"pattern":%q,"custom_domain":true},
 			{"pattern":%q,"custom_domain":true,"previews_enabled":true,"enabled":false}]
-	}`, host+"/api/*", suffix.Domain, custom, previewOnly)
+	}`, workerTestWS, host+"/api/*", suffix.Domain, custom, previewOnly)
 	if err := os.WriteFile(filepath.Join(dir, "wrangler.jsonc"), []byte(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -424,30 +423,30 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	}
 	deployTriggers()
 	deployTriggers()
-	item, err := store.ManagedHostname(t.Context(), "org-a", host)
+	item, err := store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || item.Type != string(appconfig.WorkerDomainApplication) || item.SuffixID != suffix.ID || len(item.Routes) != 1 || item.Routes[0].Path != "/api" {
 		t.Fatalf("Wrangler did not publish the application route: %+v (%v)", item, err)
 	}
-	item, err = store.ManagedHostname(t.Context(), "org-a", custom)
+	item, err = store.ManagedHostname(t.Context(), workerTestWS, custom)
 	if err != nil || item.Type != string(appconfig.WorkerDomainCustom) || item.SuffixID != suffix.ID || len(item.Routes) != 1 || !item.Routes[0].CustomDomain || !item.Routes[0].PreviewsEnabled {
 		t.Fatalf("Wrangler did not publish the standalone Custom Domain: %+v (%v)", item, err)
 	}
 	for _, tc := range []struct{ method, path, body string }{
-		{"PUT", cfPrefix + "/accounts/org-a/workers/scripts/storefront/routes", fmt.Sprintf(`[{"pattern":%q,"zone_name":%q}]`, custom+"/api/*", suffix.Domain)},
-		{"PUT", cfPrefix + "/accounts/org-a/workers/domains", fmt.Sprintf(`{"hostname":%q,"service":"storefront"}`, host)},
-		{"POST", "/api/v1/orgs/org-a/worker-hostnames", fmt.Sprintf(`{"suffix_id":%q,"label":"wrangler-custom"}`, suffix.ID)},
-		{"POST", "/api/v1/orgs/org-a/worker-hostnames", fmt.Sprintf(`{"suffix_id":%q,"label":"w-generated"}`, suffix.ID)},
+		{"PUT", cfPrefix + "/accounts/" + workerTestWS + "/workers/scripts/storefront/routes", fmt.Sprintf(`[{"pattern":%q,"zone_name":%q}]`, custom+"/api/*", suffix.Domain)},
+		{"PUT", cfPrefix + "/accounts/" + workerTestWS + "/workers/domains", fmt.Sprintf(`{"hostname":%q,"service":"storefront"}`, host)},
+		{"POST", "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/domains", fmt.Sprintf(`{"suffix_id":%q,"label":"wrangler-custom"}`, suffix.ID)},
+		{"POST", "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/domains", fmt.Sprintf(`{"suffix_id":%q,"label":"w-generated"}`, suffix.ID)},
 	} {
 		resp := request(s, tc.method, tc.path, "krun_cli_admin", tc.body)
 		if resp.Code != 409 {
 			t.Fatalf("%s %s: expected hostname conflict, got %d %s", tc.method, tc.path, resp.Code, resp.Body.String())
 		}
 	}
-	resp := request(s, "GET", cfPrefix+"/accounts/org-a/workers/scripts/storefront/subdomain", "krun_cli_admin", "")
+	resp := request(s, "GET", cfPrefix+"/accounts/"+workerTestWS+"/workers/scripts/storefront/subdomain", "krun_cli_admin", "")
 	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"enabled":false,"previews_enabled":false`) {
 		t.Fatalf("Wrangler's defaults did not persist: %d %s", resp.Code, resp.Body.String())
 	}
-	previewAPI := cfPrefix + "/accounts/org-a/workers/workers/storefront/previews"
+	previewAPI := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/storefront/previews"
 	resp = request(s, "POST", previewAPI, "krun_cli_admin", `{"name":"pr-123"}`)
 	var result struct {
 		Result struct{ URLs []string }
@@ -480,7 +479,7 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 		t.Fatalf("missing routes: %v", want)
 	}
 
-	item, err = store.ManagedHostname(t.Context(), "org-a", host)
+	item, err = store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +502,7 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployTriggers()
-	item, err = store.ManagedHostname(t.Context(), "org-a", host)
+	item, err = store.ManagedHostname(t.Context(), workerTestWS, host)
 	if err != nil || len(item.Routes) != 2 || item.Routes[0].Path != "/console-route" ||
 		item.Routes[1].Path != "/api-v2" || item.Routes[1].CFPattern != host+"/api-v2/*" {
 		t.Fatalf("Wrangler did not update the shared table without removing the console route: %+v (%v)", item, err)

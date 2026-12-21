@@ -25,7 +25,7 @@ func TestWorkerLogHistoryUsesAuthorizedEnvironment(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		want := `component:="worker-business" AND organization:="org-a" AND worker:="svc-a" AND environment:="fix-demo" AND level:="error" | fields _time, _msg, level, version, stack`
+		want := `component:="worker-business" AND organization:="` + workerTestWS + `" AND worker:="svc-a" AND environment:="fix-demo" AND level:="error" | fields _time, _msg, level, version, stack`
 		if r.Form.Get("query") != want || r.Form.Get("limit") != "1" || r.Form.Get("start") != "2026-12-05T12:00:00Z" || r.Form.Get("end") != "2026-12-05T13:00:00Z" {
 			t.Errorf("unexpected log query: %v", r.Form)
 		}
@@ -34,10 +34,10 @@ func TestWorkerLogHistoryUsesAuthorizedEnvironment(t *testing.T) {
 	defer backend.Close()
 	s.Config.Workers.WorkerLogQueryURL = backend.URL
 
-	issue := request(s, http.MethodPost, "/api/v1/orgs/org-a/api-keys", "krun_cli_admin", `{
+	issue := request(s, http.MethodPost, "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", "krun_cli_admin", `{
 		"name":"preview log viewer","expires_in":3600,"policy":{"schema_version":1,"statements":[{
 			"effect":"allow","actions":["worker.read"],
-			"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},
+			"resource":{"kind":"worker","ids":["svc-a"]},
 			"conditions":{"environments":["fix-demo"]}
 		}]}
 	}`)

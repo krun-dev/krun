@@ -29,12 +29,12 @@ func TestCloudflareJSONAndMetadataBindings(t *testing.T) {
 		p.User = domain.User{ID: "admin", Source: "local", Status: "active"}
 		app := server.workerApplication(nil)
 		app.Require = func(*domain.State, Principal, string, Target) error { return nil }
-		ref := workerapp.WorkerRef{Organization: "org-a", Worker: "svc-a", Environment: "production"}
+		ref := workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a", Environment: "production"}
 		if e := app.StageBindings(t.Context(), st, p, ref, in); e != nil {
 			return e
 		}
 		env := st.Workers.Workers["svc-a"].Environments["production"]
-		version := workerapp.SnapshotVersion("org-a", "svc-a", "production", WorkerArtifact{}, env)
+		version := workerapp.SnapshotVersion(workerTestWS, "svc-a", "production", WorkerArtifact{}, env)
 		original := version.Variables["CONFIG"].(map[string]any)["nested"].([]any)[3].(map[string]any)
 		env.Variables["CONFIG"].(map[string]any)["nested"].([]any)[3].(map[string]any)["x"] = "changed"
 		if original["x"] != "y" || version.VersionMetadata != "META" {
@@ -62,7 +62,7 @@ func TestCloudflareJSONAndMetadataBindings(t *testing.T) {
 func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	_, store, _ := cfTestServer(t)
 	controller := &workerapp.Controller{Service: &workerapp.Service{Store: store}}
-	ref := workerapp.WorkerRef{Organization: "org-a", Worker: "svc-a"}
+	ref := workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a"}
 	data := []byte("asset data")
 	if workerapp.AssetUploadHash(".nojekyll", data) != workerapp.AssetUploadHash("extensionless", data) {
 		t.Fatal("dotfile hashing differs from Wrangler path.extname")
@@ -72,7 +72,7 @@ func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := store.WorkerAssetSession(context.Background(), ref.Organization, securetoken.Digest(started.Token), false)
+	a, err := store.WorkerAssetSession(context.Background(), ref.RuntimeNamespace(), securetoken.Digest(started.Token), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +82,10 @@ func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	if _, err = store.WorkerAssetSession(context.Background(), "org-b", securetoken.Digest(started.Token), false); err == nil {
 		t.Fatal("cross-account token accepted")
 	}
-	if _, err = store.WorkerAssetSession(context.Background(), ref.Organization, securetoken.Digest(started.Token+"forged"), false); err == nil {
+	if _, err = store.WorkerAssetSession(context.Background(), ref.RuntimeNamespace(), securetoken.Digest(started.Token+"forged"), false); err == nil {
 		t.Fatal("forged token accepted")
 	}
-	if token, e := controller.CompleteAssetUpload(context.Background(), ref.Organization, started.Token); e != nil || token != "" {
+	if token, e := controller.CompleteAssetUpload(context.Background(), ref.RuntimeNamespace(), started.Token); e != nil || token != "" {
 		t.Fatal("incomplete upload completed", e)
 	}
 	if err = controller.UploadAssetFile(context.Background(), a, hash, []byte("wrong")); err == nil {
@@ -94,14 +94,14 @@ func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	if err = store.MarkWorkerAssetUploaded(context.Background(), a.ID, hash, "text/html"); err != nil {
 		t.Fatal(err)
 	}
-	complete, err := controller.CompleteAssetUpload(context.Background(), ref.Organization, started.Token)
+	complete, err := controller.CompleteAssetUpload(context.Background(), ref.RuntimeNamespace(), started.Token)
 	if err != nil || complete == "" {
 		t.Fatal("completion token missing", err)
 	}
-	if _, err = store.WorkerAssetSession(context.Background(), ref.Organization, securetoken.Digest(complete), false); err == nil {
+	if _, err = store.WorkerAssetSession(context.Background(), ref.RuntimeNamespace(), securetoken.Digest(complete), false); err == nil {
 		t.Fatal("completion token can upload")
 	}
-	if _, err = store.WorkerAssetSession(context.Background(), ref.Organization, securetoken.Digest(complete), true); err != nil {
+	if _, err = store.WorkerAssetSession(context.Background(), ref.RuntimeNamespace(), securetoken.Digest(complete), true); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = controller.UploadedAssets(context.Background(), workerapp.WorkerRef{Organization: "org-a", Worker: "other"}, complete, domain.WorkerAssetsConfig{}); err == nil {
@@ -112,11 +112,11 @@ func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 			t.Fatal("unsafe asset path", name)
 		}
 	}
-	expired := domain.WorkerAssetSession{ID: "expired", Organization: ref.Organization, UploadHash: securetoken.Digest("expired-token"), CompletionHash: securetoken.Digest("expired-completion"), Created: time.Now().Add(-2 * time.Hour), Expires: time.Now().Add(-time.Hour)}
+	expired := domain.WorkerAssetSession{ID: "expired", Organization: ref.RuntimeNamespace(), UploadHash: securetoken.Digest("expired-token"), CompletionHash: securetoken.Digest("expired-completion"), Created: time.Now().Add(-2 * time.Hour), Expires: time.Now().Add(-time.Hour)}
 	if err = store.InsertWorkerAssetSession(context.Background(), expired); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.WorkerAssetSession(context.Background(), ref.Organization, expired.UploadHash, false); err == nil {
+	if _, err = store.WorkerAssetSession(context.Background(), ref.RuntimeNamespace(), expired.UploadHash, false); err == nil {
 		t.Fatal("expired upload accepted")
 	}
 }
@@ -146,7 +146,7 @@ func TestCloudflareKeepVariableTypes(t *testing.T) {
 				st.Workers.Workers["svc-a"] = service
 				app := server.workerApplication(nil)
 				app.Require = func(*domain.State, Principal, string, Target) error { return nil }
-				err := app.StageBindings(t.Context(), st, Principal{User: domain.User{ID: "admin", Source: "local", Status: "active"}, Kind: "cli_session"}, workerapp.WorkerRef{Organization: "org-a", Worker: "svc-a", Environment: "production"}, input)
+				err := app.StageBindings(t.Context(), st, Principal{User: domain.User{ID: "admin", Source: "local", Status: "active"}, Kind: "cli_session"}, workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a", Environment: "production"}, input)
 				if err != nil {
 					return err
 				}

@@ -137,7 +137,11 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 		}
 		return c.outputJSON(current)
 	case "create", "delete":
-		previews := cloudflareWorker(*target.org, *target.worker) + "/previews"
+		account, err := c.resourceAccount(ctx, target.resourceScope)
+		if err != nil {
+			return err
+		}
+		previews := cloudflareWorker(account, *target.worker) + "/previews"
 		if action == "delete" {
 			return c.cloudflareCall(ctx, "DELETE", previews+"/"+url.PathEscape(env), nil)
 		}

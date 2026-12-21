@@ -19,14 +19,15 @@ func seedPerformanceSites(t *testing.T, s *Store, n int) {
 		`INSERT INTO krun_organizations(org_id,name) VALUES('tenant','Tenant'),('other','Other')`,
 		`INSERT INTO krun_members(org_id,user_id) VALUES('tenant','actor')`,
 		`INSERT INTO krun_assignments(assignment_id,subject_kind,subject_id,role,scope_kind,scope_id) VALUES('grant','user','actor','org_admin','organization','tenant')`,
-		`INSERT INTO krun_resources(resource_id,kind,org_id,name,locator) SELECT 'site-'||repeat('0',greatest(0,6-length(i::text)))||i::text,'worker',CASE WHEN i%2=0 THEN 'tenant' ELSE 'other' END,'Site '||i,'site-'||repeat('0',greatest(0,6-length(i::text)))||i::text FROM generate_series(1,$1::int)i`,
-		`INSERT INTO krun_workers(worker_id,org_id,network_profile) SELECT resource_id,org_id,'default' FROM krun_resources`,
-		`INSERT INTO krun_worker_placements(worker_id,pool_id,org_id,network_profile,role,state,revision,created_at,updated_at) SELECT resource_id,'default',org_id,'default','primary','active',1,now(),now() FROM krun_resources`,
+		`INSERT INTO krun_workspaces(workspace_id,org_id,name) VALUES('ws-tenant','tenant','Tenant'),('ws-other','other','Other')`,
+		`INSERT INTO krun_resources(resource_id,kind,org_id,workspace_id,name,locator) SELECT 'site-'||repeat('0',greatest(0,6-length(i::text)))||i::text,'worker',CASE WHEN i%2=0 THEN 'tenant' ELSE 'other' END,CASE WHEN i%2=0 THEN 'ws-tenant' ELSE 'ws-other' END,'Site '||i,'site-'||repeat('0',greatest(0,6-length(i::text)))||i::text FROM generate_series(1,$1::int)i`,
+		`INSERT INTO krun_workers(worker_id,org_id,network_profile) SELECT resource_id,workspace_id,'default' FROM krun_resources`,
+		`INSERT INTO krun_worker_placements(worker_id,pool_id,org_id,network_profile,role,state,revision,created_at,updated_at) SELECT resource_id,'default',workspace_id,'default','primary','active',1,now(),now() FROM krun_resources`,
 		`INSERT INTO krun_worker_environments(worker_id,env_name,enabled,config_revision,variables) SELECT resource_id,'production',true,1,'{}'::jsonb FROM krun_resources`,
 	}
 	for _, query := range statements {
 		var args []any
-		if query == statements[4] {
+		if query == statements[5] {
 			args = []any{n}
 		}
 		if _, err := postgresTestPool(s).Exec(ctx, query, args...); err != nil {
@@ -39,7 +40,7 @@ func TestPostgresScopedSiteReadsAndPagination(t *testing.T) {
 	s := postgresTestStore(t)
 	seedPerformanceSites(t, s, 1000)
 	ctx := context.Background()
-	scope := stateReadScope{User: "actor", Organization: "tenant", Worker: "site-000002", Kind: "worker", Limit: 100}
+	scope := stateReadScope{User: "actor", Organization: "tenant", Workspace: "ws-tenant", Worker: "site-000002", Kind: "worker", Limit: 100}
 	st, err := s.Open(withStateScope(ctx, scope), PartitionAll)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +49,7 @@ func TestPostgresScopedSiteReadsAndPagination(t *testing.T) {
 		t.Fatalf("unbounded scoped load: resources=%d services=%d orgs=%d users=%d", len(st.Resources), len(st.Workers.Workers), len(st.Organizations), len(st.Users))
 	}
 	p := Principal{User: st.Users["actor"]}
-	d, err := Authorize(st, p, "worker.read", Target{Kind: "worker", ID: scope.Worker, Organization: "tenant", Environment: "production"})
+	d, err := Authorize(st, p, "worker.read", Target{Kind: "worker", ID: scope.Worker, Organization: "tenant", Workspace: "ws-tenant", Environment: "production"})
 	if err != nil || !d.Allowed {
 		t.Fatalf("actor grant lost: %+v %v", d, err)
 	}

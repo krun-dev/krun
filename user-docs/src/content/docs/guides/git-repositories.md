@@ -36,18 +36,9 @@ krun workspace create --org "$ORG_ID" --name my-project
 
 绑定后，进入 **构建 → 部署项目 → Git 仓库**，点击 **从仓库构建**，填写分支、Tag 或 Commit，再点击 **开始构建**。留空时使用绑定中的 Git ref。填写 `HEAD` 时使用仓库默认分支。构建成功后，在构建记录中点击 **发布** 并确认目标环境。
 
-## 使用 krun CLI 部署
+## 在 CI 中发布
 
-绑定仓库后，可以运行以下命令从默认 ref 构建并发布。先[安装 krun CLI](/docs/guides/krun-cli.html#安装)，[配置控制台地址](/docs/guides/krun-cli.html#配置-endpoint)并[登录](/docs/guides/krun-cli.html#登录和退出)。把 `ORG_ID` 换成 `krun org list` 返回的组织 ID，把 `WORKER_ID` 换成 `krun workers list --org "$ORG_ID"` 返回的 Worker ID。发布到预览环境时，将 `production` 换成已创建的预览环境名。
-
-```sh
-ORG_ID=replace-with-organization-id
-WORKER_ID=replace-with-worker-id
-
-krun deploy --org "$ORG_ID" --worker "$WORKER_ID" --env production
-```
-
-CI 使用 API Key 登录，权限可限制到目标 Worker。[已绑定仓库的 CI 发布](/docs/guides/krun-cli.html#已绑定仓库的-ci-发布)
+在 CI 中检出要发布的提交，进入含 Wrangler 配置的项目目录。为目标工作空间配置 API 地址、工作空间 ID 和 Key，再用 Wrangler 打包发布。具体步骤见[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。Wrangler 直接读取检出的源码，无需在控制台绑定仓库。
 
 ## 未配置仓库来源
 

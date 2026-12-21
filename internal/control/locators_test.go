@@ -3,7 +3,7 @@ package control
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
+
 	"testing"
 )
 
@@ -26,7 +26,7 @@ func TestPostgresNativeAndCloudflareResourceLocators(t *testing.T) {
 	s, _, _ := workerTestServer(t)
 	const token = "krun_cli_admin"
 	exerciseResourceLocators(t, s)
-	const route = "/api/v1/orgs/platform/workers"
+	route := "/api/v1/orgs/platform/workspaces/" + newWorkerWorkspace(t, s, "platform") + "/workers"
 	start := make(chan struct{})
 	responses := make(chan int, 2)
 	for _, name := range []string{"concurrent-worker", "concurrent-worker"} {
@@ -64,41 +64,33 @@ func exerciseResourceLocators(t *testing.T, s *Server) {
 	call(http.MethodGet, base+"/members", "", 200)
 	call(http.MethodPatch, base, `{"name":"改名后的团队","allowed_sources":[],"expected_revision":1}`, 200)
 
+	ws := newWorkerWorkspace(t, s, "platform")
+	collection := base + "/workspaces/" + ws + "/workers"
 	var worker Resource
-	raw = call(http.MethodPost, base+"/workers", `{"name":"tu-pian-chu-li"}`, 201)
-	if err := json.Unmarshal(raw, &worker); err != nil || worker.Locator != "tu-pian-chu-li" || worker.Name != "tu-pian-chu-li" || worker.ResourcePath != "platform/workers/tu-pian-chu-li" {
+	raw = call(http.MethodPost, collection, `{"name":"tu-pian-chu-li"}`, 201)
+	if err := json.Unmarshal(raw, &worker); err != nil || worker.Locator != "tu-pian-chu-li" || worker.Name != "tu-pian-chu-li" || worker.ResourcePath != org.ID+"/workspaces/"+ws+"/workers/"+worker.ID {
 		t.Fatalf("Worker response: %s (%v)", raw, err)
 	}
-	const workerRoute = base + "/workers/tu-pian-chu-li"
-	call(http.MethodPost, base+"/workers", `{"name":"TU PIAN CHU LI"}`, 422)
+	workerRoute := collection + "/tu-pian-chu-li"
+	call(http.MethodPost, collection, `{"name":"TU PIAN CHU LI"}`, 422)
 	call(http.MethodPost, base+"/models", `{"name":"图片处理"}`, 201)
-	call(http.MethodPost, "/api/v1/orgs/org-b/workers", `{"name":"tu-pian-chu-li"}`, 409)
+	call(http.MethodPost, "/api/v1/orgs/org-b/workspaces/"+newWorkerWorkspace(t, s, "org-b")+"/workers", `{"name":"tu-pian-chu-li"}`, 409)
 	call(http.MethodPatch, workerRoute, `{"name":"renamed","expected_revision":1}`, 422)
 	call(http.MethodGet, workerRoute+"/overview", "", 200)
-	call(http.MethodGet, base+"/workers?worker=tu-pian-chu-li", "", 200)
-	call(http.MethodPost, "/api/v1/authz/check", `{"action":"worker.read","resource_kind":"worker","resource_id":"platform/workers/tu-pian-chu-li"}`, 200)
-	key := call(http.MethodPost, base+"/api-keys", `{
-		"name":"locator test","expires_in":3600,
-		"policy":{"schema_version":1,"statements":[{
-			"effect":"allow","actions":["worker.read"],
-			"resource":{"kind":"worker","organization_id":"platform","ids":["platform/workers/tu-pian-chu-li"]}
-		}]}
-	}`, 201)
-	if !strings.Contains(string(key), worker.ID) || strings.Contains(string(key), worker.ResourcePath) {
-		t.Fatalf("policy must store the internal identity: %s", key)
-	}
-
+	call(http.MethodGet, collection+"?worker=tu-pian-chu-li", "", 200)
+	call(http.MethodPost, "/api/v1/authz/check", `{"action":"worker.read","resource_kind":"worker","resource_id":"`+worker.ResourcePath+`"}`, 200)
 	for _, account := range []string{org.ID, org.ShortName} {
-		path := cfPrefix + "/accounts/" + account + "/workers/workers/tu-pian-chu-li"
-		var response struct {
-			Result struct {
-				Name string `json:"name"`
-				Tag  string `json:"tag"`
-			} `json:"result"`
-		}
-		raw = call(http.MethodGet, path, "", 200)
-		if err := json.Unmarshal(raw, &response); err != nil || response.Result.Tag != worker.ID || response.Result.Name != worker.Locator {
-			t.Fatalf("Cloudflare response: %s (%v)", raw, err)
-		}
+		call(http.MethodGet, cfPrefix+"/accounts/"+account+"/workers/workers/tu-pian-chu-li", "", 404)
+	}
+	path := cfPrefix + "/accounts/" + ws + "/workers/workers/tu-pian-chu-li"
+	var response struct {
+		Result struct {
+			Name string `json:"name"`
+			Tag  string `json:"tag"`
+		} `json:"result"`
+	}
+	raw = call(http.MethodGet, path, "", 200)
+	if err := json.Unmarshal(raw, &response); err != nil || response.Result.Tag != worker.ID || response.Result.Name != worker.Locator {
+		t.Fatalf("Cloudflare response: %s (%v)", raw, err)
 	}
 }

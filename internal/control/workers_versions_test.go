@@ -219,7 +219,7 @@ func TestBuildDeploymentFreezesJSONAndVersionMetadata(t *testing.T) {
 		env.Variables = map[string]any{"CONFIG": map[string]any{"nullable": nil, "items": []any{true, "two"}}}
 		service.Environments["production"] = env
 		st.Workers.Workers["svc-a"] = service
-		st.Workers.Builds["build-meta"] = WorkerBuild{ID: "build-meta", Organization: "org-a", Worker: "svc-a", Environment: "production", State: "succeeded", Artifact: "art_secret", Created: now()}
+		st.Workers.Builds["build-meta"] = WorkerBuild{ID: "build-meta", Organization: workerTestWS, Worker: "svc-a", Environment: "production", State: "succeeded", Artifact: "art_secret", Created: now()}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestPreviewsBaseSecretsAreCopiedOnlyAtCreation(t *testing.T) {
 		if strings.Contains(payload, "base-second") {
 			name = "second"
 		}
-		response = request(server, "POST", cfPrefix+"/accounts/org-a/workers/workers/svc-a/previews", "krun_cli_admin", `{"name":"`+name+`"}`)
+		response = request(server, "POST", cfPrefix+"/accounts/"+workerTestWS+"/workers/workers/svc-a/previews", "krun_cli_admin", `{"name":"`+name+`"}`)
 		if response.Code != http.StatusOK {
 			t.Fatalf("preview: %d %s", response.Code, response.Body.String())
 		}
@@ -292,9 +292,9 @@ func TestPinnedDeploymentRoutesKeepTheirVersion(t *testing.T) {
 	server, store, _ := workerTestServer(t)
 	active := seedPublishedWorker(t, store)
 	var oldHost string
-	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
+	if err := store.Update(context.Background(), PartitionAll, func(st *State) error {
 		at := time.Now().UTC()
-		old := domain.WorkerDeployment{ID: "dep-first", Organization: "org-a", Worker: "svc-a", Environment: "production", Version: active.ID, Operation: "op-first", Created: at, Expires: at.Add(time.Hour), Committed: &at}
+		old := domain.WorkerDeployment{ID: "dep-first", Organization: workerTestWS, Worker: "svc-a", Environment: "production", Version: active.ID, Operation: "op-first", Created: at, Expires: at.Add(time.Hour), Committed: &at}
 		st.Workers.Deployments[old.ID] = old
 		service := st.Workers.Workers["svc-a"]
 		env := service.Environments["production"]

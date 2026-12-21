@@ -54,12 +54,12 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 
 | 配置 | krun 构建（本地上传或仓库） | Wrangler 直接部署到 krun |
 | --- | --- | --- |
-| `name` | 不据此创建或切换 krun Worker；目标是控制台选择的 Worker | 作为组织内的 Script 名称，首次发布创建对应 Worker，同名后续发布更新它 |
-| `account_id` | 不据此选择 krun 组织；使用当前控制台组织 | 使用 krun 组织 ID，也可通过 `CLOUDFLARE_ACCOUNT_ID` 设置 |
+| `name` | 不据此创建或切换 krun Worker；目标是控制台选择的 Worker | 作为工作空间内的 Script 名称，首次发布创建对应 Worker，同名后续发布更新它 |
+| `account_id` | 不据此选择 krun 组织；使用当前控制台组织 | 使用 krun 工作空间 ID，也可通过 `CLOUDFLARE_ACCOUNT_ID` 设置 |
 | `vars` | 不自动注入运行环境；在 krun 目标环境中配置变量 | 支持字符串和 JSON 值，随 Version 冻结 |
-| `r2_buckets` | 不自动创建桶或绑定；在 krun 创建逻辑桶并配置目标环境的 R2 binding | 支持 `binding`、`bucket_name`，引用同组织已启用的逻辑桶；不支持非 `default` 的 jurisdiction |
-| `hyperdrive` | 在 krun 的目标环境中选择 PostgreSQL 托管配置并添加绑定 | 支持 `binding` 和 `id`，引用同组织的 PostgreSQL 托管配置。见 [PostgreSQL 托管接入](/docs/guides/workers-hyperdrive.html) |
-| `services` | 通过目标 krun 环境的原生 API 配置服务绑定，可指定目标版本 | 支持 `binding`、`service` 和 `environment`，调用同组织内目标 Worker 的默认 HTTP 入口，跟随目标部署 |
+| `r2_buckets` | 不自动创建桶或绑定；在 krun 创建逻辑桶并配置目标环境的 R2 binding | 支持 `binding`、`bucket_name`，引用同工作空间已启用的逻辑桶；不支持非 `default` 的 jurisdiction |
+| `hyperdrive` | 在 krun 的目标环境中选择 PostgreSQL 托管配置并添加绑定 | 支持 `binding` 和 `id`，引用同工作空间的 PostgreSQL 托管配置。见 [PostgreSQL 托管接入](/docs/guides/workers-hyperdrive.html) |
+| `services` | 通过目标 krun 环境的原生 API 配置服务绑定，可指定目标版本 | 支持 `binding`、`service` 和 `environment`，调用同工作空间内目标 Worker 的默认 HTTP 入口，跟随目标部署 |
 | `version_metadata.binding` | 在 krun 目标环境中配置版本元数据 binding | 支持注入 `id`、`tag`、`timestamp` |
 | `env.<name>` | 构建读取 Wrangler 顶层配置，运行配置来自选定的 krun 环境 | `--env` 由 Wrangler 解析，生成的不同 Script 名称对应不同 krun Worker |
 | `keep_vars` / `--keep-vars` | 不作为仓库产物配置导入 | 支持保留未提交的普通变量，同名新值仍覆盖；普通上传默认替换变量 |
@@ -101,4 +101,4 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 
 只发布静态资源时可以省略 `main`，仅配置 `assets.directory`。完整的 HTML / CSS / SVG 项目见 [静态页面示例](/docs/guides/examples-static-site.html)，无需编写 Worker 入口或配置 binding。
 
-部署步骤见 [使用 Wrangler 部署 Workers](/docs/guides/cloudflare-workers.html)，运行 API 及网络限制见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)和[对象存储](/docs/guides/component-object-storage.html)。
+部署步骤见 [使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)，运行 API 及网络限制见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)和[对象存储](/docs/guides/component-object-storage.html)。

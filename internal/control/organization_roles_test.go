@@ -35,11 +35,7 @@ func TestOrganizationRoleHTTPBoundaries(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			server, _ := testServer(t)
 			grantOrganizationRole(t, server, role)
-			writeStatus := http.StatusForbidden
 			managementStatus := http.StatusForbidden
-			if role != "viewer" {
-				writeStatus = http.StatusCreated
-			}
 			if role == "org_admin" {
 				managementStatus = http.StatusOK
 			}
@@ -49,8 +45,8 @@ func TestOrganizationRoleHTTPBoundaries(t *testing.T) {
 				body   string
 				status int
 			}{
-				{"GET", "/api/v1/orgs/org-a/workers/svc-a", "", http.StatusOK},
-				{"POST", "/api/v1/orgs/org-a/workers", `{"name":"role-resource"}`, writeStatus},
+				{"GET", "/api/v1/orgs/org-a/workers/svc-a", "", http.StatusNotFound},
+				{"POST", "/api/v1/orgs/org-a/workers", `{"name":"role-resource"}`, http.StatusForbidden},
 				{"GET", "/api/v1/orgs/org-a/members", "", managementStatus},
 				{"GET", "/api/v1/orgs/org-a/role-assignments", "", managementStatus},
 				{"GET", "/api/v1/orgs/org-a/audit", "", managementStatus},
@@ -200,27 +196,26 @@ func TestRoleChangesRestrictExistingAPIKey(t *testing.T) {
 	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &key) != nil {
 		t.Fatalf("create key: %d %s", response.Code, response.Body.String())
 	}
-	response = request(server, "POST", "/api/v1/orgs/org-a/workers", key.Key, `{"name":"member-can-create"}`)
-	if response.Code != http.StatusCreated {
+	response = request(server, "PATCH", "/api/v1/orgs/org-a/models/model-a", key.Key, `{"name":"A","expected_revision":1}`)
+	if response.Code != http.StatusOK {
 		t.Fatalf("member key: %d %s", response.Code, response.Body.String())
 	}
 	response = request(server, "DELETE", "/api/v1/orgs/org-a/role-assignments/"+grant.ID, "krun_cli_admin", "")
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("revoke member role: %d %s", response.Code, response.Body.String())
 	}
-	response = request(server, "POST", "/api/v1/orgs/org-a/workers", key.Key, `{"name":"viewer-cannot-create"}`)
+	response = request(server, "PATCH", "/api/v1/orgs/org-a/models/model-a", key.Key, `{"name":"A","expected_revision":2}`)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("existing key retained revoked write permission: %d %s", response.Code, response.Body.String())
 	}
-	response = request(server, "GET", "/api/v1/orgs/org-a/workers/svc-a", key.Key, "")
+	response = request(server, "GET", "/api/v1/orgs/org-a/models/model-a", key.Key, "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("viewer key lost read access: %d %s", response.Code, response.Body.String())
 	}
 }
 
-func TestMemberCanBuildCreateVersionPublishAndRollback(t *testing.T) {
-	server, store, base := workerTestServer(t)
-	grantOrganizationRole(t, server, "member")
+func TestWorkspaceAdminCanBuildCreateVersionPublishAndRollback(t *testing.T) {
+	server, store, base := workerTestServerWithRole(t, "workspace_admin")
 	payload, err := json.Marshal(map[string]any{
 		"environment": "fix-demo",
 		"entrypoint":  "index.ts",

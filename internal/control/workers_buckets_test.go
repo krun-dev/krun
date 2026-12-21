@@ -36,7 +36,7 @@ func enableTestObjectStorage(t *testing.T, s *Server) {
 func TestBucketAPIAndCloudflareBindings(t *testing.T) {
 	s, store, _ := cfTestServer(t)
 	enableTestObjectStorage(t, s)
-	base := cfPrefix + "/accounts/org-a/r2/buckets"
+	base := cfPrefix + "/accounts/" + workerTestWS + "/r2/buckets"
 	if out := request(s, "POST", base, "krun_cli_viewer", `{"name":"images"}`); out.Code != 403 {
 		t.Fatalf("viewer created bucket: %d %s", out.Code, out.Body.String())
 	}
@@ -48,18 +48,18 @@ func TestBucketAPIAndCloudflareBindings(t *testing.T) {
 		t.Fatal("physical storage configuration leaked")
 	}
 	var bucket domain.WorkerBucket
-	detail := request(s, "GET", "/api/v1/orgs/org-a/buckets/images", "krun_cli_admin", "")
+	detail := request(s, "GET", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/buckets/images", "krun_cli_admin", "")
 	if err := json.Unmarshal(detail.Body.Bytes(), &bucket); err != nil || detail.Code != 200 || bucket.ID == "" {
 		t.Fatalf("read created bucket: %d %s", detail.Code, detail.Body)
 	}
 	if out := request(s, "POST", base, "krun_cli_admin", `{"name":"images"}`); out.Code != 409 {
 		t.Fatal("duplicate bucket name accepted")
 	}
-	cf := cfPrefix + "/accounts/org-a/r2/buckets/images"
+	cf := cfPrefix + "/accounts/" + workerTestWS + "/r2/buckets/images"
 	if out := request(s, "GET", cf, "krun_cli_admin", ""); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	if out := request(s, "GET", strings.Replace(cf, "org-a", "org-b", 1), "krun_cli_admin", ""); out.Code != 404 {
+	if out := request(s, "GET", strings.Replace(cf, workerTestWS, "org-b", 1), "krun_cli_admin", ""); out.Code != 404 {
 		t.Fatal("cross-account bucket visible", out.Code)
 	}
 	input, err := cfcompat.BindingInput(cfcompat.UploadMetadata{Bindings: []cfcompat.Binding{{Name: "IMAGES", Type: "r2_bucket", BucketName: "images"}}}, false)
@@ -69,11 +69,11 @@ func TestBucketAPIAndCloudflareBindings(t *testing.T) {
 	if err := store.View(context.Background(), PartitionAll, func(st *State) error {
 		app := s.workerApplication(nil)
 		app.Require = func(*State, Principal, string, Target) error { return nil }
-		if err := app.StageBindings(t.Context(), st, Principal{}, workerapp.WorkerRef{Organization: "org-a", Worker: "svc-a", Environment: "production"}, input); err != nil {
+		if err := app.StageBindings(t.Context(), st, Principal{}, workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a", Environment: "production"}, input); err != nil {
 			return err
 		}
 		env := st.Workers.Workers["svc-a"].Environments["production"]
-		version := workerapp.SnapshotVersion("org-a", "svc-a", "production", WorkerArtifact{}, env)
+		version := workerapp.SnapshotVersion(workerTestWS, "svc-a", "production", WorkerArtifact{}, env)
 		if version.R2Bindings["IMAGES"].BucketID != bucket.ID || version.R2Bindings["IMAGES"].StoreID != "primary" {
 			t.Fatal("binding not resolved")
 		}
@@ -95,17 +95,17 @@ func TestStorageCredentialAuthorizationAndDisable(t *testing.T) {
 	s, store, _ := cfTestServer(t)
 	enableTestObjectStorage(t, s)
 	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
-		st.Workers.Buckets["bucket-test"] = domain.WorkerBucket{ID: "bucket-test", Organization: "org-a", Name: "images", Store: "primary", Enabled: true, Revision: 1, Created: now()}
+		st.Workers.Buckets["bucket-test"] = domain.WorkerBucket{ID: "bucket-test", Organization: workerTestWS, Name: "images", Store: "primary", Enabled: true, Revision: 1, Created: now()}
 		service := st.Workers.Workers["svc-a"]
 		env := service.Environments["production"]
 		env.Enabled = true
 		env.Version = "version-test"
 		service.Environments["production"] = env
 		st.Workers.Workers["svc-a"] = service
-		st.Workers.Artifacts["artifact-test"] = WorkerArtifact{ID: "artifact-test", Organization: "org-a", State: "finalized", Created: now()}
+		st.Workers.Artifacts["artifact-test"] = WorkerArtifact{ID: "artifact-test", Organization: workerTestWS, State: "finalized", Created: now()}
 		poolID := s.Config.Workers.RuntimePools[0].ID
-		st.Workers.Placements[workerPlacementKey("svc-a", poolID)] = WorkerPlacement{Worker: "svc-a", Organization: "org-a", Pool: poolID, Role: "primary", State: "active", Revision: 1, Created: now(), Updated: now()}
-		st.Workers.Versions["version-test"] = WorkerVersion{Artifact: "artifact-test", Created: now(), ID: "version-test", Organization: "org-a", Worker: "svc-a", Environment: "production", R2Bindings: map[string]domain.WorkerR2Binding{"IMAGES": {BucketID: "bucket-test", BucketName: "images", StoreID: "primary"}}}
+		st.Workers.Placements[workerPlacementKey("svc-a", poolID)] = WorkerPlacement{Worker: "svc-a", Organization: workerTestWS, Pool: poolID, Role: "primary", State: "active", Revision: 1, Created: now(), Updated: now()}
+		st.Workers.Versions["version-test"] = WorkerVersion{Artifact: "artifact-test", Created: now(), ID: "version-test", Organization: workerTestWS, Worker: "svc-a", Environment: "production", R2Bindings: map[string]domain.WorkerR2Binding{"IMAGES": {BucketID: "bucket-test", BucketName: "images", StoreID: "primary"}}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -149,12 +149,12 @@ func TestStorageCredentialAuthorizationAndDisable(t *testing.T) {
 		if out.Code == 200 {
 			var grant map[string]any
 			_ = json.Unmarshal(out.Body.Bytes(), &grant)
-			if grant["prefix"] != "worker-data/v1/org/org-a/buckets/bucket-test/" || grant["secret_access_key"] != "example-secret" || out.Header().Get("Cache-Control") != "no-store" {
+			if grant["prefix"] != "worker-data/v1/org/"+workerTestWS+"/buckets/bucket-test/" || grant["secret_access_key"] != "example-secret" || out.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal("incorrect internal grant")
 			}
 		}
 	}
-	out := request(s, "PATCH", "/api/v1/orgs/org-a/buckets/bucket-test", "krun_cli_admin", `{"enabled":false,"revision":1}`)
+	out := request(s, "PATCH", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/buckets/bucket-test", "krun_cli_admin", `{"enabled":false,"revision":1}`)
 	if out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}

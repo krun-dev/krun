@@ -14,24 +14,51 @@ import (
 
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 	appconfig "github.com/krun-dev/krun/internal/config"
+	"github.com/krun-dev/krun/internal/domain"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
+const workerTestWS = "ws-00000000000000000000000a"
+
 func workerTestServer(t *testing.T) (*Server, *Store, string) {
 	t.Helper()
-	s, store := testServer(t)
+	return workerTestServerWithRole(t, "viewer")
+}
+
+func workerTestServerWithRole(t *testing.T, role string) (*Server, *Store, string) {
+	t.Helper()
+	s, store := serverWithFixture(t, func(st *State) {
+		workerFixture(st)
+		key := memberKey(workerTestWS, "viewer")
+		m := st.WorkspaceMembers[key]
+		m.Role = role
+		st.WorkspaceMembers[key] = m
+	})
 	s.Config.Workers = testWorkersConfig()
 	s.routes()
+	return prepareWorker(t, s, store)
+}
+
+func workerFixture(st *State) {
+	st.Workspaces[workerTestWS] = domain.Workspace{ID: workerTestWS, Organization: "org-a", Name: "Tests", Revision: 1, OwnershipRevision: 1}
+	st.WorkspaceMembers[memberKey(workerTestWS, "viewer")] = domain.WorkspaceMember{Workspace: workerTestWS, User: "viewer", Role: "viewer"}
+	res := st.Resources["svc-a"]
+	res.Workspace = workerTestWS
+	st.Resources[res.ID] = res
+}
+
+func prepareWorker(t *testing.T, s *Server, store *Store) (*Server, *Store, string) {
+	t.Helper()
 	// A default preview so build/permission tests have a non-baseline target.
 	if e := store.Update(context.Background(), PartitionAll, func(st *State) error {
-		ws := s.worker(st, Target{ID: "svc-a", Organization: "org-a"})
+		ws := s.worker(st, Target{ID: "svc-a", Organization: "org-a", Workspace: workerTestWS})
 		ws.Environments["fix-demo"] = WorkerEnvironment{Name: "fix-demo", Enabled: true, Domains: []string{"internal"}, ConfigRevision: 1, Variables: map[string]any{}}
 		st.Workers.Workers["svc-a"] = ws
 		return nil
 	}); e != nil {
 		t.Fatal(e)
 	}
-	return s, store, "/api/v1/orgs/org-a/workers/svc-a"
+	return s, store, "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers/svc-a"
 }
 
 func TestWorkerBuildPermissionScopeAndIdempotency(t *testing.T) {
@@ -117,7 +144,7 @@ func TestWorkerBuildUsesScopedJSONBodyLimit(t *testing.T) {
 func TestWorkerPreviewLimitAndRevisionLifecycle(t *testing.T) {
 	s, store, _ := workerTestServer(t)
 	s.Config.Workers.PreviewLimit = 1
-	previews := cfPrefix + "/accounts/org-a/workers/workers/svc-a/previews"
+	previews := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/svc-a/previews"
 	if r := request(s, "POST", previews, "krun_cli_admin", `{"name":"second"}`); r.Code != 409 {
 		t.Fatalf("preview limit not enforced: %d %s", r.Code, r.Body.String())
 	}
@@ -146,7 +173,7 @@ func TestTerminalBuildRetentionDoesNotBlockNextBuild(t *testing.T) {
 	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
 		for i := 0; i < workerBuildRetainPerWorker; i++ {
 			id := fmt.Sprintf("old-%03d", i)
-			st.Workers.Builds[id] = WorkerBuild{ID: id, Organization: "org-a", Worker: "svc-a", Environment: "production", State: "succeeded", Created: now()}
+			st.Workers.Builds[id] = WorkerBuild{ID: id, Organization: workerTestWS, Worker: "svc-a", Environment: "production", State: "succeeded", Created: now()}
 		}
 		return nil
 	}); err != nil {
@@ -162,7 +189,7 @@ func TestWorkerOverviewAggregatesPollingState(t *testing.T) {
 	s, store, base := workerTestServer(t)
 	build := seedWorkerBuild(t, s, store, base)
 	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
-		version := WorkerVersion{ID: "rel-overview", Worker: "svc-a", Organization: "org-a", Environment: "production", Artifact: build.Artifact, ArchiveDigest: "archive", ModuleDigest: "module", Created: now()}
+		version := WorkerVersion{ID: "rel-overview", Worker: "svc-a", Organization: workerTestWS, Environment: "production", Artifact: build.Artifact, ArchiveDigest: "archive", ModuleDigest: "module", Created: now()}
 		st.Workers.Versions[version.ID] = version
 		service := st.Workers.Workers["svc-a"]
 		env := service.Environments["production"]
@@ -170,7 +197,7 @@ func TestWorkerOverviewAggregatesPollingState(t *testing.T) {
 		service.Environments["production"] = env
 		st.Workers.Workers[service.Worker] = service
 		st.Workers.Histories["svc-a/production"] = []WorkerHistory{{Revision: 1, Version: version.ID, Operation: "op-overview", Kind: "publish", Time: now()}}
-		st.Workers.Operations["op-overview"] = WorkerOperation{ID: "op-overview", Worker: "svc-a", Organization: "org-a", Environment: "production", State: "available", Version: version.ID, Created: now()}
+		st.Workers.Operations["op-overview"] = WorkerOperation{ID: "op-overview", Worker: "svc-a", Organization: workerTestWS, Environment: "production", State: "available", Version: version.ID, Created: now()}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -224,7 +251,7 @@ func seedWorkerBuild(t *testing.T, s *Server, store *Store, base string) WorkerB
 	b.Artifact = "a"
 	b.State = "succeeded"
 	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
-		st.Workers.Artifacts[b.Artifact] = WorkerArtifact{ID: b.Artifact, Organization: "org-a", State: "finalized", ArchiveDigest: "archive", ModuleDigest: "module"}
+		st.Workers.Artifacts[b.Artifact] = WorkerArtifact{ID: b.Artifact, Organization: workerTestWS, State: "finalized", ArchiveDigest: "archive", ModuleDigest: "module"}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -276,7 +303,7 @@ func TestWorkerActorKeyRevocationIsRechecked(t *testing.T) {
 	_ = b
 	_ = store.Update(context.Background(), PartitionAll, func(st *State) error {
 		user := st.Users["admin"]
-		st.Keys["key"] = APIKey{ID: "key", Owner: user.ID, ScopeKind: "system", Policy: Policy{Version: 1, Statements: []Statement{{Effect: "allow", Actions: []string{"build.start"}, Resource: Selector{Kind: "worker", Organization: "org-a", IDs: []string{"svc-a"}}}}}}
+		st.Keys["key"] = APIKey{ID: "key", Owner: user.ID, ScopeKind: "personal", Policy: Policy{Version: 1, Statements: []Statement{{Effect: "allow", Actions: []string{"build.start"}, Resource: Selector{Kind: "worker", Workspace: workerTestWS, IDs: []string{"svc-a"}}}}}}
 		a := WorkerActor{User: user.ID, Key: "key", AuthVersion: user.AuthVersion}
 		if s.workerAuthorizeActor(st, a, "svc-a", "fix-demo", "build.start") != nil {
 			t.Fatal("valid key denied")
@@ -352,7 +379,7 @@ func TestCommittedVersionDoesNotBlockNewPublish(t *testing.T) {
 func TestWorkerEnvironmentScopedKeyCanReadCollections(t *testing.T) {
 	s, store, base := workerTestServer(t)
 	seedWorkerBuild(t, s, store, base)
-	r := request(s, "POST", "/api/v1/orgs/org-a/api-keys", "krun_cli_admin", `{"name":"test only","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.read","worker.version.read"],"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`)
+	r := request(s, "POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", "krun_cli_admin", `{"name":"test only","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.read","worker.version.read"],"resource":{"kind":"worker","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`)
 	if r.Code != 201 {
 		t.Fatal(r.Code, r.Body.String())
 	}
@@ -418,12 +445,12 @@ func TestWorkerArchiveIntegrityAndTraversal(t *testing.T) {
 }
 
 func TestWorkerRoutesReportUnconfiguredInsteadOfMissing(t *testing.T) {
-	s, _ := testServer(t)
-	r := request(s, http.MethodGet, "/api/v1/orgs/org-a/workers", "krun_cli_admin", "")
+	s, _ := serverWithFixture(t, workerFixture)
+	r := request(s, http.MethodGet, "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers", "krun_cli_admin", "")
 	if r.Code != 200 || !strings.Contains(r.Body.String(), `"kind":"worker"`) {
 		t.Fatalf("Worker metadata should remain available: %d %s", r.Code, r.Body.String())
 	}
-	r = request(s, http.MethodGet, "/api/v1/orgs/org-a/workers/svc-a/overview", "krun_cli_admin", "")
+	r = request(s, http.MethodGet, "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers/svc-a/overview", "krun_cli_admin", "")
 	if r.Code != 503 || !strings.Contains(r.Body.String(), "WORKERS_NOT_CONFIGURED") {
 		t.Fatalf("unconfigured workers route: %d %s", r.Code, r.Body.String())
 	}
@@ -503,7 +530,7 @@ func TestWorkerConsoleReadsRespectServiceAndEnvironment(t *testing.T) {
 	if r := request(s, "GET", "/api/v1/orgs/org-b/workers/svc-b/versions/"+op.Version, "krun_cli_admin", ""); r.Code != 404 {
 		t.Fatal(r.Code, r.Body.String())
 	}
-	r = request(s, "POST", "/api/v1/orgs/org-a/api-keys", "krun_cli_admin", `{"name":"test read","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.read","worker.version.read"],"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`)
+	r = request(s, "POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", "krun_cli_admin", `{"name":"test read","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.read","worker.version.read"],"resource":{"kind":"worker","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`)
 	var key struct{ Key string }
 	_ = json.Unmarshal(r.Body.Bytes(), &key)
 	if r := request(s, "GET", base+"/versions/"+op.Version, key.Key, ""); r.Code != 403 {

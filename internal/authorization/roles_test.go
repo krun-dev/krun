@@ -40,20 +40,21 @@ func TestThreeOrganizationRoles(t *testing.T) {
 		{"storage.object.write", "organization", "org-a", "org_admin member"},
 		{"storage.object.delete", "organization", "org-a", "org_admin member"},
 		{"worker.list", "organization", "org-a", "org_admin member viewer"},
-		{"worker.create", "organization", "org-a", "org_admin member"},
-		{"worker.read", "worker", "svc-a", "org_admin member viewer"},
-		{"worker.update", "worker", "svc-a", "org_admin member"},
-		{"worker.delete", "worker", "svc-a", "org_admin member"},
-		{"worker.version.read", "worker", "svc-a", "org_admin member viewer"},
-		{"worker.version.create", "worker", "svc-a", "org_admin member"},
-		{"worker.publish", "worker", "svc-a", "org_admin member"},
-		{"worker.rollback", "worker", "svc-a", "org_admin member"},
-		{"worker.invoke", "worker", "svc-a", "org_admin member"},
-		{"build.start", "worker", "svc-a", "org_admin member"},
-		{"log.read", "worker", "svc-a", "org_admin member viewer"},
-		{"source.read", "worker", "svc-a", "org_admin member viewer"},
-		{"binding.attach", "worker", "svc-a", "org_admin member"},
-		{"binding.detach", "worker", "svc-a", "org_admin member"},
+		{"worker.create", "organization", "org-a", ""},
+		{"hyperdrive.manage", "organization", "org-a", "org_admin member"},
+		{"worker.read", "worker", "svc-a", ""},
+		{"worker.update", "worker", "svc-a", ""},
+		{"worker.delete", "worker", "svc-a", ""},
+		{"worker.version.read", "worker", "svc-a", ""},
+		{"worker.version.create", "worker", "svc-a", ""},
+		{"worker.publish", "worker", "svc-a", ""},
+		{"worker.rollback", "worker", "svc-a", ""},
+		{"worker.invoke", "worker", "svc-a", ""},
+		{"build.start", "worker", "svc-a", ""},
+		{"log.read", "worker", "svc-a", ""},
+		{"source.read", "worker", "svc-a", ""},
+		{"binding.attach", "worker", "svc-a", ""},
+		{"binding.detach", "worker", "svc-a", ""},
 		{"model.list", "organization", "org-a", "org_admin member viewer"},
 		{"model.create", "organization", "org-a", "org_admin member"},
 		{"model.read", "model", "model-a", "org_admin member viewer"},
@@ -89,7 +90,7 @@ func TestThreeOrganizationRoles(t *testing.T) {
 				ScopeKind:   "organization",
 				ScopeID:     "org-a",
 			}
-			st.Resources["model-a"] = Resource{ID: "model-a", Kind: "model", Organization: "org-a"}
+			st.Resources["svc-a"] = Resource{ID: "svc-a", Kind: "worker", Organization: "org-a"}
 			st.Keys["other-key"] = APIKey{ID: "other-key", Owner: "someone-else", Organization: "org-a"}
 			principal := ForReadSnapshot(st, Principal{User: user})
 			for _, check := range checks {
@@ -116,16 +117,16 @@ func TestMemberScopeAndKeyRestrictions(t *testing.T) {
 		SubjectKind: "user",
 		SubjectID:   user.ID,
 		Role:        "member",
-		ScopeKind:   "worker",
-		ScopeID:     "svc-a",
+		ScopeKind:   "model",
+		ScopeID:     "model-a",
 		Conditions:  domain.Conditions{Environments: []string{"production"}},
 	}
 	key := APIKey{ID: "restricted", ScopeKind: "organization", Organization: "org-a", Policy: Policy{
 		Version: 1,
 		Statements: []Statement{{
 			Effect:   "allow",
-			Actions:  []string{"worker.read"},
-			Resource: Selector{Kind: "worker", Organization: "org-a", IDs: []string{"svc-a"}},
+			Actions:  []string{"model.read"},
+			Resource: Selector{Kind: "model", Organization: "org-a", IDs: []string{"model-a"}},
 		}},
 	}}
 	checks := []struct {
@@ -136,15 +137,15 @@ func TestMemberScopeAndKeyRestrictions(t *testing.T) {
 		key      *APIKey
 		allowed  bool
 	}{
-		{"publish granted service", "svc-a", "production", "worker.publish", nil, true},
-		{"no other environment", "svc-a", "development", "worker.publish", nil, false},
-		{"no other organization", "svc-b", "production", "worker.publish", nil, false},
-		{"read-only key can read", "svc-a", "production", "worker.read", &key, true},
-		{"read-only key cannot publish", "svc-a", "production", "worker.publish", &key, false},
+		{"publish granted service", "model-a", "production", "model.publish", nil, true},
+		{"no other environment", "model-a", "development", "model.publish", nil, false},
+		{"no other organization", "model-b", "production", "model.publish", nil, false},
+		{"read-only key can read", "model-a", "production", "model.read", &key, true},
+		{"read-only key cannot publish", "model-a", "production", "model.publish", &key, false},
 	}
 	for _, check := range checks {
 		t.Run(check.name, func(t *testing.T) {
-			target, err := Resolve(st, "worker", check.resource, check.env)
+			target, err := Resolve(st, "model", check.resource, check.env)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,8 +156,8 @@ func TestMemberScopeAndKeyRestrictions(t *testing.T) {
 		})
 	}
 	delete(st.Members, domain.MemberKey("org-a", user.ID))
-	target, _ := Resolve(st, "worker", "svc-a", "production")
-	decision, err := Authorize(st, Principal{User: user}, "worker.publish", target)
+	target, _ := Resolve(st, "model", "model-a", "production")
+	decision, err := Authorize(st, Principal{User: user}, "model.publish", target)
 	if err != nil || decision.Allowed {
 		t.Fatalf("removed member retained access: %+v %v", decision, err)
 	}

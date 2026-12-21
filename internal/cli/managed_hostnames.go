@@ -14,7 +14,7 @@ import (
 
 func (c *Client) managedHostnames(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "--help" {
-		_, err := fmt.Fprint(c.Out, `Usage: krun domains COMMAND [--org ID]
+		_, err := fmt.Fprint(c.Out, `Usage: krun domains COMMAND [--org ID] [--workspace ID]
   list [--worker ID]                               List domains, optionally for a Worker
   claim --suffix ID --label LABEL [--routes FILE]  Claim an application hostname
   set --host HOST --revision N --routes FILE [--worker ID]
@@ -26,7 +26,7 @@ func (c *Client) managedHostnames(ctx context.Context, args []string) error {
 
 	action := args[0]
 	f := flags("domains "+action, c.Err)
-	org := c.orgFlag(f)
+	scope := c.resourceFlags(f)
 	var worker, suffix, label, host, routeFile string
 	var revision int
 	switch action {
@@ -49,7 +49,10 @@ func (c *Client) managedHostnames(ctx context.Context, args []string) error {
 	if err := parseFlags(f, args[1:]); err != nil {
 		return err
 	}
-	base, err := organizationPath(*org)
+	if err := resolveScopedPath(f, "workers", scope.org, scope.workspace, &worker); err != nil {
+		return err
+	}
+	base, err := scope.base()
 	if err != nil {
 		return err
 	}

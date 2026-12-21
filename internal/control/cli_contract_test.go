@@ -249,42 +249,42 @@ func TestCLIWorkerPermissionsAndAuditContract(t *testing.T) {
 		return output
 	}
 
-	created := mustRun("krun_cli_admin", "workers", "create", "--org", "org-a", "--name", "cli-worker")
+	ws := newWorkerWorkspace(t, s, "org-a")
+	created := mustRun("krun_cli_admin", "workers", "create", "--org", "org-a", "--workspace", ws, "--name", "cli-worker")
 	var worker Resource
 	if err := json.Unmarshal([]byte(created), &worker); err != nil || worker.Kind != "worker" || !strings.HasPrefix(worker.ID, "worker-") {
 		t.Fatalf("incorrect Worker identity: %s (%v)", created, err)
 	}
-	listed := mustRun("krun_cli_admin", "workers", "list", "--org", "org-a")
+	listed := mustRun("krun_cli_admin", "workers", "list", "--org", "org-a", "--workspace", ws)
 	if !strings.Contains(listed, worker.ID) {
 		t.Fatal("created Worker missing from CLI list", listed)
 	}
-	mustRun("krun_cli_admin", "roles", "grant", "--org", "org-a", "--subject", "viewer", "--role", "member", "--scope-kind", "worker", "--scope-id", worker.ID)
-	mustRun("krun_cli_viewer", "workers", "get", "--org", "org-a", "--id", worker.ID)
-	if response := request(s, http.MethodPatch, "/api/v1/orgs/org-a/workers/"+worker.ID, "krun_cli_admin", `{"name":"cli-worker","expected_revision":1}`); response.Code != 200 {
+	mustRun("krun_cli_admin", "workers", "get", "--id", worker.ResourcePath)
+	workerPath := "/api/v1/orgs/org-a/workspaces/" + ws + "/workers/" + worker.ID
+	if _, err := run("krun_cli_viewer", "workers", "get", "--id", worker.ResourcePath); err == nil {
+		t.Fatal("organization viewer accessed a workspace Worker")
+	}
+	if response := request(s, http.MethodPatch, workerPath, "krun_cli_admin", `{"name":"cli-worker","expected_revision":1}`); response.Code != 200 {
 		t.Fatal(response.Code, response.Body.String())
 	}
-	if _, err := run("krun_cli_viewer", "workers", "get", "--org", "org-b", "--id", "svc-b"); err == nil {
-		t.Fatal("Worker grant escaped its organization and resource scope")
-	}
-
-	policy := Policy{Version: 1, Statements: []Statement{{Effect: "allow", Actions: []string{"worker.read"}, Resource: Selector{Kind: "worker", Organization: "org-a", IDs: []string{worker.ID}}}}}
+	policy := Policy{Version: 1, Statements: []Statement{{Effect: "allow", Actions: []string{"worker.read"}, Resource: Selector{Kind: "worker", IDs: []string{worker.ID}}}}}
 	policyPath := filepath.Join(t.TempDir(), "policy.yaml")
-	raw, err := configfile.Marshal(policyPath, policy)
+	raw, err := configfile.Marshal(policyPath, map[string]any{"name": "Read Worker", "expires_in": 3600, "policy": policy})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(policyPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	keyOutput := mustRun("krun_cli_admin", "keys", "create", "--org", "org-a", "--name", "Read Worker", "--policy", policyPath)
+	keyOutput := mustRun("krun_cli_admin", "workspace-keys", "create", "--org", "org-a", "--workspace", ws, "--file", policyPath)
 	var key struct {
 		Token string `json:"key"`
 	}
 	if err := json.Unmarshal([]byte(keyOutput), &key); err != nil || key.Token == "" {
 		t.Fatal("missing Worker API Key", keyOutput, err)
 	}
-	mustRun(key.Token, "workers", "get", "--org", "org-a", "--id", worker.ID)
-	if response := request(s, http.MethodPatch, "/api/v1/orgs/org-a/workers/"+worker.ID, key.Token, `{"name":"cli-worker","expected_revision":2}`); response.Code != http.StatusForbidden {
+	mustRun(key.Token, "workers", "get", "--id", worker.ResourcePath)
+	if response := request(s, http.MethodPatch, workerPath, key.Token, `{"name":"A","expected_revision":2}`); response.Code != http.StatusForbidden {
 		t.Fatal("read-only Worker policy permitted a write", response.Code)
 	}
 

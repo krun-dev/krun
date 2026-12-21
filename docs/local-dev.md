@@ -230,7 +230,7 @@ curl -o /dev/null -w '%{http_code}\n' -H "Host: $INTERNAL_WORKER_HOST" "http://$
 
 ## 构建与发布流程
 
-1. 在控制台创建服务，或调用 `POST /api/v1/orgs/{org}/workers`。
+1. 在控制台选择工作空间后创建 Worker，或调用 `POST /api/v1/orgs/{org}/workspaces/{workspace}/workers`。
 2. 上传源码包（`POST .../workers/{worker}/source-uploads` → PUT `source.tar.gz`）。
 3. `POST .../workers/{worker}/builds`：控制面在**本机**启动 builder，约 1 秒完成；不创建 Job、不拉镜像。
 4. `POST .../environments/production/deployments`：控制面在单个 runtime Pod 上 `/validate`，commit，写入本地控制面的 config revision；runtime 通过 `PLATFORM` 拉取并 ack。

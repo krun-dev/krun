@@ -77,7 +77,7 @@ func (s *Server) workerLocalBuildCreate(st *State, p Principal, r *http.Request)
 		if build.ID != "" {
 			return map[string]any{"kind": project.Kind, "build": build}, http.StatusAccepted, nil
 		}
-		in.SourceKey, err = service.Controller.StageLocalProject(ctx, ref.Organization, bundle)
+		in.SourceKey, err = service.Controller.StageLocalProject(ctx, ref.RuntimeNamespace(), bundle)
 		if err != nil {
 			return nil, 0, problem(503, "SOURCE_UPLOAD_UNAVAILABLE", "Source storage unavailable")
 		}

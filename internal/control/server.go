@@ -569,6 +569,9 @@ func (s *Server) require(st *State, p Principal, r *http.Request, action string,
 		s.audit(st, p, r, action, t.ID, d.Allowed)
 	}
 	if !d.Allowed {
+		if d.Reason == "WORKSPACE_REQUIRED" && action == "worker.create" {
+			return problem(http.StatusForbidden, "WORKSPACE_REQUIRED", "Create the Worker in a workspace. Use krun workspace list to find its ID.")
+		}
 		return forbidden()
 	}
 	return nil

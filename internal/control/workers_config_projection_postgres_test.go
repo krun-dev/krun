@@ -13,7 +13,7 @@ func TestPostgresWorkerConfigProjectionUsesCompactReadModel(t *testing.T) {
 	store := postgresTestStore(t)
 	ctx := context.Background()
 	seedPerformanceSites(t, store, 4)
-	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,state,steps,created_at) VALUES('broken','publish','tenant','site-000002','production','failed','{}'::jsonb,now())`); err != nil {
+	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,state,steps,created_at) VALUES('broken','publish','ws-tenant','site-000002','production','failed','{}'::jsonb,now())`); err != nil {
 		t.Fatal(err)
 	}
 	config := workerProjectionConfig([]appconfig.WorkerDomain{{ID: "internal", Types: []appconfig.WorkerDomainType{appconfig.WorkerDomainDefault}, Domain: "workers.test"}})

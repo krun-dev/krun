@@ -16,7 +16,41 @@ make check-static-build
 
 通过 `KRUN_TEST_POSTGRES_URL` 提供专用 PostgreSQL 18 测试库。控制面和存储集成测试为每个用例创建独立 schema，并在结束后删除。测试账号须有创建 schema 的权限。`make test` 和只运行 Go 测试的 `make test-go` 在未提供连接串时立即报错，CI 使用专用 PostgreSQL service 运行 `make test-go`。如果只想快速运行纯逻辑测试，可以直接运行 `go test ./...`，此时数据库集成测试会跳过。
 
-CI 安装 `cf@1.1.0`，并使用 builder 锁定的 Wrangler 4.173.1。运行本地协议测试时，将 `KRUN_TEST_CF` 和 `KRUN_TEST_WRANGLER` 设为两个可执行文件的绝对路径，将 `KRUN_TEST_WRANGLER_JS` 设为 `workers/builder/node_modules/wrangler/bin/wrangler.js` 的绝对路径。测试使用本地 HTTP 服务及测试凭据，覆盖两个版本查询协议、工作区和域名操作。
+### 本地协议验证
+
+在仓库根目录使用与 [CI](../.github/workflows/check.yml) 一致的 Go 1.26、Node.js 24（至少 24.22.0）和 npm。将 `KRUN_TEST_POSTGRES_URL` 设为专用 PostgreSQL 18 测试库的连接串。下列命令使用 builder 锁定的 Wrangler 和临时安装的官方 cf，客户端只访问测试进程启动的本地 HTTP 服务。
+
+```sh
+(
+  set -eu
+  : "${KRUN_TEST_POSTGRES_URL:?请先导出专用测试库连接串}"
+  cf_dir=$(mktemp -d)
+  trap 'rm -rf "$cf_dir"' EXIT
+  npm ci --prefix workers/builder
+  npm ci --prefix workers/runtime
+  npm install --prefix "$cf_dir" --ignore-scripts --no-save cf@1.1.0
+  export KRUN_TEST_CF="$cf_dir/node_modules/.bin/cf"
+  export KRUN_TEST_WRANGLER="$PWD/workers/builder/node_modules/.bin/wrangler"
+  export KRUN_TEST_WRANGLER_JS="$PWD/workers/builder/node_modules/wrangler/bin/wrangler.js"
+  test -x "$KRUN_TEST_CF"
+  test -x "$KRUN_TEST_WRANGLER"
+  test -r "$KRUN_TEST_WRANGLER_JS"
+  log="$cf_dir/test-go.log"
+  if ! GOFLAGS='-count=1 -v' make test-go >"$log" 2>&1; then
+    cat "$log"
+    exit 1
+  fi
+  for name in TestOfficialCloudflareVersionReads TestOfficialWranglerHostnameTriggers \
+              TestWorkspaceCloudflareAccountAndMachineCredential TestOriginalWranglerHyperdrive; do
+    grep -F -- "--- PASS: $name (" "$log" || {
+      echo "未确认通过 $name" >&2
+      exit 1
+    }
+  done
+)
+```
+
+命令会逐项输出四个目标用例的通过记录。缺少工具、测试失败、跳过目标用例或未匹配到用例时，命令以非零状态退出。
 
 ## 资源配置协议
 

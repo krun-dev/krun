@@ -46,7 +46,7 @@ Kubernetes、S3 和 runtime HTTP 请求均在 IAM 状态事务外进行。执行
 
 ## 配置版本接口
 
-以下路径均以 `/api/v1/orgs/{org}/workers/{worker}/environments/{env}` 为前缀：
+以下路径均以 `/api/v1/orgs/{org}/workspaces/{workspace}/workers/{worker}/environments/{env}` 为前缀：
 
 | 方法和路径 | 行为与权限 |
 | --- | --- |
@@ -252,7 +252,7 @@ Serving 与独立 validator 的入口、权限和候选 Loader 隔离保持一�
 
 ## API
 
-以下路径相对 `/api/v1/orgs/{org}/workers/{worker}`。复用已有 Session / CLI Token / API Key 鉴权；Session 写操作带 Origin 和 CSRF。组织和 API Key 创建沿用已有 session-only 规则。
+以下路径相对 `/api/v1/orgs/{org}/workspaces/{workspace}/workers/{worker}`。复用已有 Session / CLI Token / API Key 鉴权；Session 写操作带 Origin 和 CSRF。组织和 API Key 创建沿用已有 session-only 规则。
 
 | 方法与路径 | 用途 |
 | --- | --- |
@@ -361,7 +361,7 @@ DDL 仅保留日志对象引用 `log_key`，无日志正文列或独立日志表
 
 ### Worker 运行日志
 
-`GET /api/v1/orgs/{org}/workers/{resource}/environments/{environment}/log-entries` 在指定环境校验 `worker.read`。请求可带 RFC3339 `from` 和 `to`、`level`、`limit`。默认最近一小时和 100 条，查询窗口最长 24 小时，最多返回 200 条。Go 控制面在释放状态读取后，通过 `workers.worker_log_query_url` 访问 VictoriaLogs 的 `/select/logsql/query`，由服务端固定组织、Worker 和环境过滤条件。查询限时 3 秒，响应带 `Cache-Control: private, no-store`。
+`GET /api/v1/orgs/{org}/workspaces/{workspace}/workers/{resource}/environments/{environment}/log-entries` 在指定环境校验 `worker.read`。请求可带 RFC3339 `from` 和 `to`、`level`、`limit`。默认最近一小时和 100 条，查询窗口最长 24 小时，最多返回 200 条。Go 控制面在释放状态读取后，通过 `workers.worker_log_query_url` 访问 VictoriaLogs 的 `/select/logsql/query`，由服务端固定组织、Worker 和环境过滤条件。查询限时 3 秒，响应带 `Cache-Control: private, no-store`。
 
 配置该地址时，`200` 响应含 `enabled: true` 和 `entries`，无匹配记录时 `entries` 为空数组。未配置时响应为 `enabled: false`，控制台可回退到 Grafana。`422 LOG_QUERY_INVALID` 时检查时间、级别或条数，`503 LOG_UNAVAILABLE` 时确认控制面到 VictoriaLogs 查询端口的连通性。Worker 日志页与 CLI 示例见 [Workers 观测](../user-docs/src/content/docs/guides/workers-observability.md)。
 

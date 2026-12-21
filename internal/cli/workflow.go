@@ -14,15 +14,53 @@ import (
 	"github.com/krun-dev/krun/internal/securetoken"
 )
 
+type resourceScope struct {
+	org       *string
+	workspace *string
+}
+
+func (c *Client) resourceFlags(f *flag.FlagSet) resourceScope {
+	return resourceScope{
+		org:       c.orgFlag(f),
+		workspace: f.String("workspace", "", "Workspace ID"),
+	}
+}
+
+func (s resourceScope) base() (string, error) {
+	base, err := organizationPath(*s.org)
+	if err != nil || *s.workspace == "" {
+		return base, err
+	}
+	if !organizationID.MatchString(*s.workspace) {
+		return "", errors.New("invalid workspace ID")
+	}
+	return base + "/workspaces/" + url.PathEscape(*s.workspace), nil
+}
+
+func (c *Client) resourceAccount(ctx context.Context, s resourceScope) (string, error) {
+	if *s.workspace == "" {
+		return *s.org, nil
+	}
+	// Cloudflare routes omit the parent organization. Check it before writing.
+	base, err := s.base()
+	if err != nil {
+		return "", err
+	}
+	if err := c.request(ctx, "GET", base, nil, nil, false); err != nil {
+		return "", err
+	}
+	return *s.workspace, nil
+}
+
 type workerScope struct {
-	org    *string
+	resourceScope
 	worker *string
 }
 
 func (c *Client) workerFlags(f *flag.FlagSet) workerScope {
 	return workerScope{
-		org:    c.orgFlag(f),
-		worker: f.String("worker", "", "Worker ID, locator or full resource path"),
+		resourceScope: c.resourceFlags(f),
+		worker:        f.String("worker", "", "Worker ID, locator or full resource path"),
 	}
 }
 
@@ -76,31 +114,54 @@ func (s workerScope) path(f *flag.FlagSet, args []string) (string, error) {
 }
 
 func (s workerScope) resolvedPath(f *flag.FlagSet) (string, error) {
-	if err := resolveResourcePath(f, "workers", s.org, s.worker); err != nil {
-		return "", err
-	}
-	org, err := organizationPath(*s.org)
+	base, err := s.collectionPath(f)
 	if err != nil {
 		return "", err
 	}
 	if *s.worker == "" {
 		return "", errors.New("--worker is required")
 	}
-	return org + "/workers/" + url.PathEscape(*s.worker), nil
+	return base + "/" + url.PathEscape(*s.worker), nil
+}
+
+func (s workerScope) collectionPath(f *flag.FlagSet) (string, error) {
+	if err := resolveScopedPath(f, "workers", s.org, s.workspace, s.worker); err != nil {
+		return "", err
+	}
+	base, err := s.base()
+	if err != nil {
+		return "", err
+	}
+	return base + "/workers", nil
 }
 
 func resolveResourcePath(f *flag.FlagSet, collection string, org, resource *string) error {
+	return resolveScopedPath(f, collection, org, nil, resource)
+}
+
+func resolveScopedPath(f *flag.FlagSet, collection string, org, workspace, resource *string) error {
 	if !strings.Contains(*resource, "/") {
 		return nil
 	}
 	parts := strings.Split(*resource, "/")
-	if len(parts) != 3 || parts[0] == "" || parts[1] != collection || parts[2] == "" {
+	parent := parts[0]
+	resourceParts := parts[1:]
+	if workspace != nil && len(parts) == 5 && parts[1] == "workspaces" && parts[2] != "" {
+		if flagSet(f, "workspace") && *workspace != parts[2] {
+			return errors.New("--workspace conflicts with the workspace in the resource path")
+		}
+		*workspace = parts[2]
+		resourceParts = parts[3:]
+	} else if workspace != nil && *workspace != "" && len(parts) == 3 {
+		return errors.New("--workspace conflicts with an organization-level resource path")
+	}
+	if len(resourceParts) != 2 || parent == "" || resourceParts[0] != collection || resourceParts[1] == "" {
 		return errors.New("invalid resource path")
 	}
-	if flagSet(f, "org") && *org != parts[0] {
+	if flagSet(f, "org") && *org != parent {
 		return errors.New("--org conflicts with the organization in the resource path")
 	}
-	*org, *resource = parts[0], parts[2]
+	*org, *resource = parent, resourceParts[1]
 	return nil
 }
 

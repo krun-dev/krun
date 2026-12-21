@@ -260,14 +260,14 @@ func TestWorkerListFiltersEnvironmentPermissions(t *testing.T) {
 	if r := request(s, "PUT", base+"/repository", "krun_cli_admin", `{"source":{"provider_id":"github","repository":"team/worker"},"expected_revision":0}`); r.Code != 200 {
 		t.Fatal(r.Code, r.Body.String())
 	}
-	payload := `{"name":"test list","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.list"],"resource":{"kind":"organization","organization_id":"org-a","ids":["org-a"]},"conditions":{"environments":["global"]}},{"effect":"allow","actions":["worker.read"],"resource":{"kind":"worker","organization_id":"org-a","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`
-	r := request(s, "POST", "/api/v1/orgs/org-a/api-keys", "krun_cli_admin", payload)
+	payload := `{"name":"test list","expires_in":3600,"policy":{"schema_version":1,"statements":[{"effect":"allow","actions":["worker.list","workspace.read"],"resource":{"kind":"workspace","ids":["` + workerTestWS + `"]}},{"effect":"allow","actions":["worker.read"],"resource":{"kind":"worker","ids":["svc-a"]},"conditions":{"environments":["fix-demo"]}}]}}`
+	r := request(s, "POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/api-keys", "krun_cli_admin", payload)
 	if r.Code != 201 {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	var key struct{ Key string }
 	_ = json.Unmarshal(r.Body.Bytes(), &key)
-	r = request(s, "GET", "/api/v1/orgs/org-a/workers", key.Key, "")
+	r = request(s, "GET", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers", key.Key, "")
 	var list struct {
 		Items []workerapp.WorkerSummary `json:"items"`
 	}
@@ -734,12 +734,7 @@ func TestRepositoryCatalogUsesOwnGrantAndRefreshesOnlyOnDemand(t *testing.T) {
 		t.Fatalf("binding must use the authenticated member's grant: %d %s", bind.Code, bind.Body)
 	}
 
-	if err := store.Update(ctx, PartitionIAM, func(st *State) error {
-		member := st.Assignments["viewer"]
-		member.Role = "member"
-		st.Assignments["viewer"] = member
-		return nil
-	}); err != nil {
+	if _, err := postgresTestPool(store).Exec(ctx, "UPDATE krun_workspace_members SET role='developer' WHERE workspace_id=$1 AND user_id='viewer'", workerTestWS); err != nil {
 		t.Fatal(err)
 	}
 	sharedBuild := request(s, "POST", base+"/builds", "krun_cli_viewer", `{

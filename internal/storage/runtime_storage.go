@@ -14,8 +14,8 @@ func (s *Store) RuntimeBucket(ctx context.Context, versionID, binding, pool stri
 	var bucket domain.WorkerBucket
 	err := s.pool.QueryRow(ctx, `SELECT k.bucket_id,k.org_id,k.name,k.store_id,k.enabled,k.revision,k.created_at
  FROM krun_worker_versions v
- JOIN krun_resources r ON r.resource_id=v.worker_id AND COALESCE(r.workspace_id,r.org_id)=v.org_id AND r.kind='worker'
- JOIN krun_worker_buckets k ON k.bucket_id=(v.r2_bindings->>$2) AND k.org_id=COALESCE(r.workspace_id,v.org_id) AND k.enabled
+ JOIN krun_resources r ON r.resource_id=v.worker_id AND r.workspace_id=v.org_id AND r.kind='worker'
+ JOIN krun_worker_buckets k ON k.bucket_id=(v.r2_bindings->>$2) AND k.org_id=r.workspace_id AND k.enabled
  JOIN krun_worker_environments e ON e.worker_id=v.worker_id AND e.env_name=v.env_name AND e.enabled
  JOIN krun_workers w ON w.worker_id=v.worker_id AND w.org_id=v.org_id
  JOIN krun_organizations o ON o.org_id=r.org_id

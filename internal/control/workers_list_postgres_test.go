@@ -11,7 +11,7 @@ func TestPostgresWorkerSearchBeforePagination(t *testing.T) {
 	seedPerformanceSites(t, store, 1000)
 	ctx := context.Background()
 	scope := stateReadScope{
-		User: "actor", Organization: "tenant", Kind: "worker", Summary: true,
+		User: "actor", Organization: "tenant", Workspace: "ws-tenant", Kind: "worker", Summary: true,
 		Search: "sItE 99", Limit: 3,
 	}
 	st, err := store.Open(withStateScope(ctx, scope), PartitionAll)
@@ -43,10 +43,10 @@ func TestPostgresWorkerSearchBeforePagination(t *testing.T) {
 	if err != nil || len(st.Resources) != 1 || st.Resources["site-000998"].ID == "" {
 		t.Fatalf("ID search: %+v %v", st.Resources, err)
 	}
-	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_resources(resource_id,kind,org_id,name) VALUES
-		('case-A','worker','tenant','Cursor case'),
-		('case-_B','worker','tenant','Cursor case'),
-		('case-a','worker','tenant','Cursor case')`); err != nil {
+	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_resources(resource_id,kind,org_id,workspace_id,name) VALUES
+		('case-A','worker','tenant','ws-tenant','Cursor case'),
+		('case-_B','worker','tenant','ws-tenant','Cursor case'),
+		('case-a','worker','tenant','ws-tenant','Cursor case')`); err != nil {
 		t.Fatal(err)
 	}
 	scope.Search = "Cursor case"
@@ -58,9 +58,10 @@ func TestPostgresWorkerSearchBeforePagination(t *testing.T) {
 	server := &Server{Store: store}
 	server.Config.Workers = testWorkersConfig()
 	server.routes()
-	r := httptest.NewRequest("GET", "/api/v1/orgs/tenant/workers?worker_id=site-000002&q=missing&limit=1&after=zzz", nil)
-	r.Pattern = "GET /api/v1/orgs/{org}/workers"
+	r := httptest.NewRequest("GET", "/api/v1/orgs/tenant/workspaces/ws-tenant/workers?worker_id=site-000002&q=missing&limit=1&after=zzz", nil)
+	r.Pattern = "GET /api/v1/orgs/{org}/workspaces/{workspace}/workers"
 	r.SetPathValue("org", "tenant")
+	r.SetPathValue("workspace", "ws-tenant")
 	r, err = server.scopedRequest(r, authCredentials{session: Session{User: "actor"}})
 	if err != nil {
 		t.Fatal(err)

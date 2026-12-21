@@ -18,14 +18,14 @@ func cfTestServer(t *testing.T) (*Server, *Store, string) {
 	if _, err := postgresTestPool(store).Exec(t.Context(), "UPDATE krun_resources SET locator='fixture' WHERE resource_id='svc-a'"); err != nil {
 		t.Fatal(err)
 	}
-	return s, store, cfPrefix + "/accounts/org-a/workers/scripts/fixture"
+	return s, store, cfPrefix + "/accounts/" + workerTestWS + "/workers/scripts/fixture"
 }
 func TestCloudflareEnvelopeAuthenticationAndIsolation(t *testing.T) {
 	s, _, base := cfTestServer(t)
 	for _, tc := range []struct {
 		url, token string
 		status     int
-	}{{base + "/settings", "", 401}, {base + "/settings", "krun_cli_admin", 200}, {strings.Replace(base, "org-a", "org-b", 1) + "/settings", "krun_cli_admin", 404}, {base + "/unknown", "krun_cli_admin", 404}, {cfPrefix + "/accounts", "krun_cli_admin", 200}} {
+	}{{base + "/settings", "", 401}, {base + "/settings", "krun_cli_admin", 200}, {strings.Replace(base, workerTestWS, "org-b", 1) + "/settings", "krun_cli_admin", 404}, {base + "/unknown", "krun_cli_admin", 404}, {cfPrefix + "/accounts", "krun_cli_admin", 200}} {
 		r := request(s, "GET", tc.url, tc.token, "")
 		if r.Code != tc.status {
 			t.Fatalf("%s: %d %s", tc.url, r.Code, r.Body.String())
@@ -68,7 +68,7 @@ func TestCloudflareEmptySchedules(t *testing.T) {
 func TestCloudflarePreviewsBaseCopiesAndMasksSecrets(t *testing.T) {
 	s, store, _ := cfTestServer(t)
 	enableWorkerSecrets(s.Config.Workers)
-	base := cfPrefix + "/accounts/org-a/workers/workers/fixture"
+	base := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/fixture"
 	r := request(s, "PATCH", base, "krun_cli_admin", `{"previews_base_config":{"env":{"apiToken":{"type":"secret_text","text":"masked-fixture"},"label":{"type":"plain_text","text":"base"}}}}`)
 	if r.Code != 200 || strings.Contains(r.Body.String(), "masked-fixture") {
 		t.Fatalf("base: %d %s", r.Code, r.Body.String())
@@ -125,7 +125,8 @@ func TestCloudflareMultipartRetainsNestedModuleNames(t *testing.T) {
 
 func TestCloudflareDoesNotResurrectDeletedWorkerID(t *testing.T) {
 	s, store, _ := cfTestServer(t)
-	workers := cfPrefix + "/accounts/org-a/workers/workers"
+	account := cfPrefix + "/accounts/" + newWorkerWorkspace(t, s, "org-a")
+	workers := account + "/workers/workers"
 	create := func() string {
 		t.Helper()
 		created := request(s, "POST", workers, "krun_cli_admin", `{"name":"retired-script"}`)
@@ -144,7 +145,7 @@ func TestCloudflareDoesNotResurrectDeletedWorkerID(t *testing.T) {
 	if deleted.Code != 200 {
 		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body)
 	}
-	missing := request(s, "GET", cfPrefix+"/accounts/org-a/workers/scripts/retired-script/settings", "krun_cli_admin", "")
+	missing := request(s, "GET", account+"/workers/scripts/retired-script/settings", "krun_cli_admin", "")
 	if missing.Code != 404 {
 		t.Fatalf("deleted locator still resolves: %d %s", missing.Code, missing.Body)
 	}

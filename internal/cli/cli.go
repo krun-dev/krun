@@ -522,12 +522,13 @@ const help = `krun — control-plane CLI
 
 Workers
   krun workers --help
+  krun workers create --org ID --workspace ID --name NAME
   krun domains --help
   krun build --help
-  krun deploy [--org ID] --worker ID --env NAME [--build ID | --path DIR_OR_ZIP]
+  krun deploy [--org ID] [--workspace ID] --worker ID --env NAME [--build ID | --path DIR_OR_ZIP]
   krun deploy --dry-run [--config FILE] [--outdir DIR]
-  krun versions deploy VERSION_ID[@PERCENTAGE%] [VERSION_ID[@PERCENTAGE%]] --worker ID --env NAME
-  krun rollback VERSION_ID [--org ID] --worker ID --env NAME
+  krun versions deploy VERSION_ID[@PERCENTAGE%] [VERSION_ID[@PERCENTAGE%]] [--workspace ID] --worker ID --env NAME
+  krun rollback VERSION_ID [--org ID] [--workspace ID] --worker ID --env NAME
   krun deployments --help
   krun versions --help
   krun secret --help

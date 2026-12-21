@@ -11,7 +11,7 @@ import (
 func OrganizationPermissions(st *domain.State, p Principal, target Target) (map[string]bool, error) {
 	out := make(map[string]bool)
 	for action, kinds := range actions {
-		if !slices.Contains(kinds, "organization") {
+		if !slices.Contains(kinds, "organization") || action == "worker.create" {
 			continue
 		}
 		decision, err := Authorize(st, p, action, target)

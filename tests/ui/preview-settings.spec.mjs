@@ -34,19 +34,21 @@ test("preview defaults save independently and Secrets can be replaced and delete
 
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Preview settings " + run });
-  const orgBase = "/api/v1/orgs/" + org.id;
+  const organization = "/api/v1/orgs/" + org.id;
+  const { workspace_id: account } = await api(organization + "/workspaces", "POST", { name: "Worker " + run });
+  const orgBase = organization + "/workspaces/" + account;
   const worker = await api(orgBase + "/workers", "POST", { name: "preview-settings-" + run });
   const base = orgBase + "/workers/" + worker.id;
-  const previews = "/api/v1/cloudflare/client/v4/accounts/" + org.id + "/workers/workers/" + worker.id + "/previews";
+  const previews = "/api/v1/cloudflare/client/v4/accounts/" + account + "/workers/workers/" + worker.id + "/previews";
   const profiles = await api(orgBase + "/workers/network-profiles");
   await api(base + "/network-profile", "PUT", {
     network_profile: profiles.items.find((item) => item.default)?.id || profiles.items[0].id,
     expected_revision: 0,
   });
-  const bucket = (await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets", "POST", { name: "preview-settings-" + run })).result;
+  const bucket = (await api("/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets", "POST", { name: "preview-settings-" + run })).result;
   const original = { TEXT: "false", CONFIG: { nested: [1, true, null] }, COUNT: 7 };
   await api(base + "/previews-base", "PATCH", { variables: original, expected_revision: 0 });
-  await page.goto("/?page=workers&workspace=" + org.id + "&worker=" + worker.id);
+  await page.goto("/?page=workspaces&workspace_resource=workers&workspace=" + org.id + "&account=" + account + "&resource=" + worker.id);
   await page.getByRole("button", { name: "创建预览环境", exact: true }).click();
   await page.getByText("新建预览默认配置", { exact: true }).first().click();
   const variables = page.getByRole("region", { name: "环境变量", exact: true });

@@ -27,47 +27,47 @@ description: 在 Worker 详情的「可观测」中按环境和时间查看指�
 
 ```bash
 ORG_ID='替换为组织 ID'
+WORKSPACE_ID='替换为工作空间 ID'
 WORKER_ID='替换为 Worker ID'
-krun workers log-entries --org "$ORG_ID" --worker "$WORKER_ID" \
+krun workers log-entries --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" \
   --environment production --minutes 15 --level error --limit 50
-krun workers metrics --org "$ORG_ID" --worker "$WORKER_ID"
-krun workers logs --org "$ORG_ID" --worker "$WORKER_ID"
+krun workers metrics --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID"
+krun workers logs --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID"
 ```
 
 `log-entries` 返回 JSON。`enabled: true` 时，`entries` 是匹配的日志。用 `--environment` 选择你有读取权限的环境，省略 `--level` 时查询全部级别。
 
 ## 配置日志 CLI
 
-`wrangler tail` 查看已部署 Worker 的实时日志，`cf builds logs` 按构建 ID 查看 Builder 输出。两条命令共用 krun 的 Cloudflare 兼容入口、组织 ID 和 API Key。
+`wrangler tail` 查看已部署 Worker 的实时日志，`cf builds logs` 按构建 ID 查看 Builder 输出。两条命令共用 krun 的 Cloudflare 兼容入口、工作空间 ID 和 API Key。
 
-登录 krun 控制台，切换到目标组织，在「API Keys」中点击「创建 API Key」。将权限限定到目标 Worker 和环境，实时日志需要 `worker.read`，构建日志需要 `log.read`。复制创建时仅显示一次的 `krun_key_`。已有相应权限的组织 Key 可直接使用。
+实时日志需要 `worker.read`，构建日志需要 `log.read`。已有相应权限的工作空间 Key 可以直接使用。
 
-也可以通过 krun CLI 创建只读 Key。先登录并用 `krun org list` 和 `krun workers list --org "$ORG_ID"` 查询资源 ID。将下面的策略保存为 `worker-logs.yaml`，替换组织 ID、Worker ID 和环境。只需要其中一类日志时，保留对应的动作。
+也可以通过 krun CLI 创建只读 Key。先登录并用 `krun org list`、`krun workspace list` 和 `krun workers list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 查询资源 ID。将下面的策略保存为 `worker-logs.yaml`，替换 Worker ID 和环境。只需要其中一类日志时，保留对应的动作。
 
 ```yaml
-schema_version: 1
-statements:
-  - effect: allow
-    actions: [worker.read, log.read]
-    resource:
-      kind: worker
-      organization_id: ORG_ID
-      ids: [WORKER_ID]
-    conditions:
-      environments: [production]
+name: worker-logs
+expires_in: 86400
+policy:
+  schema_version: 1
+  statements:
+    - effect: allow
+      actions: [worker.read, log.read]
+      resource: {kind: worker, ids: [WORKER_ID]}
+      conditions: {environments: [production]}
 ```
 
-由有权创建组织 Key 的用户执行以下命令，复制输出的 `key`。
+由工作空间管理员执行以下命令，复制输出的 `key`。
 
 ```bash
-krun keys create --org "$ORG_ID" --name worker-logs --expires 24h --policy worker-logs.yaml
+krun workspace-keys create --org "$ORG_ID" --workspace "$WORKSPACE_ID" --file worker-logs.yaml
 ```
 
-将同一组织的 ID 填入 `ORG_ID`。下面的命令适用于 Bash 和 Zsh，粘贴 Key 时终端不会回显。
+下面的命令适用于 Bash 和 Zsh，粘贴 Key 时终端不会回显。
 
 ```bash
 export CLOUDFLARE_API_BASE_URL={{KRUN_ORIGIN}}/api/v1/cloudflare/client/v4
-export CLOUDFLARE_ACCOUNT_ID="$ORG_ID"
+export CLOUDFLARE_ACCOUNT_ID="$WORKSPACE_ID"
 printf '粘贴 krun API Key 后按回车：' >&2
 IFS= read -rs CLOUDFLARE_API_TOKEN
 printf '\n' >&2
@@ -88,7 +88,7 @@ npx --yes wrangler@4.173.1 tail "$WORKER_NAME" --format pretty
 | 现象 | 检查方式 |
 | --- | --- |
 | HTTP 401 或 403，错误码 `10000` | 核对 KRUN Key 和生产环境的 `worker.read` 权限。 |
-| HTTP 404，错误码 `10007` | 核对组织 ID 和 Worker 脚本名。 |
+| HTTP 404，错误码 `10007` | 核对工作空间 ID 和 Worker 脚本名。 |
 | HTTP 422，错误码 `10021` | 使用不带服务端过滤选项的 `wrangler tail`。 |
 | HTTP 503，错误码 `10021` | 检查 KRUN Server 的 `worker_log_query_url` 与 Worker 密钥配置。 |
 | 已建立会话但无日志 | 发起新的生产请求，确认请求会打印日志，检查网关对 WebSocket Upgrade 的转发。 |
@@ -113,12 +113,12 @@ cf builds logs "$BUILD_ID"
 
 ### 用浏览器登录 cf
 
-在能打开浏览器的电脑上，可以用 krun 账号授权 Cloudflare CLI。将 `ORG_ID` 设为 krun 组织 ID，沿用前面查到的 `BUILD_ID`。下面创建一个名为 `krun` 的 cf 登录配置。
+在能打开浏览器的电脑上，可以用 krun 账号授权 Cloudflare CLI。将 `WORKSPACE_ID` 设为 krun 工作空间 ID，沿用前面查到的 `BUILD_ID`。下面创建一个名为 `krun` 的 cf 登录配置。
 
 ```bash
 export KRUN_ENDPOINT={{KRUN_ORIGIN}}
 export CLOUDFLARE_API_BASE_URL="${KRUN_ENDPOINT%/}/api/v1/cloudflare/client/v4"
-export CLOUDFLARE_ACCOUNT_ID="$ORG_ID"
+export CLOUDFLARE_ACCOUNT_ID="$WORKSPACE_ID"
 export CLOUDFLARE_CLIENT_ID=krun-cf
 export WRANGLER_AUTH_URL="${KRUN_ENDPOINT%/}/api/auth/oauth/authorize"
 export WRANGLER_TOKEN_URL="${KRUN_ENDPOINT%/}/api/auth/oauth/token"

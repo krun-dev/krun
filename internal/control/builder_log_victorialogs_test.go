@@ -105,7 +105,7 @@ func TestBuilderWritesDirectlyToVictoriaLogs(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	cfPath := cfPrefix + "/accounts/org-a/builds/builds/" + build.ID + "/logs"
+	cfPath := cfPrefix + "/accounts/" + workerTestWS + "/builds/builds/" + build.ID + "/logs"
 	response := request(s, http.MethodGet, cfPath, "krun_cli_admin", "")
 	if text := response.Body.String(); response.Code != 200 || !strings.Contains(text, "pack output") || strings.Contains(text, "forged output") {
 		t.Fatalf("unexpected Cloudflare build output: %d %s", response.Code, text)

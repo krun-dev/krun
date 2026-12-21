@@ -38,7 +38,7 @@ func seedRuntimeResourceSite(t *testing.T) (*Store, *appconfig.WorkersConfig, *w
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
-		`INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,artifact_id) VALUES('version-a','tenant','site-000002','production','artifact-a'),('version-b','tenant','site-000002','production','artifact-b')`,
+		`INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,artifact_id) VALUES('version-a','ws-tenant','site-000002','production','artifact-a'),('version-b','ws-tenant','site-000002','production','artifact-b')`,
 		`UPDATE krun_worker_environments SET version_id='version-a',deployment_revision=1 WHERE worker_id='site-000002'`,
 	} {
 		if _, err := postgresTestPool(store).Exec(context.Background(), sql); err != nil {
@@ -60,12 +60,16 @@ func TestPostgresServiceBindingUsesPublishedRuntimeRoute(t *testing.T) {
 	store, _, _, host := seedRuntimeResourceSite(t)
 	ctx := t.Context()
 	binding := domain.WorkerServiceBinding{Worker: "site-000002", Environment: "production"}
-	target, err := store.ServiceBindingTarget(ctx, "tenant", "", binding)
+	caller, err := store.ServiceBindingCaller(ctx, "version-a", "default")
+	if err != nil || caller.Organization != "tenant" || caller.Workspace != "ws-tenant" {
+		t.Fatalf("wrong service binding scope: %s/%s: %v", caller.Organization, caller.Workspace, err)
+	}
+	target, err := store.ServiceBindingTarget(ctx, caller.Organization, caller.Workspace, binding)
 	if err != nil || target.Host != host || target.Pool != "default" {
 		t.Fatalf("service target: %+v %v", target, err)
 	}
 	binding.Version = "version-b"
-	target, err = store.ServiceBindingTarget(ctx, "tenant", "", binding)
+	target, err = store.ServiceBindingTarget(ctx, "tenant", "ws-tenant", binding)
 	if err != nil || target.Version != binding.Version || target.Host != host {
 		t.Fatalf("fixed service target: %+v %v", target, err)
 	}
@@ -73,7 +77,7 @@ func TestPostgresServiceBindingUsesPublishedRuntimeRoute(t *testing.T) {
 		t.Fatal("cross-organization service target accepted")
 	}
 	binding.Version = "missing"
-	if _, err := store.ServiceBindingTarget(ctx, "tenant", "", binding); err == nil {
+	if _, err := store.ServiceBindingTarget(ctx, "tenant", "ws-tenant", binding); err == nil {
 		t.Fatal("missing immutable service target accepted")
 	}
 	binding.Version = ""
@@ -81,7 +85,7 @@ func TestPostgresServiceBindingUsesPublishedRuntimeRoute(t *testing.T) {
 	if _, err := db.Exec(ctx, `UPDATE krun_worker_environments SET enabled=false WHERE worker_id=$1 AND env_name=$2`, binding.Worker, binding.Environment); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ServiceBindingTarget(ctx, "tenant", "", binding); err == nil {
+	if _, err := store.ServiceBindingTarget(ctx, "tenant", "ws-tenant", binding); err == nil {
 		t.Fatal("disabled service target accepted while its hostname is still published")
 	}
 }
@@ -383,7 +387,7 @@ func TestPostgresRuntimeResourceRecreationAndVersionDeletion(t *testing.T) {
 			t.Fatal("deletion did not invalidate resource", ref)
 		}
 	}
-	if _, err = postgresTestPool(store).Exec(ctx, `INSERT INTO krun_organizations(org_id,name) VALUES('other','Recreated'); INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,artifact_id) VALUES('version-b','tenant','site-000002','production','artifact-b')`); err != nil {
+	if _, err = postgresTestPool(store).Exec(ctx, `INSERT INTO krun_organizations(org_id,name) VALUES('other','Recreated'); INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,artifact_id) VALUES('version-b','ws-tenant','site-000002','production','artifact-b')`); err != nil {
 		t.Fatal(err)
 	}
 	afterEpoch, recreated, err := store.RuntimeGenerations(ctx, refs)
@@ -403,7 +407,7 @@ func TestPostgresRuntimeResourceRecreationAndVersionDeletion(t *testing.T) {
 func TestPostgresVersionURLWaitsForServingPreparationWithoutSwitchingDeployment(t *testing.T) {
 	store, _, controller, _ := seedRuntimeResourceSite(t)
 	ctx := context.Background()
-	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,version_id,state,steps) VALUES('upload-url','version-url','tenant','site-000002','production','version-b','queued','[{"name":"artifact"},{"name":"candidate"},{"name":"commit"},{"name":"synchronize"}]')`); err != nil {
+	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,version_id,state,steps) VALUES('upload-url','version-url','ws-tenant','site-000002','production','version-b','queued','[{"name":"artifact"},{"name":"candidate"},{"name":"commit"},{"name":"synchronize"}]')`); err != nil {
 		t.Fatal(err)
 	}
 	claim, owned, err := store.ClaimOperation(ctx, "upload-url", "url-test")
@@ -438,7 +442,7 @@ func TestPostgresResourceDeploymentRequiresAllPositiveWeightServingProbes(t *tes
 	ctx := context.Background()
 	if _, err := postgresTestPool(store).Exec(ctx, `UPDATE krun_worker_environments SET candidate_version_id='version-b',candidate_weight=50000 WHERE worker_id='site-000002';
  INSERT INTO krun_worker_operations(operation_id,kind,org_id,worker_id,env_name,version_id,candidate_version_id,candidate_weight,deployment_revision,state,steps)
- VALUES('probe-release','publish','tenant','site-000002','production','version-a','version-b',50000,1,'committed','[{"name":"artifact","state":"done"},{"name":"candidate","state":"done"},{"name":"commit","state":"done"},{"name":"synchronize","state":"running"}]')`); err != nil {
+ VALUES('probe-release','publish','ws-tenant','site-000002','production','version-a','version-b',50000,1,'committed','[{"name":"artifact","state":"done"},{"name":"candidate","state":"done"},{"name":"commit","state":"done"},{"name":"synchronize","state":"running"}]')`); err != nil {
 		t.Fatal(err)
 	}
 	epoch, err := store.RuntimeEpoch(ctx)
@@ -501,7 +505,7 @@ func TestPostgresResourceDeploymentRequiresAllPositiveWeightServingProbes(t *tes
 		}
 		return transport.RoundTrip(r)
 	})}
-	op := domain.WorkerOperation{ID: "probe-release", Kind: "publish", Organization: "tenant", Worker: "site-000002", Environment: "production", Version: "version-a", State: "committed", WorkerGradualRelease: domain.WorkerGradualRelease{Candidate: "version-b", CandidateWeight: 50000}}
+	op := domain.WorkerOperation{ID: "probe-release", Kind: "publish", Organization: "ws-tenant", Worker: "site-000002", Environment: "production", Version: "version-a", State: "committed", WorkerGradualRelease: domain.WorkerGradualRelease{Candidate: "version-b", CandidateWeight: 50000}}
 	state, err := store.EdgeConfigState(ctx, []string{op.Worker})
 	if err != nil {
 		t.Fatal(err)

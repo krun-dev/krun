@@ -21,6 +21,8 @@ const gateway = loopbackOrigin(
 );
 const token = process.env.KRUN_TOKEN;
 assert(token?.startsWith("krun_key_"), "Supply a dedicated kind API Key in KRUN_TOKEN");
+const workspace = process.env.KRUN_CLI_E2E_WORKSPACE;
+assert(workspace, "Supply a dedicated kind workspace in KRUN_CLI_E2E_WORKSPACE");
 const org = process.env.KRUN_CLI_E2E_ORG;
 assert(org, "Supply a dedicated kind organization in KRUN_CLI_E2E_ORG");
 assert((await fetch(origin + "/api/healthz")).ok, "kind backend must be healthy");
@@ -106,8 +108,18 @@ try {
     assert.equal(login.status, 0, login.stderr);
     assert.match(login.stdout, /API Key saved/);
     assert(cli("whoami").user.user_id);
-    worker = cli("workers", "create", "--org", org, "--name", "cli-rollout-" + run);
-    scope = ["--org", org, "--worker", worker.id];
+    worker = cli(
+      "workers",
+      "create",
+      "--org",
+      org,
+      "--workspace",
+      workspace,
+      "--name",
+      "cli-rollout-" + run,
+    );
+    assert.equal(worker.workspace_id, workspace);
+    scope = ["--worker", worker.resource_path];
   });
 
   let stable;
@@ -284,7 +296,7 @@ try {
   console.log("KRUN CLI E2E PASSED " + checks + " checks");
 } finally {
   try {
-    if (scope) cli("workers", "delete", "--org", org, "--id", worker.id);
+    if (scope) cli("workers", "delete", "--id", worker.resource_path);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
