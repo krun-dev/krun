@@ -57,7 +57,14 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 		return
 	}
 	version, ok := route.Versions[target.Version]
-	if !ok {
+	if !ok || version.Worker != target.Worker || version.Environment != target.Environment {
+		s.writeError(w, r, forbidden())
+		return
+	}
+	// Runtime versions carry the workspace ID even after a workspace transfer.
+	workspace := version.Organization
+	org, err := s.Store.WorkspaceOrganization(r.Context(), workspace)
+	if err != nil {
 		s.writeError(w, r, forbidden())
 		return
 	}
@@ -72,7 +79,7 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 		}
 	}
 	ctx := withStateScope(r.Context(), stateReadScope{
-		User: owner, Key: credentials.keyID, Organization: version.Organization,
+		User: owner, Key: credentials.keyID, Organization: org, Workspace: workspace,
 		Worker: target.Worker, Kind: "worker", Limit: 1, Summary: true,
 	})
 	err = s.Store.View(ctx, PartitionIAM, func(st *State) error {
@@ -86,7 +93,7 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 			!strings.Contains(" "+credentials.session.OAuthScope+" ", " workers_scripts:write ") {
 			return forbidden()
 		}
-		ref := workerapp.WorkerRef{Organization: version.Organization, Worker: target.Worker}
+		ref := workerapp.WorkerRef{Organization: org, Workspace: workspace, Worker: target.Worker}
 		_, err = s.workerApplication(request).WorkerTarget(st, ref, target.Environment, "worker.publish", principal)
 		return err
 	})

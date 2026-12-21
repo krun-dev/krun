@@ -120,8 +120,16 @@ func (s *Store) retainWorkerConfigurations(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_configurations WHERE configuration_id IN (
  SELECT c.configuration_id FROM krun_worker_configurations c
  WHERE c.created_at<=$1
- AND NOT EXISTS(SELECT 1 FROM krun_worker_versions v JOIN krun_worker_environments e ON e.version_id=v.version_id OR e.confirmed_version_id=v.version_id WHERE v.configuration_id=c.configuration_id)
- AND NOT EXISTS(SELECT 1 FROM krun_worker_versions v JOIN krun_worker_operations o ON o.version_id=v.version_id WHERE v.configuration_id=c.configuration_id AND o.state NOT IN('succeeded','failed','available','superseded'))
+ AND NOT EXISTS (
+     SELECT 1 FROM krun_worker_versions v
+     JOIN krun_worker_environments e ON v.version_id IN (e.version_id, e.candidate_version_id, e.confirmed_version_id)
+     WHERE v.configuration_id=c.configuration_id
+ )
+ AND NOT EXISTS (
+     SELECT 1 FROM krun_worker_versions v
+     JOIN krun_worker_operations o ON v.version_id IN (o.version_id, o.candidate_version_id)
+     WHERE v.configuration_id=c.configuration_id AND o.state NOT IN ('succeeded','failed','available','superseded')
+ )
  ORDER BY c.created_at LIMIT 1000)`, now().Add(-WorkerConfigurationRetain))
 	return err
 }

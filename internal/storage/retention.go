@@ -61,11 +61,6 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 			SELECT worker_id,env_name,version_id FROM krun_worker_retained_assets r
 			WHERE r.expires_at <= now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=r.worker_id AND e.env_name=r.env_name)
 			ORDER BY expires_at LIMIT 1000)`, nil},
-		{`DELETE FROM krun_worker_hyperdrive_configs WHERE config_id IN (
-			SELECT h.config_id FROM krun_worker_hyperdrive_configs h
-			WHERE NOT EXISTS (SELECT 1 FROM krun_organizations o WHERE o.org_id=h.org_id)
-			ORDER BY h.config_id LIMIT 1000
-		)`, nil},
 		{`DELETE FROM krun_worker_asset_session_files WHERE NOT EXISTS(SELECT 1 FROM krun_worker_asset_sessions s WHERE s.session_id=krun_worker_asset_session_files.session_id AND s.expires_at > $1)`, []any{at}},
 		{`DELETE FROM krun_worker_asset_sessions WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_oauth_authorizations WHERE expires_at <= $1`, []any{at}},

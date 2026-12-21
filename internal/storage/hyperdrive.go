@@ -85,6 +85,8 @@ func (s *Store) UpdateHyperdrive(ctx context.Context, origin domain.HyperdriveOr
 	})
 }
 
+// Hyperdrive credentials persist until explicitly deleted. An unresolved
+// workspace or legacy organization ID is not a deletion signal.
 func (s *Store) DeleteHyperdrive(ctx context.Context, org, id string) error {
 	return s.writeWorkspaceMetadata(ctx, func(db bun.IDB) error {
 		var row models.HyperdriveConfig

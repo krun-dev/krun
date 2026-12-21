@@ -43,6 +43,9 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 		t.Fatalf("invalid Hyperdrive ID: %v", err)
 	}
 	id := created.Result.ID
+	if err := store.RetainExpired(ctx); err != nil {
+		t.Fatal(err)
+	}
 	list := request(s, http.MethodGet, configs, "krun_cli_admin", "")
 	if list.Code != 200 || !strings.Contains(list.Body.String(), id) || strings.Contains(list.Body.String(), "fixture-origin-password") {
 		t.Fatalf("console list: %d %s", list.Code, list.Body.String())
