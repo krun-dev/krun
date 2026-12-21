@@ -6,12 +6,13 @@ import { randomUUID } from "node:crypto";
 // stack, with its same-origin static console forwarded to KRUN_UI_ORIGIN.
 test.describe.configure({ mode: "serial" });
 const pageErrors = new WeakMap();
-let cookies, org, workflow, resources;
+let cookies, org, workspace, workflow, resources;
 const run = randomUUID().slice(0, 8);
-const base = () => `/api/v1/orgs/${org.id}`;
+const base = () => `/api/v1/orgs/${org.id}/workspaces/${workspace.workspace_id}`;
 const workerBase = () => `${base()}/workers/${workflow.id}`;
 const locationFor = (id) =>
-  `/?page=workers&workspace=${org.id}${id ? "&worker=" + id : ""}`;
+  `/?page=workspaces&workspace_resource=workers&workspace=${org.id}` +
+  (id ? `&account=${workspace.workspace_id}&resource=${id}` : "");
 async function api(context, path, method = "GET", input) {
   const headers = {
     origin: new URL(process.env.KRUN_UI_ORIGIN || "http://127.0.0.1:4380")
@@ -61,6 +62,7 @@ async function login(page) {
   await page.goto("/?page=login");
   await page
     .getByRole("button", { name: /本地开发登录|kind 开发登录/ })
+    .first()
     .click();
   await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
 }
@@ -99,19 +101,18 @@ test.beforeAll(async ({ browser, baseURL }) => {
   org = await api(context, "/api/v1/orgs", "POST", {
     name: "UI scaling " + run,
   });
+  workspace = await api(context, `/api/v1/orgs/${org.id}/workspaces`, "POST", { name: "UI scaling" });
   resources = [];
-  for (let offset = 0; offset < 105; offset += 7) {
-    const batch = await Promise.all(
-      Array.from({ length: Math.min(7, 105 - offset) }, (_, i) =>
-        api(context, base() + "/workers", "POST", {
-          name: `UI site ${run} ${offset + i}`,
-        }),
-      ),
+  // Worker creation updates the workspace revision. Seed one at a time.
+  for (let i = 0; i < 105; i++) {
+    resources.push(
+      await api(context, base() + "/workers", "POST", {
+        name: `ui-site-${run}-${i}`,
+      }),
     );
-    resources.push(...batch);
   }
   workflow = await api(context, base() + "/workers", "POST", {
-    name: "UI workflow " + run,
+    name: "ui-workflow-" + run,
   });
   // Materialize its placement so the UI can configure a repository and run a
   // real build; the UI below performs binding, building and publishing itself.
@@ -163,15 +164,16 @@ test("Workers paginate through all 106 sites", async ({
   page,
 }) => {
   await page.goto(locationFor());
-  await expect(page.locator("tbody tr")).toHaveCount(100);
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(6);
+  for (const count of [30, 30, 30, 16]) {
+    await expect(page.locator("tbody tr")).toHaveCount(count);
+    if (count === 30) await page.getByRole("button", { name: "下一页", exact: true }).click();
+  }
   await page.getByRole("button", { name: "上一页", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(100);
+  await expect(page.locator("tbody tr")).toHaveCount(30);
 });
 test("deep link opens a service outside the first page", async ({ page }) => {
   const last = [...resources, workflow]
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
     .at(-1);
   await page.goto(locationFor(last.id));
   await expect(
@@ -259,6 +261,8 @@ test("UI saves variables, publishes new configuration, and rolls back", async ({
 test("UI creates a Worker and a preview environment", async ({ page }) => {
   await page.goto(locationFor());
   await page.getByRole("button", { name: "创建 Worker", exact: true }).click();
+  await page.getByRole("combobox", { name: "所属工作空间" }).selectOption(workspace.workspace_id);
+  await page.getByRole("button", { name: "继续" }).click();
   await page
     .getByRole("dialog")
     .getByRole("textbox", { name: "Worker 名称", exact: true })

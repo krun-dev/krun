@@ -358,6 +358,41 @@ func repositoryTestSession(t *testing.T, s *Server, store *Store, user string) *
 	return &http.Cookie{Name: s.cookieName("session"), Value: token}
 }
 
+func TestWorkspaceRepositoryAuthorizationUsesOwningOrganization(t *testing.T) {
+	s, store, _ := workerTestServer(t)
+	s.Config.Workers.RepositoryProviders = []appconfig.WorkerRepositoryProvider{{
+		ID: "github", Type: "github", Enabled: true, BaseURL: "https://github.com",
+		ClientID: "client", ClientSecret: "secret", OrganizationIDs: []string{"org-a"},
+	}}
+	s.routes()
+	var workspace struct {
+		ID string `json:"workspace_id"`
+	}
+	const collection = "/api/v1/orgs/org-a/workspaces"
+	mustWorkspaceRequest(t, s, "POST", collection, "krun_cli_admin", `{"name":"Orders"}`, 201, &workspace)
+	path := collection + "/" + workspace.ID + "/worker-repositories/github"
+	session := repositoryTestSession(t, s, store, "admin")
+	browser := &http.Cookie{Name: s.cookieName("browser"), Value: "repository-browser"}
+	start := func(base string) *httptest.ResponseRecorder {
+		return browserRequest(s, http.MethodPost, base+"/connect", url.Values{"csrf_token": {"repository-csrf"}}, []*http.Cookie{session, browser})
+	}
+	response := start(path)
+	var connection struct {
+		OrganizationID string `json:"organization_id"`
+		ResumeKey      string `json:"resume_key"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &connection); err != nil || response.Code != 200 || connection.OrganizationID != "org-a" || connection.ResumeKey == "" {
+		t.Fatalf("workspace connect returned %d: %s", response.Code, response.Body)
+	}
+	// A valid, but not yet connected provider must ask the user to authorize.
+	mustWorkspaceRequest(t, s, "POST", path+"/repositories", "krun_cli_admin", `{"page":1}`, 409, nil)
+	wrong := strings.Replace(path, "/org-a/", "/org-b/", 1)
+	if got := start(wrong); got.Code != http.StatusNotFound {
+		t.Fatalf("wrong workspace owner: %d %s", got.Code, got.Body)
+	}
+	mustWorkspaceRequest(t, s, "POST", wrong+"/repositories", "krun_cli_admin", `{"page":1}`, 404, nil)
+}
+
 func TestRepositoryOAuthGETCallbackStoresConnectionAndReturnsToWorkspace(t *testing.T) {
 	oauth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/oauth/token" || r.Method != http.MethodPost {
@@ -430,7 +465,9 @@ func TestRepositoryOAuthGETCallbackStoresConnectionAndReturnsToWorkspace(t *test
 		t.Fatalf("callback status=%d body=%s", res.Code, res.Body.String())
 	}
 	location, err := url.Parse(res.Header().Get("Location"))
-	if err != nil || location.Query().Get("page") != "workers" || location.Query().Get("workspace") != "org-a" || location.Query().Get("repository_status") != "connected" || location.Query().Get("repository_resume") != digest(state) {
+	if err != nil || location.Query().Get("page") != "workspaces" ||
+		location.Query().Get("workspace_resource") != "workers" || location.Query().Get("workspace") != "org-a" ||
+		location.Query().Get("repository_status") != "connected" || location.Query().Get("repository_resume") != digest(state) {
 		t.Fatalf("callback location=%q err=%v", res.Header().Get("Location"), err)
 	}
 	connection, ok, err := store.RepositoryConnection(context.Background(), "admin", "gitlab")
@@ -445,7 +482,7 @@ func TestRepositoryOAuthGETCallbackStoresConnectionAndReturnsToWorkspace(t *test
 		t.Fatalf("replay status=%d", replay.Code)
 	}
 	replayLocation, _ := url.Parse(replay.Header().Get("Location"))
-	if replayLocation.Query().Get("repository_status") != "error" || replayLocation.Query().Get("error") != "WORKER_REPOSITORY_STATE_INVALID" {
+	if replayLocation.Query().Get("page") != "git-authorizations" || replayLocation.Query().Get("repository_status") != "error" || replayLocation.Query().Get("error") != "WORKER_REPOSITORY_STATE_INVALID" {
 		t.Fatalf("replay location=%q", replay.Header().Get("Location"))
 	}
 }

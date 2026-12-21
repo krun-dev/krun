@@ -1,21 +1,15 @@
 # Workers 控制台
 
-Workers 页面属于主 React/Vite 静态控制台，入口是 `/?page=workers`。开发启动与
+Workers 页面属于主 React/Vite 静态控制台，入口是 `/?page=workspaces&workspace_resource=workers`。开发启动与
 同源代理配置见 [本地开发](local-dev.md)；生产静态托管见 [部署](deployment.md)。
 
-Workers 和对象存储列表支持按名称或 ID 进行不区分大小写的包含搜索，搜索范围覆盖整个
-组织。每页可选 20、50 或 100 条，提供上一页和下一页；修改搜索条件或每页条数时返回
-第一页。列表与详情展示创建时间，详情通过查询参数中的稳定 ID 单独加载，刷新不依赖
-该资源是否在当前列表页。
+Workers、对象存储、Hyperdrive 和应用域名共用工作空间资源列表。可按工作空间筛选，按名称或 ID 搜索，每页显示 30 条。旧列表链接自动打开对应的工作空间列表。带有组织级 Worker 或桶标识的详情链接仍可访问存量资源。
 
-Workers 列表接口 `GET /api/v1/orgs/{org}/workers` 接受 `q`、`limit`（1–200，
-默认 100）和 `after`，返回 `items` 与可选的 `next_after`。游标按资源 ID 推进，搜索先于
-分页；`worker_id` 用于独立读取一个可访问的Worker 摘要，不受搜索和游标影响。CF 兼容
-接口保持原有协议与响应结构，不使用控制台分页参数。
+工作空间内的 Workers 列表接口为 `GET /api/v1/orgs/{org}/workspaces/{workspace}/workers`。控制台按 `next_after` 取完有权查看的各工作空间的数据，再合并、筛选和分页。详情使用 `account` 指定工作空间，使用 `resource` 指定资源，不依赖列表页码。
 
 ## 页面流程
 
-1. 从组织 Workers 列表进入 Worker，选择目标环境后上传本地目录或 ZIP，也可以从配置好的 GitHub / GitLab 仓库构建。上传会自动识别静态产物和 Wrangler 项目。[部署本地项目](../user-docs/src/content/docs/guides/deploy-local-project.md)
+1. 从工作空间 Workers 列表进入 Worker，选择目标环境后上传本地目录或 ZIP，也可以从配置好的 GitHub / GitLab 仓库构建。上传会自动识别静态产物和 Wrangler 项目。[部署本地项目](../user-docs/src/content/docs/guides/deploy-local-project.md)
 2. 查看持久化 Build 状态、编译日志和对象存储 Artifact。
 3. 选择成功构建并发布到目标环境；Operation 经认领、验证、提交和 runtime ack
    最终收敛到 available。

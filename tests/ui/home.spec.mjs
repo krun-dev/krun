@@ -99,9 +99,10 @@ for (const [name, section] of [
   test(`home entry preserves the ${section} destination through login`, async ({ page }) => {
     await page.goto(origin);
     await page.getByRole("link", { name, exact: true }).click();
-    await expect(page).toHaveURL(`${origin}/?page=${section}`);
+    const destination = section === "login" ? "/?page=login" : `/?page=workspaces&workspace_resource=${section}`;
+    await expect(page).toHaveURL(origin + destination);
     await expect(page.getByRole("heading", { name: "登录组织" })).toBeVisible();
-    await expect(page.locator('input[name="return_to"]')).toHaveValue(`/?page=${section}`);
+    await expect(page.locator('input[name="return_to"]')).toHaveValue(destination);
     await page.getByRole("link", { name: "RUN 首页" }).first().click();
     await expect(
       page.getByRole("heading", { level: 1, name: "以更低成本运行网站、API 和全栈应用" }),

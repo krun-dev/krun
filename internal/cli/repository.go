@@ -130,7 +130,9 @@ func (c *Client) repositoryAuthorization(ctx context.Context, action string, arg
 			return errors.New("server returned an invalid repository authorization path")
 		}
 		address := strings.TrimRight(c.Profile.Endpoint, "/") + target.String()
-		fmt.Fprintf(c.Err, "Open %s in a browser signed in to the same krun account. Confirm access at the Git provider, then run krun workers repository list --provider %s.\n", address, provider)
+		fmt.Fprintf(c.Err, "Open %s in a browser signed in to the same krun account. Confirm access at the Git provider.\n", address)
+		fmt.Fprintf(c.Err, "Check access with krun workers repository list --org %s --provider %s\n", *org, provider)
+		fmt.Fprintln(c.Err, "Before creating a Worker, check your workspaces with krun workspace list.")
 		if browser {
 			openLoginBrowser(address)
 		}

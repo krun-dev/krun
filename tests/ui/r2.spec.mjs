@@ -36,16 +36,17 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
   const account = workspace.workspace_id;
   const list = "/?page=workspaces&workspace=" + org.id + "&workspace_resource=buckets";
   const createURL = list + "&account=" + account + "&create_resource=1";
-  const worker = await api(organization + "/workers", "POST", { name: "r2-worker-" + run });
-  const workers = organization + "/workers/" + worker.id;
-  const profiles = await api(organization + "/workers/network-profiles");
+  const scope = organization + "/workspaces/" + account;
+  const worker = await api(scope + "/workers", "POST", { name: "r2-worker-" + run });
+  const workers = scope + "/workers/" + worker.id;
+  const profiles = await api(scope + "/workers/network-profiles");
   await api(workers + "/network-profile", "PUT", {
     network_profile: profiles.items.find((item) => item.default)?.id || profiles.items[0].id,
     expected_revision: 0,
   });
   const bucketName = "tu-pian-" + run;
-  const bucketsURL = "/?page=buckets&workspace=" + org.id;
-  const workerURL = "/?page=workers&workspace=" + org.id + "&worker=" + worker.id;
+  const bucketURL = list + "&account=" + account + "&resource=" + bucketName;
+  const workerURL = `/?page=workspaces&workspace=${org.id}&workspace_resource=workers&account=${account}&resource=${worker.id}`;
   await page.goto(createURL);
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "桶名称", exact: true }).fill(" ");
@@ -56,17 +57,16 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
   const scoped = await api("/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets");
   expect(scoped.result.buckets.map((bucket) => bucket.name)).toContain(bucketName);
 
-  // An organization-scoped Worker can only bind the organization's own bucket.
+  // Workspace buckets do not appear in the parent organization account.
   const orgBuckets = "/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets";
   expect((await api(orgBuckets)).result.buckets).toHaveLength(0);
-  await api(orgBuckets, "POST", { name: bucketName });
-  await page.goto(bucketsURL);
-  await expect(page.getByRole("button", { name: "创建桶", exact: true })).toHaveCount(0);
+  await page.goto(list);
+  await expect(page.getByRole("button", { name: "创建桶", exact: true })).toBeVisible();
   const row = page.getByRole("row").filter({ hasText: bucketName });
   await expect(row.getByText("已启用", { exact: true })).toBeVisible();
   await page.reload();
   await expect(row).toBeVisible();
-  const cloudflare = await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets");
+  const cloudflare = await api("/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets");
   expect(cloudflare.success).toBe(true);
   expect(cloudflare.result.buckets.some((bucket) => bucket.name === bucketName)).toBe(true);
 
@@ -149,10 +149,10 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
     )
     .toBe(bucketName);
 
-  await page.goto(bucketsURL);
-  await row.getByRole("button", { name: "停用", exact: true }).click();
+  await page.goto(bucketURL);
+  await page.getByRole("button", { name: "停用", exact: true }).click();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(row.getByText("已停用", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "启用", exact: true })).toBeVisible();
   await settings();
   await expect(
     page.getByRole("combobox", { name: "存储桶 1", exact: true }).locator("option:checked"),
@@ -165,15 +165,15 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
       .first(),
   ).toBeVisible();
   expect((await environment()).r2_buckets.BUCKET.bucket_name).toBe(bucketName);
-  await page.goto(bucketsURL);
-  await row.getByRole("button", { name: "启用", exact: true }).click();
+  await page.goto(bucketURL);
+  await page.getByRole("button", { name: "启用", exact: true }).click();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(row.getByText("已启用", { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: "停用", exact: true }).click();
-  const bucket = (await api(organization + "/buckets")).items.find(
+  await expect(page.getByRole("heading", { name: bucketName, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "停用", exact: true }).click();
+  const bucket = (await api(scope + "/buckets")).items.find(
     (item) => item.name === bucketName,
   );
-  await api(organization + "/buckets/" + bucket.id, "PATCH", {
+  await api(scope + "/buckets/" + bucket.id, "PATCH", {
     enabled: true,
     revision: bucket.revision,
   });
@@ -184,7 +184,7 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   expect((await conflict).status()).toBe(409);
   await expect(dialog).not.toBeVisible();
-  await expect(row.getByText("已启用", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "停用", exact: true })).toBeVisible();
   await settings();
   await page.getByRole("button", { name: "移除对象存储绑定 1", exact: true }).click();
   await page.getByRole("button", { name: "保存对象存储绑定", exact: true }).click();
@@ -194,19 +194,18 @@ test("UI manages buckets and persists environment and Preview Base R2 bindings",
 
   const other = await api("/api/v1/orgs", "POST", { name: "Other R2 UI " + run });
   expect((await api("/api/v1/orgs/" + other.id + "/buckets")).items).toEqual([]);
-  await page.goto(bucketsURL);
+  await page.goto(list);
   await expect(row).toBeVisible();
   await page.screenshot({ path: ".data/ui-r2/desktop.png", fullPage: true });
   await page.getByRole("combobox", { name: "语言", exact: true }).selectOption("en");
   await expect(page.getByRole("heading", { name: "Object storage", exact: true })).toBeVisible();
-  await page.goto(list);
-  await page.getByRole("combobox", { name: "语言", exact: true }).selectOption("en");
+
   await expect(page.getByRole("button", { name: "Create bucket", exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh-CN");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(bucketsURL);
+  await page.goto(list);
   await expect(row).toBeVisible();
-  await expect(row.getByRole("button", { name: "停用", exact: true })).toBeInViewport();
+  await expect(row.getByRole("link", { name: bucketName, exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

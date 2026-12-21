@@ -39,13 +39,14 @@ test("browse directories and transfer object bytes directly to storage", async (
   await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible();
   const id = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Object browser " + id });
-  const base = "/api/v1/orgs/" + org.id;
-  const bucket = (await api("/api/v1/cloudflare/client/v4/accounts/" + org.id + "/r2/buckets", "POST", { name: "browser-" + id })).result;
+  const { workspace_id } = await api("/api/v1/orgs/" + org.id + "/workspaces", "POST", { name: "Objects" });
+  const base = "/api/v1/orgs/" + org.id + "/workspaces/" + workspace_id;
+  const bucket = (await api("/api/v1/cloudflare/client/v4/accounts/" + workspace_id + "/r2/buckets", "POST", { name: "browser-" + id })).result;
   const objects = base + "/buckets/" + bucket.name + "/objects";
   const keys = ["目录/hello +?#%.txt", "目录/empty.txt", "目录/sub/nested.txt"];
   try {
-    await page.goto("/?page=buckets&workspace=" + org.id);
-    await page.getByRole("button", { name: bucket.name, exact: true }).click();
+    await page.goto("/?page=workspaces&workspace_resource=buckets&workspace=" + org.id);
+    await page.getByRole("link", { name: bucket.name, exact: true }).click();
     await expect(page.getByRole("heading", { name: bucket.name, exact: true })).toBeVisible();
     await expect(page.getByText("目录为空", { exact: true })).toBeVisible();
     await page.getByRole("textbox", { name: "路径前缀", exact: true }).fill("目录/");
@@ -103,7 +104,7 @@ test("browse directories and transfer object bytes directly to storage", async (
     await expect(page.getByRole("button", { name: "hello +?#%.txt", exact: true })).toBeVisible();
     const cf = await api(
       "/api/v1/cloudflare/client/v4/accounts/" +
-        org.id +
+        workspace_id +
         "/r2/buckets/" +
         bucket.name +
         "/objects?delimiter=/&prefix=" +

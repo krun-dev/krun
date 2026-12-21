@@ -1,5 +1,3 @@
-import { useCollectionPage } from "@/lib/collection-page";
-import { CollectionToolbar, CollectionPagination } from "@/components/collection-controls";
 import { readBuildLog } from "../lib/build-logs";
 import { BuildInspector, type BuildArtifact } from "./workers/build-inspector";
 import { LocalUpload } from "./workers/local-upload";
@@ -12,13 +10,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   GitBranch,
   FileText,
   LoaderCircle,
   Rocket,
-  Plus,
   RefreshCw,
 } from "lucide-react";
 import { cloudflare, cloudflareAccount } from "@/lib/cloudflare";
@@ -58,7 +54,7 @@ import {
   TableBody,
   TableCell,
 } from "@/components/ui/table";
-import { Empty, Field, Loading, PageHeader, SelectField } from "@/components/common";
+import { Field, Loading, PageHeader, SelectField } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { RepositoryBuild, RepositorySettings } from "@/components/workers-repository";
 
@@ -86,7 +82,6 @@ function initialNetworkProfile(profiles: WorkerNetworkProfile[]) {
 
 export function WorkersPage({
   base,
-  workspaceID,
   creation,
   detail,
   canCreate,
@@ -94,7 +89,6 @@ export function WorkersPage({
   notify,
 }: {
   base: string;
-  workspaceID?: string;
   creation?: { workspaceName: string; close: () => void; openWorker: (id: string) => void };
   detail?: { id: string; back: () => void };
   canCreate: boolean;
@@ -102,12 +96,9 @@ export function WorkersPage({
   notify: (message: string) => void;
 }) {
   useTranslation();
-  const [worker, setWorker] = useState(
-    () => detail?.id || new URLSearchParams(location.search).get("worker") || "",
-  );
+  const worker = detail?.id;
   const [detailError, setDetailError] = useState("");
   const [selected, setSelected] = useState<WorkerSummary | null>(null);
-  const [create, setCreate] = useState(Boolean(creation));
   const [createError, setCreateError] = useState("");
   const [createdWorker, setCreatedWorker] = useState<{
     id: string;
@@ -118,9 +109,6 @@ export function WorkersPage({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const collection = useCollectionPage<WorkerSummary>(base + "/workers", !worker, revision);
-  const workers = collection.items;
-  const error = worker ? detailError : collection.error;
   const [networkProfiles, setNetworkProfiles] = useState<WorkerNetworkProfile[]>([]);
   const [networkProfile, setNetworkProfile] = useState("");
   const selectedProfile = networkProfiles.find(
@@ -179,56 +167,8 @@ export function WorkersPage({
       });
     return () => controller.abort();
   }, [base, worker, revision]);
-  useEffect(() => {
-    if (detail) return;
-    const onPopState = () => {
-      const id = new URLSearchParams(location.search).get("worker") || "";
-      setWorker(id);
-      if (!id) setRevision((v) => v + 1);
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [detail]);
-  function openWorker(id: string) {
-    if (detail && !id) {
-      detail.back();
-      return;
-    }
-    const url = new URL(location.href);
-    if (workspaceID) {
-      url.searchParams.set("page", "workspaces");
-      url.searchParams.set("account", workspaceID);
-      url.searchParams.set("workspace_resource", "workers");
-    } else {
-      url.searchParams.set("page", "workers");
-      url.searchParams.set("workspace", base.split("/").at(-1) || "");
-    }
-    if (id) url.searchParams.set("worker", id);
-    else url.searchParams.delete("worker");
-    url.searchParams.delete("environment");
-    url.searchParams.delete("worker_tab");
-    url.searchParams.delete("workers_tab");
-    history.pushState(null, "", url);
-    setWorker(id);
-    if (!id) setRevision((v) => v + 1);
-  }
-
-  function resetCreatedWorker() {
-    setCreatedWorker(null);
-    setName("");
-    setRevision((value) => value + 1);
-  }
-
-  function openCreatedWorker(reference: string) {
-    setCreate(false);
-    setCreateError("");
-    resetCreatedWorker();
-    if (creation) creation.openWorker(reference);
-    else openWorker(reference);
-  }
-
   async function createWorker() {
-    if (createRequest.current || !selectedProfile || (!canCreate && !createdWorker)) {
+    if (!creation || createRequest.current || !selectedProfile || (!canCreate && !createdWorker)) {
       return;
     }
 
@@ -284,7 +224,7 @@ export function WorkersPage({
       if (controller.signal.aborted) {
         return;
       }
-      openCreatedWorker(target.reference);
+      creation.openWorker(target.reference);
       notify(t("Worker 已创建。"));
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -303,26 +243,13 @@ export function WorkersPage({
       <PageHeader
         title={t("Workers")}
         description={t("构建代码，选择环境发布，并查看实际运行结果。")}
-        action={
-          canCreate && !detail ? (
-            <Button
-              onClick={() => {
-                setNetworkProfile(initialNetworkProfile(networkProfiles));
-                setCreate(true);
-              }}
-            >
-              <Plus size={16} />
-              {t("创建 Worker")}
-            </Button>
-          ) : undefined
-        }
       />
-      {error ? (
+      {detailError ? (
         <div
           role="alert"
           className="mb-4 flex items-center gap-3 text-sm text-destructive"
         >
-          {error}
+          {detailError}
           <Button
             variant="outline"
             size="sm"
@@ -332,265 +259,131 @@ export function WorkersPage({
           </Button>
         </div>
       ) : null}
-      {!worker ? (
-        <CollectionToolbar
-          page={collection}
-          label={t("搜索 Worker 名称或 ID")}
-        />
-      ) : null}
-      {worker && !selected ? (
-        !detailError ? (
-          <Loading />
-        ) : (
-          <Button
-            variant="outline"
-            onClick={() => openWorker("")}
-          >
-            {t("返回Worker列表")}
-          </Button>
-        )
-      ) : selected ? (
+      {detail && (
         <>
           <Button
             variant="ghost"
             className="mb-5 -ml-3"
-            onClick={() => openWorker("")}
+            onClick={detail.back}
           >
             <ArrowLeft size={16} />
             {t("返回Worker列表")}
           </Button>
-          <WorkerDetail
-            key={selected.id}
-            base={base + "/workers/" + encodeURIComponent(selected.locator || selected.id)}
-            organizationBase={base}
-            worker={selected}
-            networkProfiles={networkProfiles}
-            domainCatalogHref={domainCatalogHref}
-            notify={notify}
-            onDeleted={() => openWorker("")}
-          />
+          {selected ? (
+            <WorkerDetail
+              key={selected.id}
+              base={base + "/workers/" + encodeURIComponent(selected.locator || selected.id)}
+              organizationBase={base}
+              worker={selected}
+              networkProfiles={networkProfiles}
+              domainCatalogHref={domainCatalogHref}
+              notify={notify}
+              onDeleted={detail.back}
+            />
+          ) : !detailError ? (
+            <Loading />
+          ) : null}
         </>
-      ) : collection.loading || workers === null ? (
-        !error ? (
-          <Loading />
-        ) : null
-      ) : workers.length === 0 ? (
-        <Empty
-          title={
-            collection.search || collection.hasPrevious ? t("没有匹配结果") : t("还没有 Worker")
-          }
-          description={
-            collection.search || collection.hasPrevious
-              ? t("请调整搜索条件或返回上一页。")
-              : t("创建一个Worker，关联代码仓库后开始构建。")
-          }
-        />
-      ) : (
-        <Card className="py-0 shadow-none">
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("Worker名称")}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t("代码仓库")}</TableHead>
-                  <TableHead>{t("环境状态")}</TableHead>
-                  <TableHead className="hidden md:table-cell">{t("创建时间")}</TableHead>
-                  <TableHead className="hidden w-28 md:table-cell">{t("操作")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {workers.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <button
-                        className="text-sm font-medium hover:underline"
-                        onClick={() => openWorker(item.locator || item.id)}
-                      >
-                        {item.name}
-                      </button>
-                      <p className="mt-1 font-mono text-xs text-muted-foreground">
-                        {item.locator || item.id}
-                      </p>
-                      <p className="mt-1 text-xs text-muted-foreground md:hidden">
-                        {t("创建时间")} · {new Date(item.created_at).toLocaleString()}
-                      </p>
-                      {item.network_profile?.name ? (
-                        <Badge
-                          variant="outline"
-                          className="mt-2"
-                        >
-                          {item.network_profile.name}
-                        </Badge>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      {item.repository_source ? (
-                        <div className="text-sm">
-                          <span className="inline-flex items-center gap-1">
-                            <GitBranch size={14} />
-                            {item.repository_source.repository}
-                          </span>
-                          <p className="text-xs text-muted-foreground">
-                            {item.repository_source.ref} · {item.repository_source.root_directory}
-                          </p>
-                        </div>
-                      ) : (
-                        <span className="text-sm text-muted-foreground">{t("未关联仓库")}</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        {item.environments.length ? (
-                          item.environments.map((env) => (
-                            <Badge
-                              key={env.name}
-                              variant="outline"
-                            >
-                              {env.name} ·{" "}
-                              {t(
-                                !env.enabled
-                                  ? "未启用"
-                                  : env.version_id
-                                    ? env.version_id === env.confirmed_version_id
-                                      ? "已发布"
-                                      : "生效中"
-                                    : "未发布",
-                              )}
-                            </Badge>
-                          ))
-                        ) : (
-                          <span className="text-xs text-muted-foreground">{t("尚未构建")}</span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden whitespace-nowrap md:table-cell">
-                      {new Date(item.created_at).toLocaleString()}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openWorker(item.locator || item.id)}
-                      >
-                        {t("查看Worker")}
-                        <ArrowRight size={14} />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
       )}
-      {!worker ? <CollectionPagination page={collection} /> : null}
-      <Dialog
-        open={create && (canCreate || Boolean(createdWorker))}
-        onOpenChange={(open) => {
-          if (open || busy) {
-            return;
-          }
-          setCreate(false);
-          setCreateError("");
-          if (createdWorker) {
-            resetCreatedWorker();
-          }
-          creation?.close();
-        }}
-      >
-        <DialogContent showCloseButton={!busy}>
-          <DialogHeader>
-            <DialogTitle>{t("创建 Worker")}</DialogTitle>
-            <DialogDescription>
-              {creation
-                ? t("所属工作空间：{{workspace}}", { workspace: creation.workspaceName })
-                : t("Worker 归属于当前组织，环境和版本分别管理。")}
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="grid gap-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void createWorker();
-            }}
-          >
-            <Field
-              label={t("Worker 名称")}
-              hint={t("名称用于默认域名，创建后不可修改；使用小写字母、数字和连字符。")}
+      {creation && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !busy) creation.close();
+          }}
+        >
+          <DialogContent showCloseButton={!busy}>
+            <DialogHeader>
+              <DialogTitle>{t("创建 Worker")}</DialogTitle>
+              <DialogDescription>
+                {t("所属工作空间：{{workspace}}", { workspace: creation.workspaceName })}
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              className="grid gap-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void createWorker();
+              }}
             >
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                maxLength={63}
-                pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
-                disabled={busy || !!createdWorker}
-              />
-            </Field>
-            {networkProfiles.length > 1 ? (
-              <Field label={t("网络环境")}>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {networkProfiles.map((profile) => (
-                    <button
-                      key={profile.id}
-                      type="button"
-                      disabled={busy || profile.approval_required}
-                      aria-pressed={networkProfile === profile.id}
-                      onClick={() => setNetworkProfile(profile.id)}
-                      className={cn(
-                        "rounded-lg border p-3 text-left transition-colors",
-                        networkProfile === profile.id
-                          ? "border-primary bg-primary/5 ring-1 ring-primary/15"
-                          : "hover:border-primary/40",
-                        profile.approval_required && "cursor-not-allowed opacity-55",
-                      )}
-                    >
-                      <span className="text-sm font-medium">{profile.name}</span>
-                      {profile.description ? (
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {profile.description}
-                        </span>
-                      ) : null}
-                      {profile.approval_required ? (
-                        <span className="mt-2 block text-xs text-muted-foreground">
-                          {t("需要平台审批")}
-                        </span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
+              <Field
+                label={t("Worker 名称")}
+                hint={t("名称用于默认域名，创建后不可修改；使用小写字母、数字和连字符。")}
+              >
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  maxLength={63}
+                  pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+                  disabled={busy || !!createdWorker}
+                />
               </Field>
-            ) : null}
-            {createError ? (
-              <div
-                role="alert"
-                className="grid gap-1 text-sm text-destructive"
-              >
-                {createdWorker ? <p>{t("Worker 已创建，网络配置尚未确认。")}</p> : null}
-                <p>{createError}</p>
-              </div>
-            ) : null}
-            <div className="grid gap-2">
-              <Button
-                type="submit"
-                disabled={busy || !selectedProfile || (!canCreate && !createdWorker)}
-              >
-                {t(createdWorker ? "重试网络配置" : "创建 Worker")}
-              </Button>
-              {createdWorker ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => openCreatedWorker(createdWorker.reference)}
-                >
-                  {t("查看Worker")}
-                </Button>
+              {networkProfiles.length > 1 ? (
+                <Field label={t("网络环境")}>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {networkProfiles.map((profile) => (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        disabled={busy || profile.approval_required}
+                        aria-pressed={networkProfile === profile.id}
+                        onClick={() => setNetworkProfile(profile.id)}
+                        className={cn(
+                          "rounded-lg border p-3 text-left transition-colors",
+                          networkProfile === profile.id
+                            ? "border-primary bg-primary/5 ring-1 ring-primary/15"
+                            : "hover:border-primary/40",
+                          profile.approval_required && "cursor-not-allowed opacity-55",
+                        )}
+                      >
+                        <span className="text-sm font-medium">{profile.name}</span>
+                        {profile.description ? (
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            {profile.description}
+                          </span>
+                        ) : null}
+                        {profile.approval_required ? (
+                          <span className="mt-2 block text-xs text-muted-foreground">
+                            {t("需要平台审批")}
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                </Field>
               ) : null}
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+              {createError ? (
+                <div
+                  role="alert"
+                  className="grid gap-1 text-sm text-destructive"
+                >
+                  {createdWorker ? <p>{t("Worker 已创建，网络配置尚未确认。")}</p> : null}
+                  <p>{createError}</p>
+                </div>
+              ) : null}
+              <div className="grid gap-2">
+                <Button
+                  type="submit"
+                  disabled={busy || !selectedProfile || (!canCreate && !createdWorker)}
+                >
+                  {t(createdWorker ? "重试网络配置" : "创建 Worker")}
+                </Button>
+                {createdWorker ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => creation.openWorker(createdWorker.reference)}
+                  >
+                    {t("查看Worker")}
+                  </Button>
+                ) : null}
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

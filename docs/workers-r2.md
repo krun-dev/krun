@@ -53,14 +53,13 @@ Preview Base 的相同字段会复制到新 Preview；需要隔离时明确使�
 
 ## 控制台操作
 
-组织侧导航的「对象存储」对应 `/?page=buckets&workspace=<organization_id>`，提供逻辑桶
-列表、按名称或 ID 搜索、分页、创建、启用和停用；列表与桶详情均展示创建时间。
+左侧「对象存储」打开 `/?page=workspaces&workspace_resource=buckets`。可以按工作空间筛选，按名称或 ID 搜索。创建桶时选择工作空间，启用和停用操作在桶详情页。
 启停带 revision 并发校验；出现冲突后刷新当前状态，不覆盖其他管理员的修改。创建和
-启停分别需要 `storage.bucket.create`、`storage.bucket.update`，列表需要 `organization.read`，
+启停分别需要 `storage.bucket.create`、`storage.bucket.update`，工作空间列表中的桶需要 `storage.object.read`，
 最终权限由后端校验。点击已启用的桶可浏览对象、上传下载、查看详情和删除文件；对象权限
 独立，见 [文件与分发](bucket-objects.md)。不提供桶删除或批量数据清空。
 
-在 Worker 的「配置版本 → 管理环境草稿 → R2 存储绑定」添加绑定名称并选择本组织已启用的桶。
+在 Worker 的「配置版本 → 管理环境草稿 → R2 存储绑定」添加绑定名称并选择同一工作空间已启用的桶。
 保存修改 desired 配置，下一次发布才进入不可变 Version；下方同时显示当前 Version
 实际使用的桶名称。可以刷新桶列表、移除绑定和加载最新配置；绑定名称与变量、Secret、
 版本元数据冲突时会报错。保存被其他请求更新过的环境配置需要先加载最新 revision。

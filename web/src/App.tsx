@@ -84,15 +84,11 @@ const WorkspaceResourcesPage = lazy(() => import("@/components/workspace-resourc
 const WorkersPage = lazy(() =>
   import("@/components/workers").then((m) => ({ default: m.WorkersPage })),
 );
-const DomainsPage = lazy(() =>
-  import("@/components/workers/managed-hostnames").then((m) => ({ default: m.ManagedHostnames })),
-);
 const BucketsPage = lazy(() =>
   import("@/components/buckets").then((module) => ({
     default: module.BucketsPage,
   })),
 );
-const HyperdrivePage = lazy(() => import("@/components/hyperdrive"));
 const SystemConfigPage = lazy(() => import("@/components/system-config"));
 const ResourceInventoryPage = lazy(() => import("@/components/resource-inventory"));
 const RepositoryAuthorizations = lazy(() => import("@/components/repository-authorizations"));
@@ -156,13 +152,6 @@ export default function App() {
     [section, setSection] = useState<Section>(() => {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
-      if (
-        page === "workers" &&
-        params.get("workers_tab") === "hostnames" &&
-        !params.has("worker")
-      ) {
-        return "domains";
-      }
       const known: Section[] = [
         "overview",
         "workspaces",
@@ -176,10 +165,8 @@ export default function App() {
         "audit",
         "users",
         "workers",
-        "domains",
         "buckets",
         "system-config",
-        "hyperdrive",
       ];
       return known.includes(page as Section) ? (page as Section) : "overview";
     }),
@@ -440,6 +427,7 @@ export default function App() {
     oauthLogin,
   ]);
   const canOpen = (page: Section) =>
+    (!systemView || system) &&
     canOpenSection(
       page,
       system,
@@ -451,12 +439,14 @@ export default function App() {
     orgsLoaded && (system || !org || permissions?.organization_id === org.id);
   useEffect(() => {
     if (!joining && me && permissionsReady && !canOpen(section)) {
+      if (!system) setSystemView(false);
       setSection(system ? "orgs" : "overview");
     }
   }, [
     joining,
     me,
     permissionsReady,
+    systemView,
     permissions,
     organizationsError,
     permissionsError,
@@ -513,6 +503,12 @@ export default function App() {
     setWorkspaceFilter("");
   }
   function selectOrganization(id: string) {
+    if (!system && id !== scope && (section === "workers" || section === "buckets")) {
+      location.assign(
+        workspaceHref(orgs.find((entry) => entry.id === id)?.short_name || id, section),
+      );
+      return;
+    }
     if (id !== scope) {
       clearWorkspaceSelection(Boolean(workspaceResource));
       setScope(id);
@@ -612,10 +608,28 @@ export default function App() {
       </Suspense>
     );
   const base = system ? "/api/v1/system" : `/api/v1/orgs/${encodeURIComponent(orgReference)}`;
+  const noOrganization = (
+    <NoOrganization
+      canCreate={canCreateOrg}
+      onCreate={() => setOrgDialog(true)}
+      userId={me.user.user_id}
+    />
+  );
+  const canCreateWorkspace =
+    Boolean(org) && (Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true);
   const resourceBase = inventoryOrg
     ? `/api/v1/orgs/${encodeURIComponent(inventoryOrg.short_name || inventoryOrg.id)}`
     : base;
-  const detailNavigation = selection ? { id: selection.id, back: closeInventoryDetail } : undefined;
+  const detailNavigation = selection
+    ? { id: selection.id, back: closeInventoryDetail }
+    : !system && (section === "workers" || section === "buckets")
+      ? {
+          id:
+            new URLSearchParams(location.search).get(section === "workers" ? "worker" : "bucket") ||
+            "",
+          back: () => location.replace(workspaceHref(orgReference, section)),
+        }
+      : undefined;
   const canUseResource =
     !selection ||
     (inventoryOrg && canOpenSection(section, false, false, inventoryOrg.id, permissions));
@@ -931,35 +945,29 @@ export default function App() {
           ) : section === "workspaces" && workspaceResource ? (
             <WorkspaceResourcesPage
               key={`${org?.id || ""}:${workspaceResource.id}`}
+              noOrganization={noOrganization}
               resource={workspaceResource}
               filter={workspaceFilter}
               onFilterChange={selectWorkspaceFilter}
               organizationID={org?.id}
               organizationReference={orgReference}
-              canCreateWorkspace={
-                Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true
-              }
+              canCreateWorkspace={canCreateWorkspace}
               notify={notify}
               refresh={refresh}
             />
           ) : section === "workspaces" ? (
             <WorkspacesPage
               key={org?.id || ""}
+              noOrganization={noOrganization}
               organizationName={org?.name}
               organizationReference={orgReference}
               organizations={orgs}
               account={workspaceAccount}
-              canCreate={
-                Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true
-              }
+              canCreate={canCreateWorkspace}
               organizationID={org?.id}
             />
           ) : orgs.length === 0 && !system ? (
-            <NoOrganization
-              canCreate={canCreateOrg}
-              onCreate={() => setOrgDialog(true)}
-              userId={me.user.user_id}
-            />
+            noOrganization
           ) : section === "overview" ? (
             <>
               <PageHeader
@@ -1059,11 +1067,7 @@ export default function App() {
               reload={reload}
             />
           ) : !scope && !system ? (
-            <NoOrganization
-              canCreate={canCreateOrg}
-              onCreate={() => setOrgDialog(true)}
-              userId={me.user.user_id}
-            />
+            noOrganization
           ) : ["members", "groups", "roles"].includes(section) ? (
             <IAMPage
               key={scope + section}
@@ -1084,6 +1088,10 @@ export default function App() {
             <RepositoryAuthorizations
               key={scope}
               organizationBase={base}
+              organizationID={scope}
+              organizationReference={orgReference}
+              canCreateWorkspace={canCreateWorkspace}
+              refresh={refresh}
               notify={notify}
             />
           ) : section === "keys" ? (
@@ -1123,39 +1131,26 @@ export default function App() {
             />
           ) : selection && !canUseResource ? (
             <Loading />
-          ) : section === "domains" ? (
-            <DomainsPage
-              key={base}
-              base={base}
-              allowCreate={false}
-            />
-          ) : section === "workers" ? (
+          ) : section === "workers" && detailNavigation?.id ? (
             <WorkersPage
               key={`${resourceBase}:${selection?.id || ""}`}
               base={resourceBase}
               detail={detailNavigation}
-              canCreate={
-                Boolean(detailNavigation) && permissions?.actions["worker.create"] === true
-              }
-              domainCatalogHref={`/?${new URLSearchParams({ page: "domains", workspace: inventoryOrg?.short_name || inventoryOrg?.id || orgReference })}`}
+              canCreate={permissions?.actions["worker.create"] === true}
+              domainCatalogHref={workspaceHref(
+                inventoryOrg?.short_name || inventoryOrg?.id || orgReference,
+                "domains",
+              )}
               notify={notify}
             />
-          ) : section === "buckets" ? (
+          ) : section === "buckets" && detailNavigation?.id ? (
             <BucketsPage
               key={`${resourceBase}:${selection?.id || ""}`}
               base={resourceBase}
               detail={detailNavigation}
-              canCreate={false}
               canUpdate={permissions?.actions["storage.bucket.update"] === true}
               canWrite={permissions?.actions["storage.object.write"] === true}
               canDelete={permissions?.actions["storage.object.delete"] === true}
-              notify={notify}
-            />
-          ) : section === "hyperdrive" ? (
-            <HyperdrivePage
-              key={resourceBase}
-              base={resourceBase}
-              canManage={false}
               notify={notify}
             />
           ) : section === "check" ? (

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import { api, type List } from "@/lib/api";
 import { errorMessage } from "@/lib/i18n";
 import { connectRepository, repositoryEndpoint } from "@/lib/repository-authorization";
 import type { RepositoryProvider } from "@/lib/workers";
@@ -11,14 +11,25 @@ import {
   useRepositoryProviders,
 } from "@/lib/repository-providers";
 import { Empty, Loading, PageHeader } from "@/components/common";
+import type { Workspace } from "@/lib/workspace-resources";
+import { EmptyWorkspace } from "./empty-workspace";
+import { useData } from "./management";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 export default function RepositoryAuthorizations({
   organizationBase,
+  organizationID,
+  organizationReference,
+  canCreateWorkspace,
+  refresh,
   notify,
 }: {
   organizationBase: string;
+  organizationID: string;
+  organizationReference: string;
+  canCreateWorkspace: boolean;
+  refresh: number;
   notify: (message: string) => void;
 }) {
   const { t } = useTranslation();
@@ -62,6 +73,14 @@ export default function RepositoryAuthorizations({
   }
 
   const sources = providers?.filter((provider) => provider.oauth) ?? [];
+  const connected = sources.some((provider) => provider.connected);
+  const catalog = useData<List<Workspace>>(connected ? "/api/v1/me/workspaces" : "", refresh);
+  const needsWorkspace =
+    connected &&
+    catalog.data &&
+    !catalog.loading &&
+    !catalog.error &&
+    !catalog.data.items.some((workspace) => workspace.organization_id === organizationID);
   return (
     <>
       <PageHeader
@@ -171,6 +190,20 @@ export default function RepositoryAuthorizations({
             </section>
           );
         })}
+        {connected && catalog.error && (
+          <p
+            role="alert"
+            className="text-sm text-destructive"
+          >
+            {catalog.error}
+          </p>
+        )}
+        {needsWorkspace && (
+          <EmptyWorkspace
+            organizationReference={organizationReference}
+            canCreateWorkspace={canCreateWorkspace}
+          />
+        )}
       </div>
     </>
   );

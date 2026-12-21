@@ -21,7 +21,7 @@ func (s *Server) workerRepositoryConnect(st *State, p Principal, r *http.Request
 		return nil, 0, repositoryStateInvalid()
 	}
 
-	target, err := s.orgTarget(st, r)
+	target, err := s.resourceContainer(st, r)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -29,7 +29,7 @@ func (s *Server) workerRepositoryConnect(st *State, p Principal, r *http.Request
 		return nil, 0, err
 	}
 	redirect, err := s.repositoryApplication().StartConnection(
-		r.Context(), st, p, target.ID, r.PathValue("provider"), digest(browser), r.Header.Get("X-Krun-Request-ID"),
+		r.Context(), st, p, target.Organization, r.PathValue("provider"), digest(browser), r.Header.Get("X-Krun-Request-ID"),
 	)
 	if err != nil {
 		return nil, 0, err
@@ -40,6 +40,7 @@ func (s *Server) workerRepositoryConnect(st *State, p Principal, r *http.Request
 	}
 	return map[string]string{
 		"authorization_url": redirect,
+		"organization_id":   target.Organization,
 		"resume_key":        digest(authorizationURL.Query().Get("state")),
 	}, 200, nil
 }
@@ -165,7 +166,14 @@ func (s *Server) workerRepositoryCallback(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if r.Method == http.MethodGet {
-		query := url.Values{"page": {"workers"}, "workspace": {connection.Organization}, "repository_status": {"connected"}, "repository_provider": {connection.Provider}, "repository_resume": {digest(in.State)}}
+		query := url.Values{
+			"page":                {"workspaces"},
+			"workspace_resource":  {"workers"},
+			"workspace":           {connection.Organization},
+			"repository_status":   {"connected"},
+			"repository_provider": {connection.Provider},
+			"repository_resume":   {digest(in.State)},
+		}
 		http.Redirect(w, r, "/?"+query.Encode(), http.StatusSeeOther)
 		return
 	}
@@ -182,7 +190,13 @@ func (s *Server) repositoryCallbackFailure(w http.ResponseWriter, r *http.Reques
 	if errors.As(err, &apiErr) {
 		code = apiErr.Code
 	}
-	query := url.Values{"page": {"workers"}, "repository_status": {"error"}, "error": {code}, "request_id": {r.Header.Get("X-Krun-Request-ID")}, "repository_resume": {digest(r.URL.Query().Get("state"))}}
+	query := url.Values{
+		"page":              {"git-authorizations"},
+		"repository_status": {"error"},
+		"error":             {code},
+		"request_id":        {r.Header.Get("X-Krun-Request-ID")},
+		"repository_resume": {digest(r.URL.Query().Get("state"))},
+	}
 	if workspace != "" {
 		query.Set("workspace", workspace)
 	}
@@ -202,7 +216,7 @@ func (s *Server) workerRepositoryDisconnect(st *State, p Principal, r *http.Requ
 }
 
 func (s *Server) workerRepositoryCatalog(st *State, p Principal, r *http.Request) (any, int, error) {
-	target, err := s.orgTarget(st, r)
+	target, err := s.resourceContainer(st, r)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -219,7 +233,7 @@ func (s *Server) workerRepositoryCatalog(st *State, p Principal, r *http.Request
 		return nil, 0, problem(422, "INVALID_REQUEST", "Repository page must be between 1 and 1000")
 	}
 	app := s.repositoryApplication()
-	provider, err := app.RepositoryProvider(r.PathValue("provider"), target.ID)
+	provider, err := app.RepositoryProvider(r.PathValue("provider"), target.Organization)
 	if err != nil {
 		return nil, 0, err
 	}

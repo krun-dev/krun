@@ -10,6 +10,22 @@ description: 连接 Git 平台并从仓库构建 Worker。
 
 [![① 选择组织，② 进入 Git 仓库授权，③ 连接仓库账号](/docs/screenshots/git-repositories/personal-settings.png)](/docs/screenshots/git-repositories/personal-settings.png)
 
+## 授权后选择工作空间
+
+从 **个人设置 → Git 仓库授权** 连接 GitHub 或 GitLab 后，页面会显示 **已授权**。如果当前组织还没有可用的工作空间，点 **创建工作空间**，填写名称并创建。没有创建权限时，请联系组织管理员创建工作空间并授予访问权限。
+
+[![① 确认 GitHub 已授权，② 创建工作空间](/docs/screenshots/git-repositories/create-workspace.png)](/docs/screenshots/git-repositories/create-workspace.png)
+
+从 Worker 的 **代码源** 发起授权时，会返回原工作空间的 Worker 并打开选库窗口。从 CLI 发起授权或浏览器未保留返回位置时，授权成功后会打开 [Workers 列表](/?page=workspaces&workspace_resource=workers)。
+
+使用已登录的 krun CLI 时，运行 `krun org list` 获取组织 ID，替换下面的 `ORG_ID`。如果已有可用的工作空间，跳过最后一行。创建工作空间需要 `workspace.create` 权限。
+
+```sh
+ORG_ID=replace-with-organization-id
+krun workspace list
+krun workspace create --org "$ORG_ID" --name my-project
+```
+
 ## 绑定仓库并构建
 
 1. 在左侧打开 **Workers**，按工作空间筛选后，选择要绑定仓库的 Worker，再点 **代码源**。

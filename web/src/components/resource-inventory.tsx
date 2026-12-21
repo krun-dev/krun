@@ -68,7 +68,7 @@ export default function ResourceInventoryPage({
                       page: "workspaces",
                       account: row.workspace_id,
                       workspace_resource: section,
-                      [workers ? "worker" : "bucket"]: row.id,
+                      resource: row.id,
                     })
                   : new URLSearchParams({
                       view: "system",

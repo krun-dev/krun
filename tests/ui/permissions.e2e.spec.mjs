@@ -105,7 +105,7 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
     201,
   );
   const page = viewer.page;
-  await page.goto(`/?page=workers&workspace=${organization.id}`);
+  await page.goto(`/?page=workspaces&workspace_resource=workers&workspace=${organization.id}`);
   await expect(page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
   await expect(page.locator("aside nav button")).toHaveText([
     "概览",
@@ -128,10 +128,10 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
     { name: "viewer-" + randomUUID().slice(0, 8) },
     200,
   );
-  await page.goto(`/?page=buckets&workspace=${organization.id}`);
+  await page.goto(`/?page=buckets&workspace=${organization.id}&bucket=${bucket.name}`);
   await expect(page.getByRole("button", { name: "创建桶", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "停用", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: bucket.name, exact: true }).click();
+  await expect(page.getByRole("heading", { name: bucket.name, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "停用", exact: true })).toHaveCount(0);
   await expect(page.getByText("目录为空", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "上传文件", exact: true })).toHaveCount(0);
   await api(viewer.context, cfBuckets(), "POST", { name: "cannot-create" }, 403);

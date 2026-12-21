@@ -19,6 +19,7 @@ import {
 import { Logo, ThemeToggle } from "./common";
 import { LanguageSwitch } from "./language";
 import { t } from "@/lib/i18n";
+import { workspaceHref } from "@/lib/workspace-resources";
 import "./home.css";
 
 function WorkerPreview() {
@@ -211,7 +212,7 @@ export function Home() {
           <div className="run-hero-actions">
             <a
               className="run-button run-button-primary"
-              href="/?page=workers"
+              href={workspaceHref("", "workers")}
             >
               {t("开始 Run")}
               <ArrowRight size={16} />
@@ -268,7 +269,7 @@ export function Home() {
               <WorkerPreview />
               <a
                 className="run-card-link"
-                href="/?page=workers"
+                href={workspaceHref("", "workers")}
               >
                 {t("部署你的第一个应用")}
                 <ArrowRight size={16} />
@@ -287,7 +288,7 @@ export function Home() {
               <StoragePreview />
               <a
                 className="run-card-link"
-                href="/?page=buckets"
+                href={workspaceHref("", "buckets")}
               >
                 {t("管理你的文件")}
                 <ArrowRight size={16} />
@@ -421,7 +422,7 @@ export function Home() {
             </div>
             <a
               className="run-button run-button-primary"
-              href="/?page=workers"
+              href={workspaceHref("", "workers")}
             >
               {t("开始 Run")}
               <ArrowRight size={16} />

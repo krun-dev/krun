@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
 import {
   cloudflare,
   hyperdrivePath,
@@ -50,6 +49,7 @@ export default function HyperdrivePage({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!resourceID) return;
     const controller = new AbortController();
     setError("");
     void listHyperdrive(base, controller.signal)
@@ -60,7 +60,7 @@ export default function HyperdrivePage({
         if (!controller.signal.aborted) setError(errorMessage(cause));
       });
     return () => controller.abort();
-  }, [base, refresh]);
+  }, [base, refresh, resourceID]);
 
   function open(next: FormAction | null) {
     setFormError("");
@@ -104,7 +104,7 @@ export default function HyperdrivePage({
     }
   }
 
-  const visible = resourceID ? items?.filter(({ id }) => id === resourceID) : items;
+  const item = items?.find(({ id }) => id === resourceID);
   const actionTitle =
     action?.type === "create"
       ? t("创建 Hyperdrive 配置")
@@ -117,16 +117,8 @@ export default function HyperdrivePage({
       <PageHeader
         title="Hyperdrive"
         description={t("由 krun 保管 PostgreSQL 源库凭据，为 Worker 提供数据库绑定。")}
-        action={
-          canManage && !resourceID ? (
-            <Button onClick={() => open({ type: "create" })}>
-              <Plus size={16} />
-              {t("创建 Hyperdrive 配置")}
-            </Button>
-          ) : undefined
-        }
       />
-      {error ? (
+      {creation ? null : error ? (
         <p
           role="alert"
           className="text-sm text-destructive"
@@ -140,11 +132,8 @@ export default function HyperdrivePage({
         >
           {t("加载中…")}
         </p>
-      ) : !visible?.length ? (
-        <Empty
-          title={t(resourceID ? "资源不存在或无权访问。" : "暂无 Hyperdrive 配置")}
-          description={t("创建后可将数据库绑定到 Worker。")}
-        />
+      ) : !item ? (
+        <Empty title={t("资源不存在或无权访问。")} />
       ) : (
         <div className="rounded-lg border">
           <Table>
@@ -157,37 +146,35 @@ export default function HyperdrivePage({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.name}</TableCell>
+              <TableRow>
+                <TableCell className="font-medium">{item.name}</TableCell>
+                <TableCell>
+                  {item.host}:{item.port}/{item.database}
+                </TableCell>
+                <TableCell>
+                  <code>{item.id}</code>
+                </TableCell>
+                {canManage && (
                   <TableCell>
-                    {item.host}:{item.port}/{item.database}
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => open({ type: "rotate", config: item })}
+                      >
+                        {t("轮换源库密码")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => open({ type: "delete", config: item })}
+                      >
+                        {t("删除")}
+                      </Button>
+                    </div>
                   </TableCell>
-                  <TableCell>
-                    <code>{item.id}</code>
-                  </TableCell>
-                  {canManage && (
-                    <TableCell>
-                      <div className="flex gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => open({ type: "rotate", config: item })}
-                        >
-                          {t("轮换源库密码")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => open({ type: "delete", config: item })}
-                        >
-                          {t("删除")}
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
+                )}
+              </TableRow>
             </TableBody>
           </Table>
         </div>
