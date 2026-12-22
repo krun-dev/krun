@@ -53,7 +53,12 @@ export function useData<T>(path: string, refresh: number) {
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      setData(null);
+      setError("");
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError("");

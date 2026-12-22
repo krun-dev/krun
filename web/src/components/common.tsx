@@ -139,14 +139,17 @@ export function Empty({
     </div>
   );
 }
-export function Loading() {
+export function Loading({ fullScreen = false }: { fullScreen?: boolean }) {
   useTranslation();
   return (
     <>
-      <ThemeToggle className="fixed right-5 top-4" />
+      {fullScreen && <ThemeToggle className="fixed right-5 top-4" />}
       <div
         role="status"
-        className="flex min-h-screen items-center justify-center gap-2 text-muted-foreground"
+        className={cn(
+          "flex items-center justify-center gap-2 text-muted-foreground",
+          fullScreen ? "min-h-screen" : "py-12",
+        )}
       >
         <LoaderCircle
           className="animate-spin"

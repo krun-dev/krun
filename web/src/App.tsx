@@ -548,12 +548,12 @@ export default function App() {
   }
   if (!me && !joining && !oauthLogin && window.location.search === "") {
     return (
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<Loading fullScreen />}>
         <Home />
       </Suspense>
     );
   }
-  if (loading) return <Loading />;
+  if (loading) return <Loading fullScreen />;
   if (fatal)
     return (
       <div className="m-auto max-w-lg p-10">
@@ -578,7 +578,7 @@ export default function App() {
     );
   if (joining)
     return (
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<Loading fullScreen />}>
         <OrganizationInvitationJoin
           me={me}
           providers={providers}
@@ -588,7 +588,7 @@ export default function App() {
     );
   if (oauthLogin)
     return (
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<Loading fullScreen />}>
         <OAuthConsent
           me={me}
           providers={providers}
@@ -599,7 +599,7 @@ export default function App() {
     );
   if (!me)
     return (
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<Loading fullScreen />}>
         <Login
           providers={providers}
           development={development}

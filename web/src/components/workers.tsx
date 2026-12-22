@@ -135,7 +135,9 @@ export function WorkersPage({
         );
       })
       .catch(() => {
-        setNetworkProfiles([]);
+        if (!c.signal.aborted) {
+          setNetworkProfiles([]);
+        }
       });
     return () => c.abort();
   }, [base, canCreate]);
@@ -481,7 +483,45 @@ function WorkerDetail({
               }
             : current,
         );
-        if (nextPoll) timer = setTimeout(poll, nextPoll * 1000);
+        if (nextPoll) {
+          timer = setTimeout(poll, nextPoll * 1000);
+        } else if (result.state === "succeeded" && !controller.signal.aborted) {
+          try {
+            const latest = await api<Build>(
+              base + "/builds/" + inspectedBuildID,
+              "GET",
+              undefined,
+              controller.signal,
+            );
+            const artifactResult = latest.artifact_id
+              ? await api<BuildArtifact>(
+                  base + "/artifacts/" + latest.artifact_id,
+                  "GET",
+                  undefined,
+                  controller.signal,
+                )
+                  .then((artifact) => ({ artifact, error: undefined }))
+                  .catch((artifactErr) => ({
+                    artifact: undefined,
+                    error: errorMessage(artifactErr),
+                  }))
+              : { artifact: undefined, error: undefined };
+            if (!controller.signal.aborted) {
+              setBuildInfo((current) =>
+                current && current.build.id === inspectedBuildID
+                  ? {
+                      ...current,
+                      build: { ...latest, state: result.state },
+                      artifact: artifactResult.artifact,
+                      artifactError: artifactResult.error,
+                    }
+                  : current,
+              );
+            }
+          } catch {
+            // Keep polled logs visible even if artifact metadata refresh fails.
+          }
+        }
       } catch (e) {
         if (!controller.signal.aborted) {
           notify(errorMessage(e));
@@ -756,12 +796,23 @@ function WorkerDetail({
         </div>
         <div className="grid gap-3 md:grid-cols-3">
           {data.environments.map((e) => (
-            <button
+            <div
               key={e.name}
+              role="button"
+              tabIndex={0}
               onClick={() => setEnvironment(e.name)}
+              onKeyDown={(event) => {
+                if (
+                  event.target === event.currentTarget &&
+                  (event.key === "Enter" || event.key === " ")
+                ) {
+                  event.preventDefault();
+                  setEnvironment(e.name);
+                }
+              }}
               aria-pressed={env?.name === e.name}
               className={cn(
-                "min-w-0 rounded-lg border bg-card p-4 text-left",
+                "min-w-0 cursor-pointer rounded-lg border bg-card p-4 text-left",
                 env?.name === e.name
                   ? "border-primary ring-1 ring-primary/15"
                   : "hover:border-primary/40",
@@ -850,7 +901,7 @@ function WorkerDetail({
                   </Button>
                 </div>
               ) : null}
-            </button>
+            </div>
           ))}
         </div>
       </section>
