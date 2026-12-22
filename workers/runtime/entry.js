@@ -584,6 +584,7 @@ let configEpoch = "";
 const routeDescriptors = new WeakMap();
 const agentBundles = new Map();
 let agentBundleBytes = 0;
+let lastHeadSequence = 0;
 let lastAgentProof = 0;
 let lastAgentCurrent = false;
 let agentFreshnessMillis = 5000;
@@ -602,15 +603,28 @@ async function agentJSON(env, path, headers = {}) {
 }
 
 function applyAgentHead(head) {
+  // A bundle miss can finish after a newer supervisor probe (or vice versa).
+  if (head.sequence !== undefined) {
+    if (!Number.isSafeInteger(head.sequence) || head.sequence < 1) {
+      throw new Error("invalid configuration sequence");
+    }
+    if (head.sequence <= lastHeadSequence) return;
+    if (head.unavailable === true) {
+      lastHeadSequence = head.sequence;
+      configSyncHealthy = false;
+      return;
+    }
+  }
+  if (!/^[0-9a-f]{32}$/.test(head.config_epoch)) {
+    throw new Error("invalid configuration epoch");
+  }
+  if (head.sequence !== undefined) lastHeadSequence = head.sequence;
   if (
     Number.isSafeInteger(head.verify_millis) &&
     head.verify_millis >= 100 &&
     head.verify_millis <= 60000
   ) {
     agentFreshnessMillis = head.verify_millis;
-  }
-  if (!/^[0-9a-f]{32}$/.test(head.config_epoch)) {
-    throw new Error("invalid configuration epoch");
   }
   if (head.config_epoch !== configEpoch) {
     for (const entry of servingWorkers.values()) {
@@ -684,22 +698,9 @@ async function resolveRoute(env, host, url, request) {
   return bundle.route;
 }
 
-async function followAgent(env) {
-  while (true) {
-    lastLoop = Date.now();
-    try {
-      applyAgentHead(await agentJSON(env, "head"));
-    } catch {
-      configSyncHealthy = false;
-    }
-    await sleep(1000);
-  }
-}
 let booting = null;
-let started = false;
 let lastSync = 0;
 let configSyncHealthy = false;
-let lastLoop = 0;
 const servingWorkers = new Map();
 const loadedWorkers = new Map();
 let nextWorkerInstance = 0;
@@ -747,8 +748,6 @@ const decoder = new TextDecoder();
 const strictDecoder = new TextDecoder("utf-8", { fatal: true });
 
 const json = (value, status = 200) => Response.json(value, { status });
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const sha256 = async (raw) =>
   [
@@ -1159,23 +1158,6 @@ function routeVersionDescriptors(route, getVersion) {
     descriptors.set(id, version);
   }
   return descriptors;
-}
-
-function ensureStarted(env, ctx) {
-  // A cancelled waitUntil callback may never run the follow loop's finally; restart a
-  // loop that has made no progress for two minutes.
-  if (started && Date.now() - lastLoop < 120000) {
-    return;
-  }
-
-  started = true;
-  const loop = followAgent(env).finally(() => {
-    started = false;
-  });
-
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(loop);
-  }
 }
 
 // Only completed grants are retained across requests. The cloud session can
@@ -2869,7 +2851,6 @@ export class Private extends WorkerEntrypoint {
       const url = new URL(request.url);
       const staticDomains = JSON.parse(this.env.STATIC_DOMAINS || "{}");
 
-      ensureStarted(this.env, this.ctx);
       await ensureBootstrap(this.env);
       requireConfigView();
       let epoch = configEpoch;
@@ -2967,19 +2948,13 @@ export class Private extends WorkerEntrypoint {
 }
 export class Management extends WorkerEntrypoint {
   async fetch(request) {
-    // The readiness probe starts the follow loop, so an idle Pod still converges
-    // even when the Pod receives no business traffic.
     const validatorOnly = this.env.VALIDATOR_ONLY === "true";
-
-    if (!validatorOnly) {
-      ensureStarted(this.env, this.ctx);
-    }
-
     const path = new URL(request.url).pathname;
-
+    const publicReady = path === "/ready" && request.method === "GET";
     if (
-      path !== "/ready" &&
-      request.headers.get("authorization") !== `Bearer ${this.env.MANAGEMENT_TOKEN}`
+      !publicReady &&
+      (!this.env.MANAGEMENT_TOKEN ||
+        request.headers.get("authorization") !== `Bearer ${this.env.MANAGEMENT_TOKEN}`)
     ) {
       return json({ error: "denied" }, 403);
     }
@@ -3107,9 +3082,24 @@ export class Management extends WorkerEntrypoint {
         });
       }
 
-      // Readiness means the config view is loaded; versions are lazy-loaded on
-      // first request so Pod start does not scale with the number of services.
-      await ensureBootstrap(this.env);
+      // Only authenticated supervisor probes carry state. The public GET
+      // reads the last applied view, including when the agent is offline.
+      if (request.method === "POST") {
+        const head = await request.json();
+        if (!Number.isSafeInteger(head?.sequence)) {
+          return json({ error: "invalid configuration sequence" }, 400);
+        }
+        applyAgentHead(head);
+        if (!configEpoch) return json({ error: "configuration pending" }, 503);
+      } else if (!this.env.POOL_SLOT || this.env.POOL_SLOT === "krun-unassigned-slot") {
+        // Standalone workerd has no supervisor to push a snapshot.
+        try {
+          applyAgentHead(await agentJSON(this.env, "head"));
+        } catch (error) {
+          configSyncHealthy = false;
+          if (!configEpoch) throw error;
+        }
+      }
       requireConfigView();
       scheduleWorkerRetirement(this.env, this.ctx);
 

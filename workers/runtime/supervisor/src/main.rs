@@ -839,12 +839,12 @@ impl ProxyHttp for Proxy {
                         .unwrap_or_default()
                         .to_ascii_lowercase();
                     if agent.is_static_host(&host) {
-                        agent.head().map_err(|status| {
-                            Error::explain(
-                                ErrorType::HTTPStatus(status),
+                        if !agent.authorized() {
+                            return Err(Error::explain(
+                                ErrorType::HTTPStatus(503),
                                 "configuration unavailable",
-                            )
-                        })?;
+                            ));
+                        }
                     } else {
                         let bundle =
                             agent
@@ -1324,17 +1324,36 @@ async fn watch_slot_liveness(
     address: SocketAddr,
     sockets: Option<serving::ChildSockets>,
     watchdog: WatchdogConfig,
+    settings: Option<&serving::Settings>,
 ) {
-    if watchdog.interval.is_zero() {
+    let sync = settings.is_some_and(|s| s.agent.is_some());
+    if !sync && watchdog.interval.is_zero() {
         std::future::pending::<()>().await;
     }
+    // A disabled or slow restart watchdog must not stop config propagation.
     let mut consecutive_failures = 0usize;
+    let mut next_check = Instant::now() + watchdog.interval;
     loop {
-        sleep(watchdog.interval).await;
-        let ok = match sockets {
-            Some(ref sockets) => serving::probe_ready(sockets.management).await,
-            None => probe(address).await,
+        let until_check = next_check.saturating_duration_since(Instant::now());
+        let delay = if watchdog.interval.is_zero() {
+            Duration::from_secs(1)
+        } else if sync {
+            until_check.min(Duration::from_secs(1))
+        } else {
+            until_check
         };
+        sleep(delay).await;
+        let check = !watchdog.interval.is_zero() && Instant::now() >= next_check;
+        let ok = match (sockets, settings) {
+            (Some(sockets), Some(settings)) => {
+                serving::probe_ready(sockets.management, settings).await
+            }
+            _ => probe(address).await,
+        };
+        if !check {
+            continue;
+        }
+        next_check = Instant::now() + watchdog.interval;
         if ok {
             consecutive_failures = 0;
         } else {
@@ -1375,9 +1394,9 @@ async fn supervise(
                     ready = async {
                         let startup = if serving { 60 } else { 5 };
                         while started.elapsed() < Duration::from_secs(startup) {
-                            let ready = match sockets {
-                                Some(ref sockets) => serving::probe_ready(sockets.management).await,
-                                None => probe(address).await,
+                            let ready = match (sockets, pool.serving.as_ref()) {
+                                (Some(sockets), Some(settings)) => serving::probe_ready(sockets.management, settings).await,
+                                _ => probe(address).await,
                             };
                             if ready {
                                 return true;
@@ -1396,7 +1415,7 @@ async fn supervise(
                     tokio::select! {
                         _ = shutdown.changed() => {}
                         status = child.wait() => eprintln!("{} exited: {status:?}", slot.name),
-                        _ = watch_slot_liveness(address, sockets, watchdog) => {
+                        _ = watch_slot_liveness(address, sockets, watchdog, pool.serving.as_ref()) => {
                             slot.watchdog_restarts.fetch_add(1, Ordering::Relaxed);
                             let blamed = endpoint.snapshot_active_hosts();
                             pool.demotion.record_watchdog_blame(&blamed, Instant::now());
@@ -1540,10 +1559,17 @@ fn main() {
         );
         Arc::new(Policy::from_env())
     });
+    let config_agent = if supervised {
+        let path = PathBuf::from(env::args_os().nth(3).expect("workerd config"));
+        config_agent::Agent::from_config(&path).expect("configuration agent settings")
+    } else {
+        None
+    };
     let pool = Arc::new(Pool {
         slots,
         ordinary,
         serving: supervised.then(|| serving::Settings {
+            agent: config_agent.clone(),
             compute_hosts: env::var("POOL_COMPUTE_HOSTS")
                 .unwrap_or_default()
                 .split(',')
@@ -1672,16 +1698,11 @@ fn main() {
         pool,
         router,
         listener: Listener::Ingress,
+        config_agent,
         bench_pod_name: pod_name,
         bench_delay_file: env::var_os("POOL_BENCH_DELAY_FILE").map(PathBuf::from),
         retry_budget,
         short_timeouts: ShortTimeouts::from_env(),
-        config_agent: if supervised {
-            let path = PathBuf::from(env::args_os().nth(3).expect("workerd config"));
-            config_agent::Agent::from_config(&path).expect("configuration agent settings")
-        } else {
-            None
-        },
     };
     if let Some(agent) = &proxy.config_agent {
         server.add_service(background_service(

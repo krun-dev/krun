@@ -27,6 +27,7 @@ const MANAGEMENT_TIMEOUT: Duration = Duration::from_millis(700);
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 
 pub struct Settings {
+    pub agent: Option<std::sync::Arc<crate::config_agent::Agent>>,
     pub compute_hosts: HashSet<String>,
     pub management_token: String,
     pub cold: ColdLoads,
@@ -92,6 +93,9 @@ pub fn spawn(
     command
         .arg("serve")
         .arg(child_config)
+        // Only this trusted static export can replenish CPU after yielding to I/O.
+        .env("WORKERD_EXPERIMENTAL_CPU_TURN_SERVICE", "entry")
+        .env("WORKERD_EXPERIMENTAL_CPU_TURN_ENTRYPOINT", "Management")
         .args(["-I", "/", "--experimental"])
         .stdin(Stdio::null());
     for (name, fd) in ["private", "management", "metrics"].into_iter().zip(fds) {
@@ -121,11 +125,26 @@ struct LocalResponse {
     body: Vec<u8>,
 }
 
-async fn request(address: SocketAddr, path: &str) -> Option<LocalResponse> {
+async fn request(
+    address: SocketAddr,
+    path: &str,
+    snapshot: Option<(&str, String)>,
+) -> Option<LocalResponse> {
     timeout(MANAGEMENT_TIMEOUT, async {
         let mut stream = TcpStream::connect(address).await.ok()?;
-        let request =
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        let request = match snapshot {
+            Some((token, body)) => {
+                if token.is_empty() || token.contains(['\r', '\n']) {
+                    return None;
+                }
+                format!(
+                    "POST {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            }
+            None => format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+        };
         stream.write_all(request.as_bytes()).await.ok()?;
         let mut data = Vec::new();
         stream
@@ -192,8 +211,14 @@ fn config_epoch(response: &LocalResponse) -> Option<&str> {
         .then_some(epoch.as_str())
 }
 
-pub async fn probe_ready(address: SocketAddr) -> bool {
-    request(address, "/ready")
+pub async fn probe_ready(address: SocketAddr, settings: &Settings) -> bool {
+    // Push only local metadata over the existing loopback probe. A fenced
+    // agent has no usable head. Keep testing liveness without pushing stale data.
+    let snapshot = settings.agent.as_ref().map(|agent| {
+        let head = agent.probe_head();
+        (settings.management_token.as_str(), head.to_string())
+    });
+    request(address, "/ready", snapshot)
         .await
         .is_some_and(|response| config_epoch(&response).is_some())
 }
@@ -216,7 +241,7 @@ async fn converged(pool: &Pool) -> Option<Vec<u8>> {
     }
     let mut probes = JoinSet::new();
     for (_, _, socket) in sockets {
-        probes.spawn(request(socket.management, "/ready"));
+        probes.spawn(request(socket.management, "/ready", None));
     }
     let first = probes.join_next().await?.ok()??;
     let epoch = config_epoch(&first)?.to_owned();
@@ -379,7 +404,13 @@ pub fn management_address(pool: &Pool, host: &str) -> Option<SocketAddr> {
 pub async fn metrics(pool: &Pool) -> String {
     let mut scrapes = JoinSet::new();
     for (slot, group, sockets) in sockets(pool) {
-        scrapes.spawn(async move { (slot, group, request(sockets.metrics, "/metrics").await) });
+        scrapes.spawn(async move {
+            (
+                slot,
+                group,
+                request(sockets.metrics, "/metrics", None).await,
+            )
+        });
     }
     let mut samples = String::new();
     let mut config = BTreeMap::<String, f64>::new();

@@ -153,6 +153,7 @@ impl Bundle {
 }
 
 struct State {
+    head_sequence: u64,
     verify_millis: u64,
     epoch: String,
     authorized: bool,
@@ -253,6 +254,7 @@ impl Agent {
             pod,
             session_proof: Mutex::new(String::new()),
             state: Mutex::new(State {
+                head_sequence: 0,
                 verify_millis,
                 epoch: String::new(),
                 authorized: false,
@@ -275,16 +277,37 @@ impl Agent {
         })
     }
 
-    pub fn head(&self) -> std::result::Result<Value, u16> {
-        let state = self.state.lock().unwrap();
+    pub fn authorized(&self) -> bool {
+        self.state.lock().unwrap().authorized
+    }
+
+    pub fn probe_head(&self) -> Value {
+        let mut state = self.state.lock().unwrap();
+        // Readiness probes and bundle misses can deliver snapshots out of order.
+        // Sequence them under the same lock, including across epoch changes.
+        state.head_sequence += 1;
         if !state.authorized {
+            return json!({"sequence": state.head_sequence, "unavailable": true});
+        }
+        let fresh = state.fresh();
+        json!({
+            "sequence": state.head_sequence,
+            "config_epoch": state.epoch,
+            "pool": self.settings.pool,
+            "config_fresh": fresh,
+            "config_sync_healthy": state.connected,
+            "verify_millis": state.verify_millis,
+            "config_current": state.applied && fresh,
+            "confirmed_unix_millis": state.authority_stamp,
+        })
+    }
+
+    pub fn head(&self) -> std::result::Result<Value, u16> {
+        let head = self.probe_head();
+        if head.get("unavailable").is_some() {
             return Err(503);
         }
-        Ok(
-            json!({"config_epoch":state.epoch,
-            "pool":self.settings.pool,"config_fresh":state.fresh(),"config_sync_healthy":state.connected,
-            "verify_millis":state.verify_millis,"config_current":state.applied && state.fresh(),"confirmed_unix_millis":state.authority_stamp}),
-        )
+        Ok(head)
     }
 
     pub fn get_bundle(&self, handle: &str) -> std::result::Result<Arc<Bundle>, u16> {
@@ -1540,6 +1563,27 @@ mod tests {
         drop(state);
         agent
     }
+
+    #[test]
+    fn probes_and_cold_reads_share_order_across_epoch_changes() {
+        let agent = fixture();
+        let first = agent.head().unwrap();
+        assert_eq!(first["sequence"], 1);
+        assert!(agent.authorized());
+        agent.fence(Some("new"));
+        assert!(!agent.authorized());
+        assert_eq!(
+            agent.probe_head(),
+            json!({"sequence": 2, "unavailable": true})
+        );
+        assert_eq!(agent.head(), Err(503));
+        agent.state.lock().unwrap().authorized = true;
+        let next = agent.probe_head();
+        assert_eq!(next["sequence"], 4);
+        assert_eq!(next["config_epoch"], "new");
+        assert_eq!(next["config_fresh"], false);
+    }
+
     fn resource(kind: &str, id: &str, generation: u64, value: Value, deps: Vec<Ref>) -> Resource {
         Resource {
             version: Some(Ref {

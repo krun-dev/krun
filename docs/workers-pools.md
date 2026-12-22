@@ -184,6 +184,15 @@ Rust 在转发前为新流占用额度，结束或断开时释放。进程 CPU �
 
 每个 workerd 的 JS 入口执行版本、灰度、静态资源和 bindings 逻辑。配置由 Rust agent 共享配置连接与资源图，
 热请求携带本地配置 handle，各 workerd 只缓存使用到的不可变描述符。
+Rust 通过已有的本机探测向各槽位发送带管理凭证的 `POST /ready`，携带配置代次、新鲜度和递增序号。
+JS 忽略迟到的状态，代次切换时清理本地缓存。外部 `GET /ready` 只读取各槽位已应用的状态。
+关闭 Watchdog 或把探测间隔调到一秒以上时，Rust 仍每秒同步一次。缓存命中的业务请求无需额外查询配置。
+升级时将 supervisor 和 `entry.js` 放在同一镜像中一起更新。
+
+支持按次执行计量的 workerd 会对静态服务 `entry` 的 `Management` 入口按每轮 JS 执行限制 CPU，
+包括本轮微任务。一次同步执行超限仍会被中止。业务入口 `Private` 和动态加载的所有用户 Worker
+仍按整次请求累计 CPU。旧版 workerd 忽略该策略，配置推送同样生效。
+
 配置同步、冷路由、制品及绑定缺失时继续访问控制面或对象存储。容量指标按
 `workerd_slot` 和 `execution_group` 区分，可在 [Runtime 大盘](../deploy/observability/README.md) 查看。
 合成负载复现命令和历史基线见 [执行池压测](../tests/runtime-load/README.md)。
