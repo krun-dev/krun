@@ -1381,10 +1381,16 @@ function otlpAttributes(field, attributes) {
     );
 }
 
+function safeTimestamp(value) {
+  const millis = new Date(value).getTime();
+  return Number.isFinite(millis) && millis >= 0 ? Math.trunc(millis) : Date.now();
+}
+
 function otlpLogRecord(timestamp, level, message, attributes) {
   const time = new Uint8Array(9);
   time[0] = 9; // LogRecord.time_unix_nano is fixed64 (field 1, wire type 1).
-  new DataView(time.buffer).setBigUint64(1, BigInt(timestamp) * 1_000_000n, true);
+  const millis = Number.isFinite(timestamp) && timestamp >= 0 ? Math.trunc(timestamp) : Date.now();
+  new DataView(time.buffer).setBigUint64(1, BigInt(millis) * 1_000_000n, true);
   return protoBytes(
     2, // ScopeLogs.log_records
     protoJoin([
@@ -1497,7 +1503,7 @@ function workerLogTrace(env, onset, version) {
     environment: version.environment,
     scriptName: version.worker_id,
     scriptVersion: { id: version.id },
-    eventTimestamp: new Date(onset.timestamp).getTime(),
+    eventTimestamp: safeTimestamp(onset.timestamp),
     event: { request: { method: info.method, url: url.origin + url.pathname } },
     logs: [],
     exceptions: [],
@@ -1521,7 +1527,7 @@ function captureWorkerLog(trace, event, timestamp) {
         return "[unserializable console argument]";
       }
     });
-    trace.logs.push({ level: event.level, message, timestamp: new Date(timestamp).getTime() });
+    trace.logs.push({ level: event.level, message, timestamp: safeTimestamp(timestamp) });
   } else if (event.type === "exception") {
     if (trace.exceptions.length === 4) {
       droppedLogRecords++;
@@ -1531,7 +1537,7 @@ function captureWorkerLog(trace, event, timestamp) {
       name: event.name.slice(0, 128),
       message: event.message.slice(0, 1024),
       stack: event.stack?.slice(0, 2048),
-      timestamp: new Date(timestamp).getTime(),
+      timestamp: safeTimestamp(timestamp),
     });
   }
 }
@@ -1567,13 +1573,20 @@ export class IsolateActivity extends WorkerEntrypoint {
 
     const host = extractTailHost(onset);
     const trace = workerLogTrace(this.env, onset, entry.metricVersion);
+    const stream = { startedAt: Date.now() };
+    if (!entry.inFlightStreams) {
+      entry.inFlightStreams = new Set();
+    }
+    entry.inFlightStreams.add(stream);
     entry.inFlight++;
     let completed = false;
     return ({ event, timestamp }) => {
       if (completed) return;
       if (event.type === "outcome") {
         completed = true;
-        entry.inFlight--;
+        if (entry.inFlightStreams?.delete(stream)) {
+          entry.inFlight = Math.max(0, entry.inFlight - 1);
+        }
         recordWorkerCpu(entry.metricVersion, event.cpuTime);
         reportHeavyCpu(this.env, this.ctx, host, event.cpuTime);
         if (trace && logRecordCount(trace)) {
@@ -1587,7 +1600,17 @@ export class IsolateActivity extends WorkerEntrypoint {
   }
 }
 
+const TAIL_INFLIGHT_STALE_MS = 15 * 60_000;
+
 function canRetireWorker(entry, now) {
+  if (entry.inFlightStreams?.size) {
+    for (const stream of entry.inFlightStreams) {
+      if (now - stream.startedAt >= TAIL_INFLIGHT_STALE_MS) {
+        entry.inFlightStreams.delete(stream);
+        entry.inFlight = Math.max(0, entry.inFlight - 1);
+      }
+    }
+  }
   return (
     entry.observeCompletion &&
     (entry.retirementAllowed || entry.sourceFailed) &&
