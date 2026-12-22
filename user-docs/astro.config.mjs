@@ -118,6 +118,15 @@ export default defineConfig({
           items: [
             "guides/krun-cli",
             {
+              label: "Agent 与自动化",
+              items: [
+                "guides/agent/cli-quickstart",
+                "guides/agent/resource-model",
+                "guides/agent/cli-recipes",
+                "guides/agent/troubleshooting",
+              ],
+            },
+            {
               label: "Wrangler 使用指南",
               collapsed: true,
               items: [

@@ -3,7 +3,7 @@ title: krun CLI 使用指南
 description: 安装 krun CLI，管理身份、工作空间、Worker 配置与对象存储。
 ---
 
-krun CLI 用于登录控制台、管理组织与工作空间、配置 Worker 和操作对象存储。下文使用当前控制台地址。发布代码请参考[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
+krun CLI 用于登录控制台、管理组织与工作空间、构建与发布 Worker 和操作对象存储。先读[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)、[资源 ID 对照](/docs/guides/agent/resource-model.html)、[常用操作](/docs/guides/agent/cli-recipes.html)和[排障](/docs/guides/agent/troubleshooting.html)。使用 Wrangler 时参考[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
 
 ## 安装
 
@@ -43,13 +43,14 @@ krun login
 
 endpoint 必须是控制台的 origin（如 `https://console.example.com`），不要加 `/api` 或页面路径。HTTPS 为必需，本地开发允许 `http://localhost:8080` 或 `http://127.0.0.1:8080`。`config show` 显示配置文件位置、已保存的 endpoint、默认组织和凭据保存状态，不输出 Token。
 
-默认登录配置保存在系统用户配置目录的 `krun/config.yaml`。需要切换控制台或账号时，用 `--profile NAME` 选择独立配置。例如：
+默认登录配置保存在系统用户配置目录的 `krun/config.yaml`。需要切换控制台或账号时，用 `--profile NAME` 选择独立配置。下文的 `ORG_ID` 和 `WORKSPACE_ID` 取自目标工作空间的 `organization_id` 与 `workspace_id`。
 
 ```sh
 krun --profile team config set endpoint {{KRUN_ORIGIN}}
 krun --profile team login
+krun --profile team workspace list
 krun --profile team config set org ORG_ID
-krun --profile team workers list
+krun --profile team workers list --workspace WORKSPACE_ID
 ```
 
 命名配置保存在 `krun/profiles/NAME.yaml`，也可用 `--profile ./team.yaml` 指向已有的本地配置文件。项目中的 Wrangler 文件用于构建，登录配置请留在本机。
@@ -58,13 +59,13 @@ krun --profile team workers list
 
 ## 设置默认组织
 
-从 `krun org list` 找到组织 ID，保存到当前 CLI 配置：
+运行 `krun org list` 和 `krun workspace list`。从目标工作空间同一条记录读取 `organization_id` 和 `workspace_id`，分别替换 `ORG_ID` 与 `WORKSPACE_ID`。默认组织只省略 `--org`。查询工作空间资源仍要指定 `--workspace`，即使只有一个工作空间。省略它时空列表不能证明工作空间内没有资源。
 
 ```sh
 krun config set org ORG_ID
 krun config get org
-krun workers list
-krun r2 bucket list
+krun workers list --workspace WORKSPACE_ID
+krun r2 bucket list --workspace WORKSPACE_ID
 ```
 
 Worker、构建、部署、仓库、对象存储和组织管理命令会使用该默认组织。单次指定 `--org OTHER_ORG_ID` 可以覆盖默认值，`krun config unset org` 清除默认值。系统级操作显式使用 `--system`，例如 `krun audit --system`。每个 `--profile NAME` 可以保存各自的默认组织。
@@ -110,21 +111,22 @@ krun logout
 krun login --endpoint {{KRUN_ORIGIN}} --device --browser=false
 ```
 
-命令会输出一次性授权链接和确认码，并保持运行等待授权。Agent 应将链接和确认码交给用户，用户在自己的浏览器打开链接、登录并核对确认码后批准；不要结束等待中的命令。授权成功后运行 `krun whoami` 验证，再运行 `krun org list` 和 `krun config set org ORG_ID` 选择组织。链接有效期最多 5 分钟，过期或命令被中断后重新运行登录命令，使用新链接。授权链接只交给发起操作的用户；不要索取用户的密码或让用户发送令牌。
+命令会输出一次性授权链接和确认码，并保持运行等待授权。Agent 应将链接和确认码交给用户，用户在自己的浏览器打开链接、登录并核对确认码后批准；不要结束等待中的命令。授权成功后运行 `krun whoami` 验证，再运行 `krun org list` 和 `krun config set org ORG_ID` 选择组织，再用 `krun workspace list` 确认所属组织和工作空间。链接有效期最多 5 分钟，过期或命令被中断后重新运行登录命令，使用新链接。授权链接只交给发起操作的用户；不要索取用户的密码或让用户发送令牌。
 
 CLI 接受 HTTPS 控制台地址，本地开发允许 loopback HTTP。登录多个账号时，可用 `--profile NAME` 分开保存。
 
-升级 CLI 大版本后如果所有命令（包括 `login`）都报 `invalid CLI config`，是旧版本保存的凭据格式不再兼容。删掉或移走系统用户配置目录下的 `krun/config.yaml`（macOS 在 `~/Library/Application Support/krun/`，Linux 在 `~/.config/krun/`）后重新 `krun login` 即可恢复。
+升级 CLI 大版本后如果所有命令（包括 `login`）都报 `invalid CLI config`，先检查所选 profile 是否是空文件、无效 YAML 或旧凭据格式。保留原文件，换新的命名 profile 执行上面的 endpoint 配置和登录流程。不要预先创建空 YAML。
 
 ### 自动化与非交互登录
 
-已有 API Key 的无人值守环境（CI、编码 Agent）不需要浏览器，两种方式任选。没有 Key 时可按上面的设备授权流程让用户批准；设备授权得到的 CLI 会话不能直接作为 Wrangler 的 API Key。
+先从已确认的目标配置获取 `ORG_ID`、`WORKSPACE_ID` 并替换下文占位符。已有 API Key 的无人值守环境（CI、编码 Agent）不需要浏览器，两种方式任选。没有 Key 时可按上面的设备授权流程让用户批准；设备授权得到的 CLI 会话不能直接作为 Wrangler 的 API Key。
 
 ```sh
 # 方式一：环境变量注入已有 API Key
 export KRUN_ENDPOINT={{KRUN_ORIGIN}}
-export KRUN_TOKEN=replace-with-krun-api-key
-krun workers list
+: "${KRUN_TOKEN:?由密钥管理系统注入工作空间 Key}"
+krun whoami
+krun workers list --org ORG_ID --workspace WORKSPACE_ID
 
 # 方式二：从标准输入读入 API Key 并保存为 CLI 会话
 printf '%s\n' "$KRUN_TOKEN" | krun login --endpoint {{KRUN_ORIGIN}} --token-stdin
@@ -157,7 +159,7 @@ krun org invitations list --org platform --limit 20 --cursor NEXT_CURSOR
 krun org invitations revoke --org platform --id INVITATION_ID
 ```
 
-邀请默认授予 `member` 角色，有效期为 7 天，允许 1 位新成员加入。可以用 `--max-uses` 指定 1 到 100 位新成员，也可用 `--target-user` 指定本地用户 ID。指定用户与已验证邮箱只能二选一。完整的 `invite_url` 仅在创建时返回，请只发给受邀者。受邀者在浏览器中打开链接，登录后确认加入。列表返回元数据和 `next_cursor`，可用其中的邀请 ID 撤销链接。
+邀请默认授予 `member` 角色，有效期为 7 天，允许 1 位新成员加入。可以用 `--max-uses` 指定 1 到 100 位新成员，也可用 `--target-user` 指定本地用户 ID。指定用户与已验证邮箱只能二选一。创建响应中用 `.invitation.id` 取撤销用的 ID。完整的 `invite_url` 仅在创建时返回，请只发给受邀者。受邀者在浏览器中打开链接，登录后确认加入。列表返回元数据和 `next_cursor`，可用其中的邀请 ID 撤销链接。
 
 ## 查看组织和资源
 
@@ -178,7 +180,7 @@ krun workspace list
 
 在控制台进入 **Workers → 创建 Worker**，确认工作空间 ① 后填写名称。名称全局唯一，使用小写字母、数字和连字符，首尾为字母或数字，最多 63 个字符，创建后不可改名。生产默认域名使用该名称。
 
-![① 创建资源时选中的工作空间](../../../../../docs/images/workspace-resource-create.png)
+![① 创建资源时选中的工作空间](/docs/images/workspace-resource-create.png)
 
 用 CLI 创建时必须传入 `--workspace`，即使只有一个工作空间也要明确选择。把返回的 `id` 作为 `WORKER_ID`，后续命令沿用同一个工作空间。
 
@@ -202,6 +204,8 @@ krun audit --org ORGANIZATION_ID --limit 50
 使用 [Cloudflare 兼容 API](/docs/guides/cloudflare-workers.html#验证生产部署)核对版本和流量比例。双版本分流、定向验证和回滚见 [Workers 灰度发布](/docs/guides/workers-gradual-deployments.html)。
 
 ### 查看配置传播
+
+发布返回的 `.id` 是操作 ID，供 `deployments wait --operation` 使用。`deployments view` 需要部署 ID，按 [操作与部署的关联](/docs/guides/agent/resource-model.html) 从列表匹配。
 
 `deployments wait` 等待部署可用；`deployments propagation` 单独查询当前 Ready 成员的配置传播。
 输出包含 `target_generation`、`membership_confirmed`、`applied`、`unsubscribed`、`lagging`、`unknown`、`rejected`。
@@ -312,18 +316,23 @@ statements:
 
 ## 对象存储
 
-Worker 绑定桶、上传和读取对象的完整示例见 [R2 Workers 示例](/docs/guides/examples-r2-workers.html)。
+下面的示例会创建桶并上传文件。先用 `krun config show` 和 `krun whoami` 确认目标。使用命名配置时，为每条命令指定同一 `--profile`。准备 jq、cmp 和 `./logo.svg`，在终端设置上文的 `ORG_ID`、`WORKSPACE_ID` 和新桶名 `BUCKET_NAME`，确保下载路径不存在。`cmp` 退出码为 0 表示字节一致。绑定与清理见[常用操作](/docs/guides/agent/cli-recipes.html)。Worker 示例见 [R2 Workers 示例](/docs/guides/examples-r2-workers.html)。
 
 ```sh
-krun r2 bucket create uploads --org ORG_ID
-krun r2 bucket list --org ORG_ID
-krun r2 object put BUCKET_ID/images/logo.svg --org ORG_ID --file ./logo.svg
-krun r2 object list --org ORG_ID --bucket BUCKET_ID --prefix images/
-krun r2 object head BUCKET_ID/images/logo.svg --org ORG_ID
-krun r2 object get BUCKET_ID/images/logo.svg --org ORG_ID --file ./downloaded.svg
+set -eu
+: "${ORG_ID:?目标组织 ID}" "${WORKSPACE_ID:?目标工作空间 ID}" "${BUCKET_NAME:?本次新桶名}"
+krun r2 bucket create "$BUCKET_NAME" --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+krun r2 bucket list --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+bucket=$(krun r2 bucket info "$BUCKET_NAME" --org "$ORG_ID" --workspace "$WORKSPACE_ID")
+BUCKET_ID=$(printf '%s' "$bucket" | jq -er 'select(.enabled) | .id')
+krun r2 object put "$BUCKET_ID/images/logo.svg" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --file ./logo.svg
+krun r2 object list --org "$ORG_ID" --workspace "$WORKSPACE_ID" --bucket "$BUCKET_ID" --prefix images/
+krun r2 object head "$BUCKET_ID/images/logo.svg" --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+krun r2 object get "$BUCKET_ID/images/logo.svg" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --file ./downloaded.svg
+cmp ./logo.svg ./downloaded.svg
 ```
 
-对象路径的第一段可以是桶名或桶的 `id`，其余部分为完整对象键。用桶名时 CLI 需要读取组织的桶列表。上传可用 `--file` 读取文件，或用 `--pipe` 从标准输入读取。下载可用 `--pipe` 输出原始字节，或用 `--file` 写入文件。覆盖本地文件需显式加 `--force`。使用 `r2 object delete` 删除对象，`r2 object url` 取得短期签名下载地址。使用 `r2 bucket update BUCKET_ID --enabled=false` 停用逻辑桶。
+对象路径的第一段可以是桶名或桶的 `id`，其余部分为完整对象键。用桶名时 CLI 需要读取所选工作空间的桶列表。上传可用 `--file` 读取文件，或用 `--pipe` 从标准输入读取。下载可用 `--pipe` 输出原始字节，或用 `--file` 写入文件。覆盖本地文件需显式加 `--force`。使用 `r2 object delete` 删除对象，`r2 object url` 取得短期签名下载地址。使用 `krun r2 bucket update "$BUCKET_ID" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --enabled=false` 停用逻辑桶。
 
 ## 调用 API
 

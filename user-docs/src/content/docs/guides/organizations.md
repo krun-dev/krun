@@ -9,9 +9,9 @@ description: 加入或创建团队组织，了解能访问哪些资源，以及�
 2. 列表默认显示当前组织下你有权查看的资源。用 **按工作空间筛选** 只看一个 Workspace。切换资源页或刷新时会保留筛选，切换组织后会回到所有工作空间。列表和详情都标明资源归属。
 3. 创建资源时，有创建权限的当前 Workspace 会自动选中。确认或更换 Workspace 后，再填写配置。如果页面提示没有工作空间，点击 **创建工作空间**，或联系组织管理员创建并授予权限。
 
-![① 打开 Workers，② 按工作空间筛选，③ 查看每条资源的归属](../../../../../docs/images/workspace-collaboration.png)
+![① 打开 Workers，② 按工作空间筛选，③ 查看每条资源的归属](/docs/images/workspace-collaboration.png)
 
-![① 创建资源时自动选中的工作空间](../../../../../docs/images/workspace-resource-create.png)
+![① 创建资源时自动选中的工作空间](/docs/images/workspace-resource-create.png)
 
 在侧栏打开 **工作空间** 可查看 Workspace ID 或管理协作者。Workspace 管理员可以邀请外部协作者加入指定的 Workspace。受邀人员可以直接从资源列表查看有权访问的资源。
 

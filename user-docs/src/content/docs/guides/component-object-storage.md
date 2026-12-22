@@ -19,7 +19,7 @@ krun 对象存储提供 Cloudflare R2 binding 的常用 API 子集，供 Workers
 }
 ```
 
-桶需先在当前组织中创建并启用。控制台仓库构建不会自动从配置文件修改环境中的桶绑定；使用仓库构建时，还需在控制台环境配置中绑定桶，然后发布。
+桶需先在目标 Worker 所属工作空间中创建并启用。控制台仓库构建不会自动从配置文件修改环境中的桶绑定；使用仓库构建时，还需在控制台环境配置中绑定桶，然后发布。
 
 | 方法 | 可用行为 |
 | --- | --- |
@@ -63,11 +63,11 @@ export default {
 若 Worker 读写和控制台列举同时失败，先核对绑定的桶是否已启用。若存储服务返回 `403 AccessDenied`，请管理员检查角色对桶和对象前缀的权限。
 若列表可用，只有 CLI 上传或下载出现 `storage transfer failed`，请检查客户端能否访问签名链接中的域名。平台可通过 `workers.object_storage.stores[].presign_endpoint` 单独设置直传地址。
 
-在已登录的 CLI 中，将 `BUCKET` 和 `KEY` 替换为当前工作空间的桶名及已有对象键。以下命令只读，成功时第二条命令将对象内容写到本地新文件。
+在已登录的 CLI 中，从 `krun workspace list` 同一条记录取 `organization_id` 和 `workspace_id` 替换 `ORG_ID` 和 `WORKSPACE_ID`。将 `BUCKET` 和 `KEY` 替换为当前工作空间的桶名及已有对象键。以下命令只读，成功时第二条命令将对象内容写到本地新文件。
 
 ```sh
-krun r2 object head BUCKET/KEY
-krun r2 object get BUCKET/KEY --file krun-download.bin
+krun r2 object head BUCKET/KEY --org ORG_ID --workspace WORKSPACE_ID
+krun r2 object get BUCKET/KEY --org ORG_ID --workspace WORKSPACE_ID --file krun-download.bin
 ```
 
 ## 官方使用参考

@@ -23,7 +23,7 @@ description: 在 Worker 详情的「可观测」中按环境和时间查看指�
 
 [![⑤ Worker V8 memory by Pod 面板](/docs/screenshots/workers-observability/workers-v8-memory.png)](/docs/screenshots/workers-observability/workers-v8-memory.png)
 
-也可以用 CLI 查询日志或获取看板地址。先按 [CLI 指南](/docs/guides/krun-cli/)安装并登录，或设置 `KRUN_ENDPOINT` 和有 Worker 读取权限的 `KRUN_TOKEN`。用 `krun workspace list` 查目标工作空间的 `organization_id` 和 `workspace_id`。先替换下面两个 ID，执行列表命令，再把返回的 Worker ID 填入下一段命令。
+也可以用 CLI 查询日志或获取看板地址。先按 [CLI 指南](/docs/guides/krun-cli.html)安装并登录，或设置 `KRUN_ENDPOINT` 和有 Worker 读取权限的 `KRUN_TOKEN`。用 `krun workspace list` 查目标工作空间的 `organization_id` 和 `workspace_id`。先替换下面两个 ID，执行列表命令，再把返回的 Worker ID 填入下一段命令。
 
 ```bash
 ORG_ID='替换为组织 ID'
