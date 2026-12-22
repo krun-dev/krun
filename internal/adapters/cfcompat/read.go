@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,6 +87,54 @@ func (s *Server) cfScripts(st *domain.State, p authorization.Principal, r *http.
 			continue
 		}
 		out = append(out, map[string]any{"id": script.Locator, "name": script.Locator, "tag": script.ID})
+	}
+	return out, 200, nil
+}
+func (s *Server) cfWorkersList(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	t, err := s.OrgTarget(st, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = s.Require(st, p, r, "worker.list", t); err != nil {
+		return nil, 0, err
+	}
+	query := r.URL.Query()
+	page, perPage := 1, 20
+	if query.Has("page") {
+		page, err = strconv.Atoi(query.Get("page"))
+	}
+	if err != nil || page < 1 {
+		return nil, 0, domain.Invalid("INVALID_PAGE", "page must be a positive integer")
+	}
+	if query.Has("per_page") {
+		perPage, err = strconv.Atoi(query.Get("per_page"))
+	}
+	if err != nil || perPage < 1 || perPage > 100 {
+		return nil, 0, domain.Invalid("INVALID_PAGE_SIZE", "per_page must be between 1 and 100")
+	}
+	scripts, _ := r.Context().Value(cfScriptsContext{}).([]domain.Resource)
+	visible := []any{}
+	for _, script := range scripts {
+		ref := workerapp.WorkerRef{Organization: script.Organization, Workspace: script.Workspace, Worker: script.ID}
+		target, err := s.Application(r).WorkerCollectionTarget(st, ref, "worker.read", p)
+		if err != nil {
+			continue
+		}
+		service := s.Application(r).WorkerView(st, target)
+		env := service.Environments["production"]
+		visible = append(visible, map[string]any{
+			"id":        script.ID,
+			"name":      script.Locator,
+			"subdomain": s.cfSubdomain(r, service, env),
+		})
+	}
+	total := len(visible)
+	out := versionPage{items: []any{}, page: page, perPage: perPage, total: total}
+	if page-1 <= total/perPage {
+		start := (page - 1) * perPage
+		for i := start; i < min(start+perPage, total); i++ {
+			out.items = append(out.items, visible[i])
+		}
 	}
 	return out, 200, nil
 }
@@ -207,13 +256,21 @@ func (s *Server) cfScriptDetails(st *domain.State, p authorization.Principal, r 
 	if service.PreviewBase != nil {
 		base = *service.PreviewBase
 	}
-	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "last_deployed_from": "api", "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
+	deployedFrom := version.DeployedFrom
+	if deployedFrom == "" {
+		deployedFrom = "api"
+	}
+	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "last_deployed_from": deployedFrom, "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
 }
 func versionBindings(v domain.WorkerVersion) []any {
 	return Bindings(domain.WorkerEnvironment{ServiceBindings: v.ServiceBindings, HyperdriveBindings: v.HyperdriveBindings, R2Bindings: v.R2Bindings, Variables: v.Variables, SecretVersions: v.SecretVersions, VersionMetadata: v.VersionMetadata, AssetsBinding: v.AssetsBinding})
 }
 func cfVersion(v domain.WorkerVersion, number int) map[string]any {
-	return map[string]any{"id": v.ID, "number": number, "metadata": map[string]any{"created_on": v.Created, "has_preview": v.VersionURL, "source": "api", "author_id": "krun", "author_email": ""}, "annotations": map[string]any{"workers/tag": v.Tag, "workers/message": v.Message}, "resources": map[string]any{"script": map[string]any{"etag": v.ArchiveDigest, "handlers": []string{"fetch"}}, "script_runtime": map[string]any{"compatibility_date": v.CompatibilityDate, "compatibility_flags": v.CompatibilityFlags}, "bindings": versionBindings(v)}}
+	annotations := map[string]any{"workers/tag": v.Tag, "workers/message": v.Message}
+	if v.PreviewAlias != "" {
+		annotations["workers/alias"] = v.PreviewAlias
+	}
+	return map[string]any{"id": v.ID, "number": number, "metadata": map[string]any{"created_on": v.Created, "has_preview": v.VersionURL, "source": "api", "author_id": "krun", "author_email": ""}, "annotations": annotations, "resources": map[string]any{"script": map[string]any{"etag": v.ArchiveDigest, "handlers": []string{"fetch"}}, "script_runtime": map[string]any{"compatibility_date": v.CompatibilityDate, "compatibility_flags": v.CompatibilityFlags}, "bindings": versionBindings(v)}}
 }
 func (s *Server) readableVersions(st *domain.State, p authorization.Principal, r *http.Request) ([]domain.WorkerVersion, error) {
 	out, _, err := s.Application(r).WorkerVersionList(r.Context(), st, p, workerRef(r))

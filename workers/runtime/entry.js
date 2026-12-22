@@ -2755,7 +2755,15 @@ async function serveWorkerRequest(
   requireConfigView(epoch);
   const forward = async () => {
     requireConfigView(epoch);
-    const forwarded = new Request(request, { headers, signal: request.signal });
+    const forwardedProto = (request.headers.get("x-forwarded-proto") || "").toLowerCase();
+    const isHTTPS = forwardedProto === "https" || url.protocol === "https:";
+    const requestCF = {
+      colo: env.RUNTIME_POOL || "default",
+      httpProtocol: request.cf?.httpProtocol || "HTTP/1.1",
+      tlsVersion: request.cf?.tlsVersion || (isHTTPS ? "TLSv1.3" : ""),
+      clientTcpRtt: request.cf?.clientTcpRtt ?? 0,
+    };
+    const forwarded = new Request(request, { headers, signal: request.signal, cf: requestCF });
     const entry = recordWorkerRequest(d, ctx, manifest);
     let finished = false;
     const finish = () => {

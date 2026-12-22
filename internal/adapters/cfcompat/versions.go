@@ -21,10 +21,14 @@ func (s *Server) workerVersion(v domain.WorkerVersion, number int) map[string]an
 	for _, host := range v.PreviewHosts {
 		urls = append(urls, s.cfHostURL(host))
 	}
+	annotations := map[string]string{"workers/tag": v.Tag, "workers/message": v.Message}
+	if v.PreviewAlias != "" {
+		annotations["workers/alias"] = v.PreviewAlias
+	}
 	return map[string]any{
 		"urls": urls,
 		"id":   v.ID, "number": number, "created_on": v.Created,
-		"annotations":         map[string]string{"workers/tag": v.Tag, "workers/message": v.Message},
+		"annotations":         annotations,
 		"bindings":            versionBindings(v),
 		"compatibility_date":  v.CompatibilityDate,
 		"compatibility_flags": append([]string{}, v.CompatibilityFlags...),

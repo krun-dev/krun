@@ -511,6 +511,8 @@ CREATE INDEX IF NOT EXISTS krun_worker_configurations_secret_bindings ON krun_wo
 
 CREATE TABLE IF NOT EXISTS krun_worker_versions (
 	version_url boolean NOT NULL DEFAULT false,
+	preview_alias text NOT NULL DEFAULT '',
+	deployed_from text NOT NULL DEFAULT '',
 	service_bindings jsonb NOT NULL DEFAULT '{}'::jsonb,
 	configuration_id text NOT NULL DEFAULT '',
 	created_by text NOT NULL DEFAULT '',

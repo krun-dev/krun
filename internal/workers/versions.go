@@ -15,6 +15,8 @@ import (
 type WorkerVersionUploadInput struct {
 	Tag                   string `json:"tag,omitempty"`
 	Message               string `json:"message,omitempty"`
+	PreviewAlias          string `json:"preview_alias,omitempty"`
+	DeployedFrom          string `json:"deployed_from,omitempty"`
 	Build                 string `json:"build_id,omitempty"`
 	Artifact              string `json:"artifact_id,omitempty"`
 	ConfigurationRevision *int   `json:"expected_configuration_revision,omitempty"`
@@ -28,6 +30,9 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 	}
 	if len(in.Tag) > 100 || len(in.Message) > 1000 {
 		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Version tag or message is too long")
+	}
+	if in.PreviewAlias != "" && !PreviewAliasValid(in.PreviewAlias) {
+		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Preview alias must be a lowercase DNS label")
 	}
 	if in.Key == "" || len(in.Key) > 128 {
 		return nil, Read, domain.Invalid("IDEMPOTENCY_REQUIRED", "idempotency_key required")
@@ -87,6 +92,8 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 	}
 	version := SnapshotVersion(workerAccount(target), target.ID, ref.Environment, artifact, environment)
 	version.Tag, version.Message = in.Tag, in.Message
+	version.PreviewAlias = in.PreviewAlias
+	version.DeployedFrom = in.DeployedFrom
 	version.CreatedBy = p.User.ID
 	version.CreatedByName = p.User.Name
 	version.Configuration = inheritedConfiguration(st, environment)
@@ -130,13 +137,16 @@ func (s *Service) WorkerVersionList(ctx context.Context, st *domain.State, p aut
 		return nil, Read, err
 	}
 	worker := s.WorkerView(st, target)
+	now := time.Now()
+	latestAlias := LatestPreviewAliasVersions(st.Workers.Versions, now)
 	out := []domain.WorkerVersion{}
 	for _, v := range st.Workers.Versions {
 		if v.Organization != ref.RuntimeNamespace() || v.Worker != ref.Worker || ref.Environment != "" && v.Environment != ref.Environment {
 			continue
 		}
 		if _, err := s.WorkerTarget(st, ref, v.Environment, "worker.version.read", p); err == nil {
-			out = append(out, s.versionView(worker, v))
+			includeAlias := v.PreviewAlias != "" && latestAlias[PreviewAliasKey(v.Worker, v.Environment, v.PreviewAlias)] == v.ID
+			out = append(out, s.versionViewWithAlias(worker, v, includeAlias))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

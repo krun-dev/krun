@@ -21,7 +21,9 @@ type BindingsInput struct {
 	HyperdriveBindings  *map[string]string
 	KeepHyperdrive      bool
 	VersionMetadata     *string
+	KeepVersionMetadata bool
 	AssetsBinding       *string
+	KeepAssetsBinding   bool
 	Variables           map[string]any
 	Secrets             map[string]*string
 	ReplaceVariables    bool
@@ -169,6 +171,10 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 		}
 		in.HyperdriveBindings = &bindings
 	}
+	if in.KeepVersionMetadata && in.VersionMetadata != nil && *in.VersionMetadata == "" && current.VersionMetadata != "" {
+		value := current.VersionMetadata
+		in.VersionMetadata = &value
+	}
 	if err := s.applyBindingPatch(ctx, st, workerAccount(target), &current, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
 		return err
 	}
@@ -187,7 +193,9 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 		current.ServiceBindings = bindings
 	}
 	if in.AssetsBinding != nil {
-		current.AssetsBinding = *in.AssetsBinding
+		if !in.KeepAssetsBinding || *in.AssetsBinding != "" {
+			current.AssetsBinding = *in.AssetsBinding
+		}
 	}
 	if err := ValidateWorkerBindings(current); err != nil {
 		return err

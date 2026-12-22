@@ -212,6 +212,8 @@ type Configuration struct {
 type Version struct {
 	bun.BaseModel      `bun:"table:krun_worker_versions,alias:krun_worker_versions"`
 	VersionURL         bool            `bun:"version_url"`
+	PreviewAlias       string          `bun:"preview_alias"`
+	DeployedFrom       string          `bun:"deployed_from"`
 	ServiceBindings    json.RawMessage `bun:"service_bindings,type:jsonb"`
 	ConfigurationID    string          `bun:"configuration_id"`
 	CreatedBy          string          `bun:"created_by"`

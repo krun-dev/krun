@@ -170,6 +170,7 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 		}
 	}
 	now := time.Now()
+	latestAlias := LatestPreviewAliasVersions(st.Workers.Versions, now)
 	for _, version := range st.Workers.Versions {
 		if st.Workers.ProjectionWorkers != nil && !slices.Contains(st.Workers.ProjectionWorkers, version.Worker) {
 			continue
@@ -185,7 +186,11 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 		if !active {
 			continue
 		}
-		for _, host := range VersionURLHosts(config, worker, version, now) {
+		hosts := VersionURLHosts(config, worker, version, now)
+		if version.PreviewAlias != "" && latestAlias[PreviewAliasKey(version.Worker, version.Environment, version.PreviewAlias)] == version.ID {
+			hosts = append(hosts, VersionURLAliasHosts(config, worker, version, now)...)
+		}
+		for _, host := range hosts {
 			expires := version.Created.Add(storage.WorkerArtifactRetain)
 			route := domain.EdgeConfigRoute{
 				Worker: worker.Worker, Host: host, Path: "/", Expires: &expires, Enabled: true,

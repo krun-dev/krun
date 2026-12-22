@@ -1,5 +1,165 @@
-import { objectMetadata, httpFields } from "./metadata.js";
+import { objectMetadata, httpFields, checksumHexLengths } from "./metadata.js";
 import { smallXML, xmlBlocks, xmlTag } from "./xml.js";
+
+const checksumAlgorithms = {
+  sha1: "SHA-1",
+  sha256: "SHA-256",
+  sha384: "SHA-384",
+  sha512: "SHA-512",
+};
+
+const md5Shifts = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14,
+  20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6,
+  10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const md5Table = Array.from({ length: 64 }, (_, i) =>
+  Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32),
+);
+
+function md5Hex(input) {
+  const bitLen = input.length * 8;
+  const padLen = (56 - ((input.length + 1) % 64) + 64) % 64;
+  const buf = new Uint8Array(input.length + 1 + padLen + 8);
+  buf.set(input);
+  buf[input.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(buf.length - 8, bitLen >>> 0, true);
+  view.setUint32(buf.length - 4, Math.floor(bitLen / 2 ** 32) >>> 0, true);
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  for (let offset = 0; offset < buf.length; offset += 64) {
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+    for (let i = 0; i < 64; i++) {
+      let f;
+      let g;
+      if (i < 16) {
+        f = (b & c) | (~b & d);
+        g = i;
+      } else if (i < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * i + 1) % 16;
+      } else if (i < 48) {
+        f = b ^ c ^ d;
+        g = (3 * i + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * i) % 16;
+      }
+      const word = view.getUint32(offset + g * 4, true);
+      const sum = (a + f + md5Table[i] + word) >>> 0;
+      a = d;
+      d = c;
+      c = b;
+      const s = md5Shifts[i];
+      b = (b + (((sum << s) | (sum >>> (32 - s))) >>> 0)) >>> 0;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+  const out = new Uint8Array(16);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, a0, true);
+  outView.setUint32(4, b0, true);
+  outView.setUint32(8, c0, true);
+  outView.setUint32(12, d0, true);
+  return bytesToHex(out);
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizeChecksumInput(name, value) {
+  const expectedLen = checksumHexLengths[name];
+  if (typeof value === "string") {
+    const lower = value.toLowerCase();
+    if (lower.length !== expectedLen || !/^[0-9a-f]+$/.test(lower)) {
+      throw new TypeError("Invalid " + name + " checksum");
+    }
+    return lower;
+  }
+  if (value instanceof ArrayBuffer) {
+    const hex = bytesToHex(new Uint8Array(value));
+    if (hex.length !== expectedLen) {
+      throw new TypeError("Invalid " + name + " checksum length");
+    }
+    return hex;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const hex = bytesToHex(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    if (hex.length !== expectedLen) {
+      throw new TypeError("Invalid " + name + " checksum length");
+    }
+    return hex;
+  }
+  throw new TypeError("Invalid " + name + " checksum");
+}
+
+async function bytesForPutValue(value) {
+  if (value === null) {
+    return new Uint8Array(0);
+  }
+  if (typeof value === "string") {
+    return new TextEncoder().encode(value);
+  }
+  if (value instanceof ArrayBuffer) {
+    return new Uint8Array(value);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (value instanceof Blob) {
+    return new Uint8Array(await value.arrayBuffer());
+  }
+  return null;
+}
+
+async function computePutChecksums(value, options) {
+  const requested = {};
+  const cleaned = { ...options };
+  for (const name of Object.keys(checksumHexLengths)) {
+    if (cleaned[name] !== undefined) {
+      requested[name] = normalizeChecksumInput(name, cleaned[name]);
+    }
+    delete cleaned[name];
+  }
+  const hasRequested = Object.keys(requested).length > 0;
+  if (value instanceof ReadableStream) {
+    if (hasRequested) {
+      throw new TypeError("Checksum options on ReadableStream writes are not supported");
+    }
+    return cleaned;
+  }
+  const bytes = await bytesForPutValue(value);
+  if (!bytes) {
+    return cleaned;
+  }
+  const computed = { md5: md5Hex(bytes) };
+  if (requested.md5 !== undefined && requested.md5 !== computed.md5) {
+    throw new Error("R2 PUT checksum mismatch (md5)");
+  }
+  for (const [name, expected] of Object.entries(requested)) {
+    if (name === "md5") {
+      continue;
+    }
+    const digest = await crypto.subtle.digest(checksumAlgorithms[name], bytes);
+    const actual = bytesToHex(new Uint8Array(digest));
+    if (actual !== expected) {
+      throw new Error("R2 PUT checksum mismatch (" + name + ")");
+    }
+    computed[name] = actual;
+  }
+  cleaned.checksums = computed;
+  return cleaned;
+}
 
 // Fetcher bindings work before the RPC compatibility date as well. Only
 // bounded signing metadata crosses this local control call, never object bytes.
@@ -333,7 +493,8 @@ export function createR2Bucket(signer, transport, profile = {}) {
       ) {
         throw new TypeError("Invalid R2 value");
       }
-      const signed = await signer.sign("put", key, normalize(options));
+      const preparedOptions = await computePutChecksums(value, options);
+      const signed = await signer.sign("put", key, normalize(preparedOptions));
       const response = await transport.fetch(signed.url, {
         method: signed.method,
         headers: signed.headers,

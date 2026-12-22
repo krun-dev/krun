@@ -156,6 +156,8 @@ type WorkerVersion struct {
 	Workspace          string                          `json:"workspace_id,omitempty"`
 	PreviewHosts       []string                        `json:"preview_hosts,omitempty"`
 	VersionURL         bool                            `json:"-"`
+	PreviewAlias       string                          `json:"preview_alias,omitempty"`
+	DeployedFrom       string                          `json:"deployed_from,omitempty"`
 	ServiceBindings    map[string]WorkerServiceBinding `json:"service_bindings,omitempty"`
 	SecretNames        []string                        `json:"secret_names,omitempty"`
 	Configuration      string                          `json:"configuration_id,omitempty"`
