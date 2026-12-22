@@ -60,7 +60,7 @@ const server = createServer((req, res) => {
       res.end(bundle);
       return;
     }
-    if (req.url === '/registry/hono/-/hono-4.13.14.tgz') {
+    if (req.url === '/registry/hono/-/hono-4.13.27.tgz') {
       registryAuthorization = req.headers.authorization || null;
       res.writeHead(200, {'content-type': 'application/octet-stream'});
       res.end(packageArchive);
@@ -79,11 +79,11 @@ mkdirSync(hostileHome, {recursive: true});
 mkdirSync(emptyPath, {recursive: true});
 writeFileSync(hostileNpmrc, `//127.0.0.1:${port}/registry/:_authToken=ambient-secret\nalways-auth=true\n`);
 const packageIntegrity = 'sha512-' + createHash('sha512').update(packageArchive).digest('base64');
-const packageURL = `http://127.0.0.1:${port}/registry/hono/-/hono-4.13.14.tgz`;
+const packageURL = `http://127.0.0.1:${port}/registry/hono/-/hono-4.13.27.tgz`;
 const code = {
   'index.ts': `import {Hono} from 'hono';import {createHash} from 'crypto';import {promisify} from 'node:util';const app=new Hono();app.get('/api/hello',c=>c.json({hello:true,framework:'hono',hash:createHash('sha256').update('ok').digest('hex'),promisify:typeof promisify,version:c.env.KRUN_VERSION_ID}));app.all('*',c=>c.json({path:c.req.path}));export default app;`,
-  'package.json': JSON.stringify({name: 'fixture', version: '1.0.0', private: true, dependencies: {hono: '4.13.14'}}),
-  'package-lock.json': JSON.stringify({name: 'fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {'': {name: 'fixture', version: '1.0.0', dependencies: {hono: '4.13.14'}}, 'node_modules/hono': {version: '4.13.14', resolved: packageURL, integrity: packageIntegrity}}}),
+  'package.json': JSON.stringify({name: 'fixture', version: '1.0.0', private: true, dependencies: {hono: '4.13.27'}}),
+  'package-lock.json': JSON.stringify({name: 'fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {'': {name: 'fixture', version: '1.0.0', dependencies: {hono: '4.13.27'}}, 'node_modules/hono': {version: '4.13.27', resolved: packageURL, integrity: packageIntegrity}}}),
 };
 bundle = gzipSync(Buffer.concat([
   ...Object.entries(code).map(([n, t]) => tarFile('src/' + n, Buffer.from(t))),

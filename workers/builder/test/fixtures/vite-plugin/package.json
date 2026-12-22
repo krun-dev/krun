@@ -7,7 +7,7 @@
     "build": "vite build"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.66.0",
+    "@cloudflare/vite-plugin": "1.72.3",
     "vite": "8.3.7",
     "wrangler": "4.173.1"
   }

@@ -188,7 +188,7 @@ function sourceBundle(code,assets){
 }
 const npmMetadataScript=`const https=require('https'),fs=require('fs');https.get({hostname:'127.0.0.1',port:8443,path:'/npm/hono',servername:'git-mock',ca:fs.readFileSync('/tls/ca.crt')},res=>{let body='';res.on('data',chunk=>body+=chunk);res.on('end',()=>{if(res.statusCode!==200)process.exit(1);console.log(body)});}).on('error',error=>{console.error(error.message);process.exit(1)});`;
 const npmMetadata=JSON.parse(kubectl('exec','-n','workers-mvp','deploy/git-mock','--','node','-e',npmMetadataScript));
-const honoDistribution=npmMetadata.versions?.['4.13.14']?.dist;
+const honoDistribution=npmMetadata.versions?.['4.13.27']?.dist;
 assert(honoDistribution?.tarball&&honoDistribution?.integrity,'kind npm fixture metadata is incomplete');
 const fullstackFile=name=>readFileSync(new URL('../../examples/workers-fullstack/'+name,import.meta.url));
 const fullstackLock=JSON.parse(fullstackFile('package-lock.json').toString('utf8'));

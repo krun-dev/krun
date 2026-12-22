@@ -6,7 +6,7 @@ import https from 'node:https';
 const repository='/repos/fixture/worker.git';
 const certificate=await readFile('/tls/tls.crt');
 const privateKey=await readFile('/tls/tls.key');
-const honoArchive=await readFile('/registry/hono-4.13.14.tgz');
+const honoArchive=await readFile('/registry/hono-4.13.27.tgz');
 const honoIntegrity='sha512-'+createHash('sha512').update(honoArchive).digest('base64');
 const maxRequestBytes=1024*1024;
 
@@ -46,10 +46,10 @@ const server=https.createServer({key:privateKey,cert:certificate},(request,respo
   response.writeHead(200,{'content-type':'text/plain'});response.end('ok\n');return;
  }
  if(request.method==='GET'&&url.pathname==='/npm/hono'){
-  const body=Buffer.from(JSON.stringify({name:'hono','dist-tags':{latest:'4.13.14'},versions:{'4.13.14':{name:'hono',version:'4.13.14',dist:{tarball:'https://git-mock/npm/hono/-/hono-4.13.14.tgz',integrity:honoIntegrity}}}}));
+  const body=Buffer.from(JSON.stringify({name:'hono','dist-tags':{latest:'4.13.27'},versions:{'4.13.27':{name:'hono',version:'4.13.27',dist:{tarball:'https://git-mock/npm/hono/-/hono-4.13.27.tgz',integrity:honoIntegrity}}}}));
   response.writeHead(200,{'content-type':'application/json','content-length':body.length,'cache-control':'public, max-age=3600'});response.end(body);return;
  }
- if(request.method==='GET'&&url.pathname==='/npm/hono/-/hono-4.13.14.tgz'){
+ if(request.method==='GET'&&url.pathname==='/npm/hono/-/hono-4.13.27.tgz'){
   response.writeHead(200,{'content-type':'application/octet-stream','content-length':honoArchive.length,'cache-control':'public, max-age=31536000, immutable'});response.end(honoArchive);return;
  }
  if(request.method==='GET'&&url.pathname==='/fixture/worker.git/info/refs'&&url.searchParams.get('service')==='git-upload-pack'){

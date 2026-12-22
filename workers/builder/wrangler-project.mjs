@@ -21,7 +21,7 @@ function execute(file, args, options) {
 const WRANGLER_VERSION='4.173.1';
 const BUILDER_ROOT=path.dirname(fileURLToPath(import.meta.url));
 const WRANGLER_BIN=path.join(BUILDER_ROOT,'node_modules','.bin','wrangler');
-const TOOL_VERSIONS={npm:'11.21.1',pnpm:'12.16.1',yarnClassic:'1.22.22',yarnBerry:'4.18.1',bun:'1.4.4'};
+const TOOL_VERSIONS={npm:'11.21.3',pnpm:'12.16.1',yarnClassic:'1.22.22',yarnBerry:'4.18.1',bun:'1.4.4'};
 const rawCommandTimeout=Number.parseInt(process.env.KRUN_BUILD_TIMEOUT_MS||'540000',10);
 const COMMAND_TIMEOUT_MS=Number.isSafeInteger(rawCommandTimeout)&&rawCommandTimeout>=30000&&rawCommandTimeout<=1770000?rawCommandTimeout:540000;
 const SOURCE_COMPRESSED_MAX=32*1024*1024;

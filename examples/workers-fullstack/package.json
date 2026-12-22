@@ -8,6 +8,6 @@
     "verify:local": "node scripts/verify-local.mjs"
   },
   "dependencies": {
-    "hono": "4.13.14"
+    "hono": "4.13.27"
   }
 }

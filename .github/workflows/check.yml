@@ -61,6 +61,10 @@ jobs:
           test ! -e /usr/local/bin/npx &&
           test ! -e /app/node_modules/npm/node_modules/undici &&
           test ! -e /app/node_modules/npm/node_modules/ip-address &&
+          test ! -e /app/node_modules/npm/node_modules/tar &&
+          test ! -e /app/node_modules/npm/node_modules/glob &&
+          test ! -e /app/node_modules/npm/node_modules/minimatch &&
+          test ! -e /app/node_modules/npm/node_modules/promzard &&
           test "$(node_modules/.bin/wrangler --version | tail -n 1)" = 4.173.1'
       - run: npm ci --prefix workers/runtime && npm test --prefix workers/runtime
       - name: Smoke-test the resource configuration agent, execution pool and version metrics
