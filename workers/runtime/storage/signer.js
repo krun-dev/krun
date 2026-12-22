@@ -67,8 +67,9 @@ function conditions(value, write = false) {
     if (write && key === "etagDoesNotMatch" && value[key] !== "*") {
       throw new TypeError("Unsupported conditional write");
     }
+    const raw = value[key];
     headers[header] =
-      value[key] === "*" || value[key].startsWith('"') ? value[key] : '"' + value[key] + '"';
+      raw === "*" || raw.startsWith('"') || raw.startsWith('W/"') ? raw : '"' + raw + '"';
   }
   for (const [key, header] of [
     ["uploadedBefore", "if-unmodified-since"],
