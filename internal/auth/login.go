@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/krun-dev/krun/internal/audit"
 	"github.com/krun-dev/krun/internal/authorization"
@@ -149,10 +150,21 @@ func personalOrganizationName(user domain.User) string {
 	return user.ID
 }
 
+func truncateUTF8(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end]
+}
+
 func ensurePersonalOrganization(st *domain.State, user domain.User, suffix string) error {
 	name := personalOrganizationName(user)
 	if len(name) > 128 {
-		name = strings.TrimSpace(name[:128])
+		name = strings.TrimSpace(truncateUTF8(name, 128))
 		if name == "" {
 			name = user.ID
 		}
