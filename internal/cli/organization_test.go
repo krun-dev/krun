@@ -54,3 +54,13 @@ func TestOrganizationCommandRejectsUnsafeInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupsMemberRequiresGroupFlag(t *testing.T) {
+	client := Client{Profile: Profile{Organization: "cli-team"}, Out: io.Discard, Err: io.Discard}
+	for _, op := range []string{"add-member", "remove-member"} {
+		err := client.manage(context.Background(), "groups", []string{op, "--org", "cli-team", "--user", "user-a"})
+		if err == nil || !strings.Contains(err.Error(), "--group is required") {
+			t.Fatalf("%s: got %v, want --group is required", op, err)
+		}
+	}
+}

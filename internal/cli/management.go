@@ -219,6 +219,9 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	if strings.Contains(route.path, "{user}") && *user == "" {
 		return errors.New("--user is required")
 	}
+	if strings.Contains(route.path, "{group}") && *group == "" {
+		return errors.New("--group is required")
+	}
 	path := strings.NewReplacer(
 		"{scope}", base,
 		"{account}", cloudflareAccount(*workspace),
