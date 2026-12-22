@@ -76,13 +76,6 @@ var managementResources = map[string]struct {
 		},
 		usage: "use workspace-transfers plan, get, approve or execute",
 	},
-	"oidc-providers": {
-		operations: map[string]managementRoute{
-			"list":             {http.MethodGet, "/api/v1/system/oidc-providers"},
-			"update-directory": {http.MethodPut, "/api/v1/system/oidc-providers/{id}/directory-sync"},
-		},
-		usage: "use oidc-providers list or update-directory",
-	},
 	"directory-mappings": {
 		operations: map[string]managementRoute{
 			"bind":  {http.MethodPut, "/api/v1/system/directory-mappings"},
@@ -257,7 +250,7 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		input = map[string]any{"name": *name, "expires_in": int(lifetime.Seconds())}
 	case "workspace-keys create", "workspace-keys update", "workspace-keys rotate", "workspace-keys replace-policy",
 		"personal-keys update", "personal-keys rotate", "workspace-transfers plan", "workspace-transfers approve",
-		"workspace-transfers execute", "directory-mappings bind", "directory-mappings batch", "oidc-providers update-directory":
+		"workspace-transfers execute", "directory-mappings bind", "directory-mappings batch":
 		if *file == "" {
 			return errors.New("--file is required")
 		}

@@ -112,6 +112,10 @@ func TestObjectBrowserAuthorizationAndControlOnly(t *testing.T) {
 	if cf.Code != 200 || !strings.Contains(cf.Body.String(), `"result_info":`) || !strings.Contains(cf.Body.String(), `"last_modified":`) || strings.Contains(cf.Body.String(), prefix) {
 		t.Fatal("Cloudflare object-list envelope failed", cf.Code, cf.Body.String())
 	}
+	summary := request(s, "GET", base+"?summary=true&limit=200", "krun_cli_admin", "")
+	if summary.Code != 200 || !strings.Contains(summary.Body.String(), `"bytes":5`) || strings.Contains(summary.Body.String(), "hello.txt") {
+		t.Fatal("unexpected bucket summary", summary.Body.String())
+	}
 	before := requests.Load()
 	grant := request(s, "POST", base+"/access", "krun_cli_admin", `{"key":"hello.txt","operation":"upload","size":5,"http_metadata":{"contentType":"text/plain"}}`)
 	var access domain.BucketObjectAccess

@@ -340,7 +340,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return c.system(ctx, rest)
 	case "org":
 		return c.organization(ctx, rest)
-	case "members", "groups", "roles", "keys", "models", "workspace", "workspace-workers", "personal-keys", "workspace-keys", "workspace-transfers", "directory-mappings", "oidc-providers":
+	case "members", "groups", "roles", "keys", "models", "workspace", "workspace-workers", "personal-keys", "workspace-keys", "workspace-transfers", "directory-mappings":
 		return c.manage(ctx, command, rest)
 	case "build":
 		return c.build(ctx, rest)
@@ -357,12 +357,15 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 			return errors.New("--action, --kind and --id required")
 		}
 		return c.call(ctx, "POST", "/api/v1/authz/check", map[string]string{"action": *action, "resource_kind": *kind, "resource_id": *id, "environment": *environment})
+	case "platform":
+		return c.platform(ctx, rest)
 	case "audit":
 		f := flags("audit", errOut)
 		org := c.orgFlag(f)
 		system := f.Bool("system", false, "Query system audit instead of organization audit")
 		limit := f.Int("limit", 50, "Audit page size (1–500)")
 		cursor := f.String("cursor", "", "Cursor returned by the previous audit page")
+		filters := auditFlags(f)
 		if e = f.Parse(rest); e != nil {
 			return e
 		}
@@ -384,6 +387,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		query := url.Values{"limit": {strconv.Itoa(*limit)}}
 		if *cursor != "" {
 			query.Set("cursor", *cursor)
+		}
+		for key, v := range filters {
+			if *v != "" {
+				query.Set(key, *v)
+			}
 		}
 		return c.call(ctx, "GET", base+"/audit?"+query.Encode(), nil)
 	case "api":
@@ -561,7 +569,6 @@ Organizations and access
   krun workspace-keys list | create | get | update | rotate | replace-policy | revoke --org ID --workspace ID
   krun workspace-transfers plan | get | approve | execute
   krun directory-mappings list | bind | batch
-  krun oidc-providers list | update-directory --id PROVIDER --file FILE
   krun keys list --org ID
   krun keys create --org ID --name NAME --policy FILE [--expires 24h|never]
   krun keys show | revoke --id ID
@@ -572,7 +579,11 @@ Organizations and access
 Diagnostics
   krun system pool-manifests POOL_ID
   krun check --action ACTION --kind KIND --id ID [--env global]
-  krun audit [--org ID | --system] [--limit 50] [--cursor CURSOR]
+  krun platform workers | buckets | api-keys [--q TEXT] [--after ID]
+  krun platform bucket-usage --org ID [--workspace ID] --id BUCKET_ID [--after CURSOR]
+  krun platform overview | info | search | people | spaces | domains | hyperdrive | activity | instances | cleanup | risks | usage | providers | transfers [--q TEXT] [--status STATE] [--month YYYY-MM] [--limit N] [--after OFFSET] [--category build|release] [--from RFC3339]
+  krun platform limits --org ID --file FILE | diagnose --file FILE | user --id ID --file FILE
+  krun audit [--org ID | --system] [--limit 50] [--cursor CURSOR] [--actor ID] [--action NAME] [--resource ID] [--organization ID] [--request_id ID] [--decision allow|deny] [--from TIME] [--to TIME] [--sensitive true]
   krun api --method METHOD --path /api/v1/... [--file FILE]
 
 Global options: --endpoint URL, --profile NAME|PATH, --no-update-check

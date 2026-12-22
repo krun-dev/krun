@@ -70,6 +70,14 @@ func writeWorkspaceTransfers(ctx context.Context, tx ormTransaction, before, aft
 			continue
 		}
 		if t.Status == "succeeded" {
+			// writeWorkspaces already changed the owner inside this transaction.
+			// Count moved storage once under the new organization. Worker rows
+			// move later and check their admission separately.
+			for _, dimension := range []string{"buckets", "artifact_bytes"} {
+				if err := checkCapacity(ctx, tx, t.TargetOrgID, dimension, 0); err != nil {
+					return err
+				}
+			}
 			// The Workspace CAS above holds the same row that new Worker
 			// writes lock. Previously published releases stay in service.
 			blockers, err := workspaceRuntimeBlockers(ctx, tx, t.WorkspaceID)

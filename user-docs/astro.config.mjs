@@ -80,7 +80,7 @@ export default defineConfig({
         Footer: "./src/components/Footer.astro",
       },
       sidebar: [
-        { label: "开始使用", items: ["index", "guides/concepts", "guides/organizations"] },
+        { label: "开始使用", items: ["index", "guides/concepts", "guides/organizations", "guides/platform-admin"] },
         {
           label: "组件",
           items: [

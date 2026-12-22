@@ -522,7 +522,7 @@ test("system administration works before any organization exists", async ({ page
   await fixture(page, { orgs: [], systemAdmin: true });
   await page.goto(origin + "/");
   await page.getByRole("button", { name: "平台管理", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "组织目录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "平台概览" })).toBeVisible();
   await page.locator("aside nav").getByRole("button", { name: "系统用户", exact: true }).click();
   await expect(page.getByRole("heading", { name: "系统用户" })).toBeVisible();
   await page.locator("aside nav").getByRole("button", { name: "全平台审计", exact: true }).click();
@@ -689,7 +689,7 @@ test("selecting the current organization exits platform management on mobile", a
   await fixture(page, { systemAdmin: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin + "/?workspace=org-a&view=system");
-  await expect(page.getByRole("heading", { name: "组织目录" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "平台概览" })).toBeVisible();
   await page.getByRole("button", { name: "打开导航", exact: true }).click();
   await page.getByRole("button", { name: "切换组织: org-a", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "org-a" }).click();
@@ -1488,4 +1488,289 @@ test("a new user arriving through a resource link can create an organization fir
     await expect(page.getByRole("button", { name: "创建组织", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "创建工作空间" })).toHaveCount(0);
   }
+});
+
+async function platformFixture(page) {
+  await fixture(page, {
+    systemAdmin: true,
+    orgs: [organization("org-a"), organization("org-b")],
+    actions: { "org-a": admin, "org-b": admin },
+    workspaces: [
+      {
+        workspace_id: "ws-b",
+        organization_id: "org-b",
+        organization_name: "org-b",
+        name: "Team B",
+      },
+      {
+        workspace_id: "ws-a",
+        organization_id: "org-a",
+        organization_name: "org-a",
+        name: "Team A",
+      },
+    ],
+    workspaceActions: { "ws-a": admin, "ws-b": admin },
+  });
+  const counts = {
+    orgs: 8,
+    users: 127,
+    spaces: 29,
+    workers: 86,
+    buckets: 32,
+    domains: 54,
+    hyperdrive: 11,
+    builds: 68,
+    releases: 42,
+    available: 40,
+    failed: 2,
+    denied: 3,
+    queued: 4,
+    retries: 0,
+    risks: 5,
+  };
+  const items = {
+    people: [
+      {
+        id: "user-demo",
+        name: "林明",
+        email: "lin@example.com",
+        source: "OIDC",
+        status: "active",
+        organizations: "数据平台",
+        workspaces: "数据服务 · developer",
+        roles: "member @ org-a",
+        keys: 3,
+      },
+    ],
+    usage: [
+      {
+        id: "org-a",
+        name: "数据平台",
+        workers: 25,
+        buckets: 9,
+        builds: 41,
+        active_builds: 2,
+        artifact_bytes: 123000,
+        seconds: 615,
+        worker_limit: 50,
+        bucket_limit: 10,
+        build_limit: 4,
+        byte_limit: 0,
+        revision: 3,
+      },
+    ],
+    activity: [
+      {
+        id: "build-example",
+        kind: "build",
+        state: "failed",
+        worker: "metrics-service",
+        worker_id: "worker-example",
+        created_at: "2026-12-21T02:40:00Z",
+        organization_name: "数据平台",
+        env_name: "production",
+        seconds: 53,
+        wait_seconds: 2,
+      },
+    ],
+  };
+  await page.route("**/api/v1/system/reports/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1);
+    return route.fulfill({
+      json:
+        name === "overview"
+          ? { counts, time: "2026-12-21T03:00:00Z", grafana: {} }
+          : { items: items[name] || [] },
+    });
+  });
+}
+
+async function markPlatform(page, name, controls) {
+  if (!process.env.KRUN_ADMIN_SCREENSHOTS) return;
+  for (const [index, control] of controls.entries()) {
+    await control.evaluate((element, number) => {
+      const rect = element.getBoundingClientRect();
+      const box = document.createElement("div");
+      box.className = "platform-annotation";
+      box.style.cssText =
+        "position:fixed;border:2px solid #d14b20;border-radius:9px;z-index:9999;pointer-events:none;left:" +
+        (rect.left - 3) +
+        "px;top:" +
+        (rect.top - 3) +
+        "px;width:" +
+        (rect.width + 6) +
+        "px;height:" +
+        (rect.height + 6) +
+        "px";
+      box.innerHTML =
+        '<b style="position:absolute;right:-7px;top:-10px;width:22px;height:22px;color:white;background:#b63714;text-align:center;border-radius:50%;font:600 13px/22px system-ui">' +
+        number +
+        "</b>";
+      document.body.append(box);
+    }, index + 1);
+  }
+  await page.screenshot({ path: resolve(process.env.KRUN_ADMIN_SCREENSHOTS, name + ".png") });
+  await page
+    .locator(".platform-annotation")
+    .evaluateAll((nodes) => nodes.forEach((n) => n.remove()));
+}
+
+test("platform overview filters activity and preserves the system view", async ({ page }) => {
+  await platformFixture(page);
+  await page.goto(origin + "/?view=system&page=dashboard");
+  const failed = page.getByRole("link", { name: /构建失败/ });
+  await expect(failed).toBeVisible();
+  await markPlatform(page, "platform-overview", [
+    page.locator("aside").getByText("全局搜索"),
+    failed,
+    page.getByRole("button", { name: "资源池与探测" }),
+  ]);
+  const query = page.waitForRequest((r) => r.url().includes("/reports/activity?"));
+  await failed.click();
+  const params = new URL((await query).url()).searchParams;
+  expect(params.get("status")).toBe("failed");
+  expect(params.get("category")).toBe("build");
+  expect(params.get("from")).toBe("2026-12-20T03:00:00.000Z");
+  await expect(page.getByText("metrics-service")).toBeVisible();
+  await expect(page).toHaveURL(/view=system/);
+});
+
+test("platform user disable requires confirmation and quotas use the displayed revision", async ({
+  page,
+}) => {
+  await platformFixture(page);
+  const writes = [];
+  await page.route("**/api/v1/system/users/user-demo", (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.route("**/api/v1/system/limits/org-a", (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(origin + "/?view=system&page=users");
+  await page.getByText("林明").click();
+  await markPlatform(page, "platform-user", [
+    page.getByRole("button", { name: "停用" }),
+    page.getByRole("link", { name: "权限诊断" }),
+  ]);
+  await page.getByRole("button", { name: "停用" }).click();
+  expect(writes).toEqual([]);
+  await page.getByRole("dialog", { name: "停用" }).getByRole("button", { name: "停用" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  await page.goto(origin + "/?view=system&page=usage");
+  await page.getByRole("button", { name: "设置配额" }).click();
+  const dialog = page.getByRole("dialog");
+  await markPlatform(page, "platform-limits", [
+    dialog.getByRole("spinbutton").first(),
+    dialog.getByRole("button", { name: "保存配额" }),
+  ]);
+  await dialog.getByRole("spinbutton").first().fill("60");
+  await dialog.getByRole("button", { name: "保存配额" }).click();
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      { status: "disabled" },
+      { workers: 60, buckets: 10, active_builds: 4, artifact_bytes: 0, revision: 3 },
+    ]);
+});
+
+test("platform workspace bucket returns to the original filtered inventory", async ({ page }) => {
+  await platformFixture(page);
+  const item = {
+    id: "bucket-b",
+    name: "example-b",
+    organization_id: "org-b",
+    organization_name: "org-b",
+    workspace_id: "ws-b",
+    workspace_name: "Team B",
+    enabled: true,
+    revision: 1,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+  const base = "/api/v1/orgs/org-b/workspaces/ws-b/buckets/";
+  await page.route("**/api/v1/system/inventory/buckets?*", (route) =>
+    route.fulfill({ json: { items: [item] } }),
+  );
+  await page.route(
+    (url) => url.pathname.startsWith(base),
+    (route) =>
+      route.fulfill({
+        json: route.request().url().includes("/objects")
+          ? { objects: [], delimited_prefixes: [], truncated: false, delivery_available: false }
+          : item,
+      }),
+  );
+  await page.goto(origin + "/?view=system&page=buckets&workspace=org-a&q=example");
+  await page.getByRole("link", { name: item.name }).click();
+  await expect(page.getByText(/所属工作空间：Team B/)).toBeVisible();
+  await page.getByRole("link", { name: "返回资源列表" }).click();
+  await expect(page.getByRole("heading", { name: "全平台 Bucket" })).toBeVisible();
+  await expect(page.getByRole("search").getByRole("textbox")).toHaveValue("example");
+  await expect(page).toHaveURL(/view=system/);
+});
+
+test("platform short mobile screen supports dark mode, navigation and results", async ({
+  page,
+}) => {
+  await platformFixture(page);
+  await page.addInitScript(() => localStorage.setItem("krun.theme", "dark"));
+  await page.setViewportSize({ width: 390, height: 520 });
+  await page.goto(origin + "/?view=system&page=dashboard");
+  await expect(page.getByRole("link", { name: /构建失败/ })).toBeVisible();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "打开导航" }).click();
+  await page.locator("aside").getByText("用量与配额").click();
+  await page.getByRole("button", { name: "设置配额" }).click();
+  await page.getByRole("button", { name: "保存配额" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "保存配额" })).toBeInViewport();
+});
+
+test("platform role grants always send system scope rather than the selected organization", async ({
+  page,
+}) => {
+  await platformFixture(page);
+  const grants = [];
+  await page.route("**/api/v1/system/role-assignments", (route) => {
+    if (route.request().method() === "POST") grants.push(route.request().postDataJSON());
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto(origin + "/?view=system&page=roles&workspace=org-a");
+  await page.getByRole("button", { name: "授予角色" }).first().click();
+  await page.getByRole("dialog").getByRole("textbox").fill("user-demo");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect.poll(() => grants.length).toBe(1);
+  expect(grants[0]).toMatchObject({
+    scope_kind: "system",
+    scope_id: "system",
+    subject_id: "user-demo",
+    role_id: "system_admin",
+  });
+});
+
+test("platform dashboard loads the configured Grafana views at the selected range", async ({
+  page,
+}) => {
+  await platformFixture(page);
+  await page.route("**/api/v1/system/reports/overview", (route) =>
+    route.fulfill({
+      json: {
+        time: "2026-12-21T00:00:00Z",
+        counts: {},
+        grafana: {
+          usage: "https://grafana.example.com/d/krun-platform-usage",
+          runtime: "https://grafana.example.com/d/krun-workers-runtime",
+        },
+      },
+    }),
+  );
+  await page.route("https://grafana.example.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "Grafana" }),
+  );
+  await page.goto(origin + "/?view=system&page=dashboard");
+  await expect(page.locator("iframe")).toHaveAttribute("src", /krun-platform-usage.*from=now-24h/);
+  await page.getByRole("button", { name: "资源池与探测" }).click();
+  await page.getByRole("combobox", { name: "时间范围" }).selectOption("7d");
+  await expect(page.locator("iframe")).toHaveAttribute("src", /krun-workers-runtime.*from=now-7d/);
 });

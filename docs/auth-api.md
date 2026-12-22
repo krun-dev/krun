@@ -142,6 +142,9 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | GET /orgs/:org | S K | organization.read |
 | GET /orgs/:org/permissions | S K | 当前主体在该组织 global 环境下的实际权限，返回 organization_id/actions/revision；要求 organization.read，无权或不存在统一 404 |
 | PATCH /orgs/:org | S | organization.update；name、allowed_sources |
+| GET /system/reports/{report} | S | system.inventory.read。overview、info、providers、search、people、spaces、transfers、domains、hyperdrive、activity、instances、cleanup、risks、usage。info 和 providers 另需 system.config.read。 |
+| PUT /system/limits/{organization} | S | system.configure。提交 workers、buckets、active_builds、artifact_bytes、revision，0 表示不限制，首次写入 revision 为 0。 |
+| POST /system/diagnose | S | system.role.read。提交 user_id、resource_kind、resource_id、action、environment，模拟该用户的会话权限，操作人记入审计。 |
 | GET /system/users | S K | system.user.read |
 | GET /system/config | S | `system.config.read`，查看当前加载的 Workers 配置摘要和资源池，凭据、内部地址、服务名、标签及选择器原文均不返回。 |
 | GET /system/inventory/{workers,buckets,api-keys} | S | `system.inventory.read`，跨组织查看元数据，含组织归属。支持 `q`、`limit`（默认 100，最大 200）、`after`（取自 `next_after`）；API Key 支持 `status=all\|active\|expired\|revoked`。不返回凭据或哈希，组织详情及对象操作沿用组织授权。 |
@@ -202,7 +205,7 @@ Workers 的构建、发布、回滚与调用接口见 [Workers 后端](workers-b
 
 ## 审计分页与保留期
 
-`GET /api/v1/system/audit?limit=50` 或 `GET /api/v1/orgs/:org/audit?limit=50`。`limit` 为 1–500 的整数；下一页传响应中的 `next_cursor`，例如 `?limit=50&cursor=...`。游标使用 Base64URL 编码的分页参数；所有页都重新检查当前用户与 Key 的 `audit.read` 权限，验证组织 / 系统范围和时间边界。游标本身不授予访问权限。
+`GET /api/v1/system/audit?limit=50` 或 `GET /api/v1/orgs/:org/audit?limit=50`。`limit` 为 1–500 的整数；下一页传响应中的 `next_cursor`，例如 `?limit=50&cursor=...`。列表与 CSV 均可传 actor、action、resource、organization、request_id、decision（allow 或 deny）、sensitive=true、from 和 to（RFC3339）。筛选先于 5,000 条快照上限执行，翻页和导出需同时传入相同筛选条件。游标使用 Base64URL 编码的分页参数；所有页都重新检查当前用户与 Key 的 `audit.read` 权限，验证组织 / 系统范围和时间边界。游标本身不授予访问权限。
 
 响应为 `{items,total,limit,has_more,cursor,next_cursor,as_of,retention_days}`；最后一页 `has_more:false, next_cursor:""`。按 time / id 倒序，首个请求固定 `as_of` 快照；翻页和返回之前的 `cursor` 不受新日志插入影响。刷新时不传 cursor 获取最新快照。`total` 统计该快照中仍处于保留期且属于请求范围的记录；若翻页期间记录跨过 7 天边界，过期记录仍会被删除。超过保留期的游标返回 409 `AUDIT_CURSOR_EXPIRED`，无效、篡改、跨范围游标及非法 limit 返回 400。
 

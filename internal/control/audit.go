@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	auditlog "github.com/krun-dev/krun/internal/audit"
 	"github.com/krun-dev/krun/internal/authorization"
+	"github.com/krun-dev/krun/internal/storage"
 )
 
 type auditCursor = auditlog.Cursor
@@ -47,7 +49,11 @@ func (s *Server) auditList(st *State, p Principal, r *http.Request) (any, int, e
 	if len(query["cursor"]) > 1 {
 		return nil, 0, problem(400, "INVALID_REQUEST", "Use one cursor")
 	}
-	out, err := auditlog.List(r.Context(), s.Store, target, limit, query.Get("cursor"), now())
+	f, err := auditFilter(query)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := auditlog.List(r.Context(), s.Store.FilterAudits(f), target, limit, query.Get("cursor"), now())
 	return out, 200, err
 }
 
@@ -74,6 +80,27 @@ func (s *Server) auditExport(st *State, p Principal, r *http.Request) (any, int,
 		redact = values[0] == "true"
 	}
 
-	data, err := auditlog.ExportCSV(r.Context(), s.Store, target, query.Get("cursor"), now(), redact)
+	f, err := auditFilter(query)
+	if err != nil {
+		return nil, 0, err
+	}
+	data, err := auditlog.ExportCSV(r.Context(), s.Store.FilterAudits(f), target, query.Get("cursor"), now(), redact)
 	return auditCSVResponse(data), http.StatusOK, err
+}
+
+func auditFilter(q url.Values) (storage.AuditFilter, error) {
+	f := storage.AuditFilter{Actor: q.Get("actor"), Resource: q.Get("resource"), Action: q.Get("action"), Organization: q.Get("organization"), RequestID: q.Get("request_id"), Decision: q.Get("decision"), Sensitive: q.Get("sensitive") == "true"}
+	for key, out := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
+		if raw := q.Get(key); raw != "" {
+			v, err := time.Parse(time.RFC3339, raw)
+			if err != nil {
+				return f, problem(400, "INVALID_REQUEST", "Use RFC3339 timestamps")
+			}
+			*out = v
+		}
+	}
+	if (f.Decision != "" && f.Decision != "allow" && f.Decision != "deny") || (!f.To.IsZero() && f.From.After(f.To)) {
+		return f, problem(400, "INVALID_REQUEST", "Invalid audit filter")
+	}
+	return f, nil
 }

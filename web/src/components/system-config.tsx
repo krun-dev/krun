@@ -174,7 +174,11 @@ export default function SystemConfigPage({ refresh }: { refresh: number }) {
           workers={data.workers}
           deployment={data.deployment}
         />
-      ) : null}
+      ) : (
+        <p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
+          {t("未配置 Workers 运行池。")}
+        </p>
+      )}
     </>
   );
 }

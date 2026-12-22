@@ -1,3 +1,4 @@
+import { adminNavigation, type AdminSection } from "@/lib/platform";
 import { LanguageSwitch } from "@/components/language";
 import { OrganizationSwitcher } from "@/components/organization-switcher";
 import { errorMessage, t } from "@/lib/i18n";
@@ -69,11 +70,7 @@ const CheckPage = lazy(() =>
     default: module.CheckPage,
   })),
 );
-const UsersPage = lazy(() =>
-  import("@/components/management").then((module) => ({
-    default: module.UsersPage,
-  })),
-);
+const PlatformPage = lazy(() => import("@/components/platform"));
 const AuditPage = lazy(() =>
   import("@/components/audit").then((module) => ({
     default: module.AuditPage,
@@ -112,16 +109,6 @@ const navigation: {
   { id: "keys", name: "API Keys", icon: KeyRound, group: "个人设置" },
   { id: "git-authorizations", name: "Git 仓库授权", icon: GitBranch, group: "个人设置" },
 ];
-const adminNavigation: { id: Section; name: string }[] = [
-  { id: "orgs", name: "组织目录" },
-  { id: "users", name: "系统用户" },
-  { id: "audit", name: "全平台审计" },
-  { id: "workers", name: "全平台 Workers" },
-  { id: "buckets", name: "全平台 Bucket" },
-  { id: "keys", name: "全平台 API 密钥" },
-  { id: "system-config", name: "系统配置" },
-];
-
 function repositoryCallbackNotice(): string {
   const params = new URLSearchParams(window.location.search);
   if (params.get("repository_status") === "connected") {
@@ -153,6 +140,7 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page");
       const known: Section[] = [
+        ...adminNavigation.map((n) => n.id),
         "overview",
         "workspaces",
         "orgs",
@@ -211,7 +199,6 @@ export default function App() {
   const closeInventoryDetail = useCallback(() => setInventoryDetail(null), []);
   const [permissions, setPermissions] = useState<OrganizationPermissions | null>(null);
   const [permissionsError, setPermissionsError] = useState("");
-  const [orgCatalog, setOrgCatalog] = useState<Organization[]>([]);
   const [orgDialog, setOrgDialog] = useState(false),
     [orgName, setOrgName] = useState(""),
     [saving, setSaving] = useState(false),
@@ -234,7 +221,6 @@ export default function App() {
     const requireLogin = () => {
       setMe(null);
       setOrgs([]);
-      setOrgCatalog([]);
       setOrgsLoaded(false);
       setOrganizationsError("");
       setPermissions(null);
@@ -309,7 +295,7 @@ export default function App() {
       url.searchParams.delete("account");
       url.searchParams.delete("workspace_resource");
       url.searchParams.delete("workspace_filter");
-      url.searchParams.delete("resource");
+      if (!system || section !== "audit") url.searchParams.delete("resource");
       url.searchParams.delete("create_resource");
     }
     if (section !== "workers" && workspaceResource !== "workers") {
@@ -367,7 +353,6 @@ export default function App() {
         if (active) {
           setMe(currentMe);
           setOrgs(data.items);
-          setOrgCatalog(data.items);
           setOrgsLoaded(true);
           setScope(
             (current) =>
@@ -440,7 +425,7 @@ export default function App() {
   useEffect(() => {
     if (!joining && me && permissionsReady && !canOpen(section)) {
       if (!system) setSystemView(false);
-      setSection(system ? "orgs" : "overview");
+      setSection(system ? "dashboard" : "overview");
     }
   }, [
     joining,
@@ -536,7 +521,7 @@ export default function App() {
     const query = params.toString();
     return query ? `/?${query}` : "/";
   }
-  const homeHref = sectionHref(system ? "orgs" : "overview");
+  const homeHref = sectionHref(system ? "dashboard" : "overview");
   async function copyID() {
     try {
       await navigator.clipboard.writeText(me!.user.user_id);
@@ -658,28 +643,62 @@ export default function App() {
               {t("平台管理")}
             </div>
             <nav className="mt-3 grid gap-1">
-              {adminNavigation.map((n) => (
-                <button
-                  key={n.id}
-                  onClick={() => {
-                    closeInventoryDetail();
-                    setSection(n.id);
-                    setMenu(false);
-                  }}
-                  className={cn(
-                    "flex items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] transition",
-                    section === n.id
-                      ? "bg-secondary font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
-                  )}
-                >
-                  <ShieldCheck size={17} />
-                  {t(n.name)}
-                  {section === n.id && (
-                    <span className="ml-auto size-1.5 rounded-full bg-primary" />
-                  )}
-                </button>
-              ))}
+              {Array.from(new Set(adminNavigation.map((n) => n.group))).map((group) => {
+                const links = adminNavigation
+                  .filter((n) => n.group === group)
+                  .map((n) => (
+                    <button
+                      key={n.id}
+                      onClick={() => {
+                        closeInventoryDetail();
+                        const url = new URL(location.href);
+                        for (const key of [
+                          "q",
+                          "status",
+                          "actor",
+                          "resource",
+                          "decision",
+                          "user_id",
+                          "month",
+                          "from",
+                          "category",
+                          "report_after",
+                          "report_size",
+                        ])
+                          url.searchParams.delete(key);
+                        history.replaceState(null, "", url);
+                        setSection(n.id);
+                        setMenu(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-[13px] transition",
+                        section === n.id
+                          ? "bg-secondary font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                      )}
+                    >
+                      <n.icon size={16} />
+                      {t(n.name)}
+                      {section === n.id && (
+                        <span className="ml-auto size-1.5 rounded-full bg-primary" />
+                      )}
+                    </button>
+                  ));
+                return group ? (
+                  <details
+                    key={group}
+                    open
+                    className="mt-2"
+                  >
+                    <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground">
+                      {t(group)}
+                    </summary>
+                    {links}
+                  </details>
+                ) : (
+                  <div key="home">{links}</div>
+                );
+              })}
             </nav>
           </>
         ) : (
@@ -810,20 +829,24 @@ export default function App() {
               </span>
             ) : (
               <ol className="flex min-w-0 items-center gap-3">
-                <li className="hidden shrink-0 text-sm text-muted-foreground sm:block">
-                  <a
-                    href={homeHref}
-                    className="hover:text-foreground hover:underline"
-                  >
-                    {system ? t("平台管理") : t("组织")}
-                  </a>
-                </li>
-                <li
-                  aria-hidden="true"
-                  className="hidden text-muted-foreground/40 sm:block"
-                >
-                  /
-                </li>
+                {!system && (
+                  <>
+                    <li className="hidden shrink-0 text-sm text-muted-foreground sm:block">
+                      <a
+                        href={homeHref}
+                        className="hover:text-foreground hover:underline"
+                      >
+                        {t("组织")}
+                      </a>
+                    </li>
+                    <li
+                      aria-hidden="true"
+                      className="hidden text-muted-foreground/40 sm:block"
+                    >
+                      /
+                    </li>
+                  </>
+                )}
                 <li className="min-w-0 text-sm font-medium">
                   <a
                     href={homeHref}
@@ -864,7 +887,7 @@ export default function App() {
                 closeInventoryDetail();
                 if (workspaceAccount || workspaceFilter) clearWorkspaceSelection();
                 setSystemView((v) => !v);
-                setSection(system ? "workspaces" : "orgs");
+                setSection(system ? "workspaces" : "dashboard");
               }}
             >
               <ShieldCheck size={15} />
@@ -968,6 +991,19 @@ export default function App() {
             />
           ) : orgs.length === 0 && !system ? (
             noOrganization
+          ) : system &&
+            !["system-config", "groups", "roles", "keys", "workers", "buckets", "audit"].includes(
+              section,
+            ) ? (
+            <PlatformPage
+              key={section}
+              section={section as AdminSection}
+              orgs={orgs}
+              onSelect={selectOrganization}
+              refresh={refresh}
+              reload={reload}
+              notify={notify}
+            />
           ) : section === "overview" ? (
             <>
               <PageHeader
@@ -1053,19 +1089,8 @@ export default function App() {
                 </Card>
               </div>
             </>
-          ) : section === "orgs" ? (
-            <OrgCatalogPage
-              orgs={orgCatalog}
-              onSelect={selectOrganization}
-            />
           ) : section === "system-config" ? (
             <SystemConfigPage refresh={refresh} />
-          ) : section === "users" ? (
-            <UsersPage
-              notify={notify}
-              refresh={refresh}
-              reload={reload}
-            />
           ) : !scope && !system ? (
             noOrganization
           ) : ["members", "groups", "roles"].includes(section) ? (
@@ -1073,7 +1098,7 @@ export default function App() {
               key={scope + section}
               section={section as "members" | "groups" | "roles"}
               base={base}
-              scope={scope}
+              scope={system ? "system" : scope}
               system={system}
               canInvite={
                 !system &&
@@ -1284,47 +1309,6 @@ function NoOrganization({
           {t("创建后你会自动成为该组织的管理员。")}
         </p>
       ) : null}
-    </section>
-  );
-}
-
-function OrgCatalogPage({
-  orgs,
-  onSelect,
-}: {
-  orgs: Organization[];
-  onSelect: (id: string) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <section className="grid gap-4">
-      <h1 className="text-xl font-semibold">{t("组织目录")}</h1>
-      {orgs.length === 0 ? (
-        <Empty title={t("暂无组织")} />
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {orgs.map((o) => (
-            <button
-              key={o.id}
-              onClick={() => onSelect(o.id)}
-              className="rounded-lg border bg-card p-4 text-left hover:border-primary/40"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <strong className="truncate">{o.name}</strong>
-                <Building2
-                  size={16}
-                  className="shrink-0 text-muted-foreground"
-                />
-              </div>
-              {o.short_name && (
-                <code className="mt-2 block break-all text-[11px] text-muted-foreground">
-                  {o.short_name}
-                </code>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

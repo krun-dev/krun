@@ -131,11 +131,24 @@ export default function WorkspaceResourcesPage({
   const selected = catalog.data?.items.find(
     (entry) => entry.workspace_id === (id || creating ? account : filter),
   );
-  const listHref = workspaceHref(
-    organizationReference,
-    resource.id,
-    filter ? { workspace_filter: filter } : {},
-  );
+  const listHref =
+    id &&
+    params.get("return_inventory") === resource.id &&
+    ["workers", "buckets"].includes(resource.id)
+      ? "/?" +
+        new URLSearchParams({
+          view: "system",
+          page: resource.id,
+          workspace: organizationReference,
+          q: params.get("return_q") || "",
+          report_size: params.get("return_size") || "20",
+          report_after: params.get("return_after") || "",
+        })
+      : workspaceHref(
+          organizationReference,
+          resource.id,
+          filter ? { workspace_filter: filter } : {},
+        );
 
   const externalWorkspaceID =
     organizationID && selected && selected.organization_id !== organizationID

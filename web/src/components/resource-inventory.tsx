@@ -1,7 +1,11 @@
+import { useState } from "react";
+import { api, type Organization } from "@/lib/api";
+import { errorMessage, t } from "@/lib/i18n";
+import { Button } from "./ui/button";
 import { useTranslation } from "react-i18next";
-import { t } from "@/lib/i18n";
+
 import { useCollectionPage } from "@/lib/collection-page";
-import type { Organization } from "@/lib/api";
+
 import { Badge } from "@/components/ui/badge";
 import { CollectionPagination, CollectionToolbar } from "./collection-controls";
 import { Empty, Loading, PageHeader } from "./common";
@@ -15,6 +19,9 @@ type InventoryResource = {
   workspace_id?: string;
   workspace_name?: string;
   enabled?: boolean;
+  pool?: string;
+  version?: string;
+  bindings?: string;
 };
 
 export default function ResourceInventoryPage({
@@ -67,6 +74,10 @@ export default function ResourceInventoryPage({
                   ? new URLSearchParams({
                       page: "workspaces",
                       account: row.workspace_id,
+                      return_inventory: section,
+                      return_q: page.search,
+                      return_size: String(page.pageSize),
+                      return_after: page.after,
                       workspace_resource: section,
                       resource: row.id,
                     })
@@ -108,20 +119,103 @@ export default function ResourceInventoryPage({
                 </span>
               ),
             },
+            {
+              title: t(workers ? "应用域名" : "绑定 Worker"),
+              render: (row) => (
+                <span
+                  className="block max-w-48 truncate"
+                  title={row.bindings}
+                >
+                  {row.bindings || "—"}
+                </span>
+              ),
+            },
+            ...(workers
+              ? [
+                  { title: t("资源池"), render: (row: InventoryResource) => row.pool || "—" },
+                  { title: t("生产版本"), render: (row: InventoryResource) => row.version || "—" },
+                ]
+              : []),
             ...(!workers
               ? [
                   {
-                    title: t("状态"),
-                    render: (row: InventoryResource) => (
-                      <Badge variant="outline">{t(row.enabled ? "已启用" : "已停用")}</Badge>
-                    ),
+                    title: t("对象用量"),
+                    render: (row: InventoryResource) => <BucketUsage row={row} />,
                   },
                 ]
               : []),
+            {
+              title: t("状态"),
+              render: (row: InventoryResource) => (
+                <Badge variant="outline">
+                  {row.enabled == null ? "—" : t(row.enabled ? "已启用" : "已停用")}
+                </Badge>
+              ),
+            },
           ]}
         />
       )}
       <CollectionPagination page={page} />
     </>
+  );
+}
+
+function BucketUsage({ row }: { row: InventoryResource }) {
+  const [usage, setUsage] = useState<{
+    objects: number;
+    bytes: number;
+    cursor: string;
+    truncated: boolean;
+  }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const account = row.workspace_id ? "/workspaces/" + encodeURIComponent(row.workspace_id) : "";
+  const path =
+    "/api/v1/orgs/" +
+    encodeURIComponent(row.organization_id) +
+    account +
+    "/buckets/" +
+    encodeURIComponent(row.id) +
+    "/objects";
+  async function scan() {
+    setBusy(true);
+    setError("");
+    const prev = usage?.truncated ? usage : undefined;
+    try {
+      const next = await api<NonNullable<typeof usage>>(
+        path +
+          "?" +
+          new URLSearchParams({ summary: "true", limit: "200", cursor: prev?.cursor || "" }),
+      );
+      setUsage({
+        ...next,
+        objects: next.objects + (prev?.objects || 0),
+        bytes: next.bytes + (prev?.bytes || 0),
+      });
+    } catch (e) {
+      setError(errorMessage(e));
+      setUsage(undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="grid gap-1 text-xs">
+      {usage && (
+        <span>
+          {usage.objects.toLocaleString()} {t("对象")} · {usage.bytes.toLocaleString()} B
+          {usage.truncated ? " +" : ""}
+        </span>
+      )}
+      {error && <span className="max-w-48 whitespace-normal text-destructive">{error}</span>}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || row.enabled === false}
+        onClick={scan}
+      >
+        {t(usage?.truncated ? "继续统计" : "统计用量")}
+      </Button>
+    </div>
   );
 }

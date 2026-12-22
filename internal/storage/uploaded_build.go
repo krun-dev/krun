@@ -16,6 +16,9 @@ func (s *Store) StartUploadedBuild(ctx context.Context, b domain.WorkerBuild, ac
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := checkCapacity(ctx, tx, b.Organization, "active_builds", 1); err != nil {
+		return err
+	}
 	if err = guardWorkspaceWrite(ctx, tx); err != nil {
 		return err
 	}

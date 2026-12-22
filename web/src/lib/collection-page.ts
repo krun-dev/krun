@@ -11,16 +11,25 @@ export function useCollectionPage<T>(
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState("");
-  const [pageSize, setPageSize] = useState(20);
-  const [cursors, setCursors] = useState([""]);
+  const initial = endpoint.startsWith("/api/v1/system/")
+    ? new URLSearchParams(location.search)
+    : new URLSearchParams();
+  const [search, setSearch] = useState(initial.get("q") || "");
+  const [pageSize, setPageSize] = useState(
+    [20, 50, 100].includes(Number(initial.get("report_size")))
+      ? Number(initial.get("report_size"))
+      : 20,
+  );
+  const [cursors, setCursors] = useState(
+    initial.get("report_after") ? ["", initial.get("report_after")!] : [""],
+  );
   const [nextAfter, setNextAfter] = useState("");
   const after = cursors.at(-1) || "";
 
   useEffect(() => {
     setItems(null);
-    setSearch("");
-    setCursors([""]);
+    setSearch(initial.get("q") || "");
+    setCursors(initial.get("report_after") ? ["", initial.get("report_after")!] : [""]);
     setNextAfter("");
   }, [endpoint]);
 
@@ -67,6 +76,7 @@ export function useCollectionPage<T>(
     loading,
     search,
     pageSize,
+    after,
     pageNumber: cursors.length,
     hasPrevious: cursors.length > 1,
     hasNext: Boolean(nextAfter),

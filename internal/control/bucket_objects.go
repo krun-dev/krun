@@ -56,6 +56,10 @@ func (s *Server) workerObjects(st *State, p Principal, r *http.Request) (any, in
 		Limit:     100,
 		Delimiter: "/",
 	}
+	summary := !byName && r.Method == http.MethodGet && r.URL.Query().Get("summary") == "true"
+	if summary {
+		list.Delimiter = ""
+	}
 	limitName := "limit"
 	if byName {
 		limitName = "per_page"
@@ -88,6 +92,13 @@ func (s *Server) workerObjects(st *State, p Principal, r *http.Request) (any, in
 			return nil, 0, domain.NotFound()
 		default:
 			out, err := s.bucketObjects.List(ctx, bucket, list)
+			if summary && err == nil {
+				var bytes int64
+				for _, obj := range out.Objects {
+					bytes += obj.Size
+				}
+				return map[string]any{"objects": len(out.Objects), "bytes": bytes, "cursor": out.Cursor, "truncated": out.Truncated}, 200, nil
+			}
 			return out, 200, err
 		}
 	}}, 200, nil

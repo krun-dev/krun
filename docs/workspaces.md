@@ -48,20 +48,9 @@ Workspace 管理员可以打开「工作空间」，选中一个 Workspace，展
 
 ## OIDC 目录
 
-平台管理员可在 **平台管理 → 系统配置 → OIDC 目录同步** 编辑各 Provider 的用户标识和目录设置。
+平台管理员在 **平台管理 → 身份目录** 查看登录来源、标识字段和目录命名空间。来源配置只从主 YAML 加载，修改配置后重新部署。可通过 `krun platform providers` 查看生效摘要，使用 `krun directory-mappings list` 检查映射。
 
-「唯一用户标识字段」可填写 `preferred_username` 等经过验证的 ID Token 字段，对应 YAML 的 `user_id_claim`。配置后，krun 在同一身份来源内校验该值唯一，并在系统用户页显示它。账号仍凭 OIDC `sub` 绑定到原本的本地 ID，用户名变更后权限随原账号保留。留空时使用 `sub`。
-
-![① 登录时同步组织，② 配置组织字段，③ 设置组织自动加入](images/oidc-directory-settings.png)
-
-在对应 Provider 中打开「登录时同步组织」，填入组织的稳定 ID 和显示名称字段，按需打开自动创建、自动加入，再保存。一般由组织管理员创建 Workspace 并分配成员。若身份目录也管理团队，可通过 CLI 或 YAML 额外配置 Workspace 映射。保存的配置优先于 YAML 中该 Provider 的 `organization_sync`，从下一次登录开始使用。关闭目录同步后，先前的目录成员资格按原有效期到期。已有的手工邀请和授权继续独立管理。
-
-当字段只能从 UserInfo 取得、需要调整目录授权的有效期，或要求同步成功后才允许登录时，可通过 CLI 配置。先查看当前配置和 revision，再使用 JSON 或 YAML 文件保存。文件用 Provider 返回的 `directory_sync` 对象作为模板，保留读取到的 revision。
-
-```sh
-krun oidc-providers list
-krun oidc-providers update-directory --id company --file directory-settings.yaml
-```
+`user_id_claim` 可填写 `preferred_username` 等经过验证的 ID Token 字段。账号仍凭 OIDC `sub` 绑定到本地 ID，用户名变更后权限随原账号保留。留空时使用 `sub`。
 
 每个 OIDC Provider 都可以单独配置 `organization_sync`，并从验证后的 ID Token 或 UserInfo 读取该公司的字段。省略这段配置时，只使用该 Provider 登录。完整配置见 [OIDC 配置样例](../config/example.yaml)。
 

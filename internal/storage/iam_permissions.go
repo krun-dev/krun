@@ -55,6 +55,11 @@ func writeResources(ctx context.Context, tx ormTransaction, before, after map[st
 		if resource.Workspace != "" {
 			row.WorkspaceID = &resource.Workspace
 		}
+		if resource.Kind == "worker" && (!existed || previous.Organization != resource.Organization) {
+			if err := checkCapacity(ctx, tx, resource.Organization, "workers", 1); err != nil {
+				return err
+			}
+		}
 		if !existed {
 			if resource.Kind == "worker" && resource.Locator != "" {
 				if err := claimWorkerAddress(ctx, tx, resource.Locator, "worker", resource.ID); err != nil {
