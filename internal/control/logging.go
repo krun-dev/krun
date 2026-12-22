@@ -2,7 +2,6 @@ package control
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -12,24 +11,20 @@ import (
 	"time"
 )
 
-type requestLogContextKey struct{}
-
-type requestLogMeta struct {
-	errorCode string
-}
-
-func withRequestLogMeta(r *http.Request) (*http.Request, *requestLogMeta) {
-	meta := &requestLogMeta{}
-	ctx := context.WithValue(r.Context(), requestLogContextKey{}, meta)
-	return r.WithContext(ctx), meta
-}
-
-func recordRequestErrorCode(r *http.Request, code string) {
-	if r == nil || code == "" {
+func recordRequestErrorCode(w http.ResponseWriter, code string) {
+	if w == nil || code == "" {
 		return
 	}
-	if meta, ok := r.Context().Value(requestLogContextKey{}).(*requestLogMeta); ok && meta != nil {
-		meta.errorCode = code
+	for current := w; current != nil; {
+		if rec, ok := current.(*requestLogWriter); ok {
+			rec.errorCode = code
+			return
+		}
+		unwrapper, ok := current.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		current = unwrapper.Unwrap()
 	}
 }
 
@@ -38,6 +33,7 @@ type requestLogWriter struct {
 	status      int
 	bytes       int
 	wroteHeader bool
+	errorCode   string
 }
 
 func (w *requestLogWriter) WriteHeader(code int) {
@@ -83,7 +79,6 @@ func (s *Server) serveWithLogging(
 	next func(http.ResponseWriter, *http.Request),
 ) {
 	started := time.Now()
-	req, meta := withRequestLogMeta(r)
 	rec := &requestLogWriter{ResponseWriter: w, status: http.StatusOK}
 
 	defer func() {
@@ -91,36 +86,36 @@ func (s *Server) serveWithLogging(
 			slog.Error(
 				"http panic",
 				"listener", listener,
-				"request_id", req.Header.Get("X-Krun-Request-ID"),
-				"method", req.Method,
-				"path", req.URL.Path,
+				"request_id", r.Header.Get("X-Krun-Request-ID"),
+				"method", r.Method,
+				"path", r.URL.Path,
 				"panic", recovered,
 				"stack", string(debug.Stack()),
 			)
 			if !rec.wroteHeader {
-				s.writeError(rec, req, problem(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error"))
+				s.writeError(rec, r, problem(http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error"))
 			}
 		}
 
 		durationMS := time.Since(started).Milliseconds()
 		attrs := []any{
 			"listener", listener,
-			"request_id", req.Header.Get("X-Krun-Request-ID"),
-			"method", req.Method,
-			"path", req.URL.Path,
+			"request_id", r.Header.Get("X-Krun-Request-ID"),
+			"method", r.Method,
+			"path", r.URL.Path,
 			"status", rec.status,
 			"duration_ms", durationMS,
 			"bytes", rec.bytes,
 		}
-		if meta.errorCode != "" {
-			attrs = append(attrs, "error_code", meta.errorCode)
+		if rec.errorCode != "" {
+			attrs = append(attrs, "error_code", rec.errorCode)
 		}
 
-		level := requestLogLevel(req.URL.Path, rec.status)
-		slog.Log(req.Context(), level, "http request", attrs...)
+		level := requestLogLevel(r.URL.Path, rec.status)
+		slog.Log(r.Context(), level, "http request", attrs...)
 	}()
 
-	next(rec, req)
+	next(rec, r)
 }
 
 func requestLogLevel(path string, status int) slog.Level {

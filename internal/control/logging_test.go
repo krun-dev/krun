@@ -56,7 +56,7 @@ func TestServeWithLoggingRecordsAPIRequestAndErrorCode(t *testing.T) {
 	srv.mux.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	srv.internalMux.HandleFunc("GET /api/internal/workers/ping", func(w http.ResponseWriter, r *http.Request) {
+	srv.internalMux.HandleFunc("GET /api/internal/workers/{worker}/ping", func(w http.ResponseWriter, r *http.Request) {
 		srv.json(w, http.StatusOK, map[string]string{"ok": "true"})
 	})
 
@@ -95,15 +95,18 @@ func TestServeWithLoggingRecordsAPIRequestAndErrorCode(t *testing.T) {
 		t.Fatalf("expected 200 on healthz, got %d", rec.Code)
 	}
 
-	// 5. Internal listener sets X-Request-ID and logs listener=internal
+	// 5. Internal listener sets X-Request-ID, preserves PathValue on caller's request, and logs listener=internal
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/internal/workers/ping", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/internal/workers/svc-a/ping", nil)
 	srv.serveInternal(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on internal ping, got %d", rec.Code)
 	}
 	if rec.Header().Get("X-Request-ID") == "" {
 		t.Fatal("expected X-Request-ID on internal listener")
+	}
+	if req.PathValue("worker") != "svc-a" {
+		t.Fatalf("expected PathValue(worker)=svc-a on original request, got %q", req.PathValue("worker"))
 	}
 
 	records := decodeLogLines(t, buf)
@@ -128,7 +131,7 @@ func TestServeWithLoggingRecordsAPIRequestAndErrorCode(t *testing.T) {
 			sawPanic = true
 		case msg == "http request" && path == "/api/healthz" && level == "DEBUG":
 			sawHealthzDebug = true
-		case msg == "http request" && path == "/api/internal/workers/ping" && level == "INFO" && listener == "internal":
+		case msg == "http request" && path == "/api/internal/workers/svc-a/ping" && level == "INFO" && listener == "internal":
 			sawInternal = true
 		}
 	}
