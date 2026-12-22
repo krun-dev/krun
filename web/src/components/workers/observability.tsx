@@ -282,8 +282,12 @@ function DashboardFrame({
 
   useEffect(() => {
     const controller = new AbortController();
+    setError("");
+    setDashboard(null);
     api<{ dashboard_url?: string }>(base + "/" + section, "GET", undefined, controller.signal)
-      .then(setDashboard)
+      .then((value) => {
+        if (!controller.signal.aborted) setDashboard(value);
+      })
       .catch((reason) => {
         if (!controller.signal.aborted) setError(errorMessage(reason));
       });
@@ -327,7 +331,19 @@ function DashboardFrame({
     );
   }
 
-  const url = new URL(dashboard.dashboard_url);
+  let url: URL;
+  try {
+    url = new URL(dashboard.dashboard_url);
+  } catch {
+    return (
+      <p
+        role="alert"
+        className="text-sm text-destructive"
+      >
+        {t("看板地址无效。")}
+      </p>
+    );
+  }
   url.searchParams.set("var-environment", environment);
   if (section === "logs" && level) url.searchParams.set("var-level", level);
   url.searchParams.set("theme", theme);

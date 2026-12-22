@@ -269,7 +269,10 @@ export default function HyperdrivePage({
                   type="button"
                   variant="outline"
                   disabled={busy}
-                  onClick={() => open(null)}
+                  onClick={() => {
+                    open(null);
+                    if (action?.type === "create") creation?.close();
+                  }}
                 >
                   {t("取消")}
                 </Button>
