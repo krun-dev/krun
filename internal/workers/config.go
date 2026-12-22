@@ -91,7 +91,7 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 				// not start handling this path just because a Worker was deleted.
 				target = domain.EdgeConfigRoute{Worker: rule.Worker, Pool: pool.ID, Environment: appconfig.WorkerBaseline}
 			}
-			if rule.PreviewsEnabled && target.Enabled && target.Environment == appconfig.WorkerBaseline {
+			if config.CustomDomainPreviewsEnabled() && rule.PreviewsEnabled && target.Enabled && target.Environment == appconfig.WorkerBaseline {
 				previewDomains[rule.Worker] = append(previewDomains[rule.Worker], customPreviewDomain{hostname.Host, suffix.Access == "public"})
 			}
 			if rule.CustomDomain && rule.PreviewsEnabled && !rule.Enabled {
@@ -111,11 +111,11 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 		base := managedTargets[id]
 		for name := range worker.Environments {
 			for _, binding := range domains {
-				host := customPreviewHost(binding.host, name, "")
+				host := customPreviewHost(config, binding.host, name, "")
 				if host == "" {
 					continue
 				}
-				out = append(out, domain.RuntimeRouteBinding{EdgeConfigRoute: domain.EdgeConfigRoute{
+				out = append(out, domain.RuntimeRouteBinding{FlatPreviewClaim: flatPreviewClaim(config, host), EdgeConfigRoute: domain.EdgeConfigRoute{
 					Worker: id, Host: host, Path: "/", Enabled: true,
 					Pool: base.Pool, Environment: name, ScriptName: base.ScriptName, Public: binding.public,
 				}})
@@ -162,10 +162,10 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 			out = append(out, domain.RuntimeRouteBinding{EdgeConfigRoute: route, Fixed: true})
 		}
 		for _, binding := range previewDomains[worker.Worker] {
-			if host := customPreviewHost(binding.host, deployment.Environment, deployment.ID); host != "" {
+			if host := customPreviewHost(config, binding.host, deployment.Environment, deployment.ID); host != "" {
 				route.Host = host
 				route.Public = binding.public
-				out = append(out, domain.RuntimeRouteBinding{EdgeConfigRoute: route, Fixed: true})
+				out = append(out, domain.RuntimeRouteBinding{EdgeConfigRoute: route, Fixed: true, FlatPreviewClaim: flatPreviewClaim(config, host)})
 			}
 		}
 	}

@@ -41,6 +41,7 @@ type Bindings = {
   suffixes: Suffix[];
   can_manage: boolean;
   can_read_catalog: boolean;
+  custom_domain_preview_mode?: "subdomain" | "flat" | "disabled";
   application_hosts: ApplicationHost[];
 };
 
@@ -168,6 +169,7 @@ export function WorkerHostnameBindings({
           path={path}
           item={editor === "new" ? undefined : editor}
           suffixes={data.suffixes}
+          previewMode={data.custom_domain_preview_mode}
           close={() => setEditor(null)}
           saved={() => {
             setEditor(null);
@@ -181,6 +183,7 @@ export function WorkerHostnameBindings({
 }
 
 function WorkerCustomDomainDialog({
+  previewMode,
   path,
   item,
   suffixes,
@@ -189,6 +192,7 @@ function WorkerCustomDomainDialog({
 }: {
   path: string;
   item?: Hostname;
+  previewMode: Bindings["custom_domain_preview_mode"];
   suffixes: Suffix[];
   close: () => void;
   saved: () => void;
@@ -229,7 +233,11 @@ function WorkerCustomDomainDialog({
           <DialogDescription>
             {item
               ? t("解绑后，该域名将停止转发到此 Worker。")
-              : t("绑定后自动提供生产和 Preview 地址。")}
+              : previewMode === "disabled"
+                ? t("此平台仅为自定义域名提供生产地址。")
+                : previewMode === "flat"
+                  ? t("预览地址使用双连字符，例如 dev--demo。域名前缀不能包含双连字符。")
+                  : t("绑定后自动提供生产和 Preview 地址。")}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -285,7 +293,7 @@ function HostnameCard({ item, edit }: { item: Hostname; edit?: () => void }) {
   return (
     <div className="rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {item.routes[0]?.previews_enabled && !item.routes[0].enabled ? (
+        {item.type === "worker_custom" && item.routes[0]?.enabled === false ? (
           <code className="break-all text-sm font-medium">{item.host}</code>
         ) : (
           <a

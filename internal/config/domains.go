@@ -10,6 +10,27 @@ import (
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 )
 
+const (
+	PreviewSubdomain = "subdomain"
+	PreviewFlat      = "flat"
+	PreviewDisabled  = "disabled"
+)
+
+// PreviewMode also handles configurations constructed without calling Validate.
+func (c *WorkersConfig) PreviewMode() string {
+	if c.CustomDomainPreviewMode == "" {
+		return PreviewSubdomain
+	}
+	return c.CustomDomainPreviewMode
+}
+
+func (c *WorkersConfig) CustomDomainPreviewsEnabled() bool { return c.PreviewMode() != PreviewDisabled }
+
+// Reserve the separator only for newly chosen DNS labels. Existing names remain addressable.
+func (c *WorkersConfig) ReservedPreviewLabel(label string) bool {
+	return c != nil && c.PreviewMode() == PreviewFlat && strings.Contains(label, "--")
+}
+
 // selectPoolForWorker uses rendezvous hashing so adding or removing a pool
 // only moves the services whose winner changes. The result is persisted as a
 // placement; this function is also useful for repairing a missing placement.
@@ -282,6 +303,9 @@ func (c *WorkersConfig) ManagedHostReserved(host string) bool {
 
 // WorkerNameReserved prevents default hosts from shadowing platform-owned hosts.
 func (c *WorkersConfig) WorkerNameReserved(name string) bool {
+	if c.ReservedPreviewLabel(name) {
+		return true
+	}
 	if c == nil {
 		return false
 	}

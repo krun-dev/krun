@@ -31,6 +31,9 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 	if len(in.Tag) > 100 || len(in.Message) > 1000 {
 		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Version tag or message is too long")
 	}
+	if s.Config.Workers.ReservedPreviewLabel(in.PreviewAlias) {
+		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Double hyphens are reserved for flat previews")
+	}
 	if in.PreviewAlias != "" && !PreviewAliasValid(in.PreviewAlias) {
 		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "Preview alias must be a lowercase DNS label")
 	}

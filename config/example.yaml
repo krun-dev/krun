@@ -184,6 +184,8 @@ providers:
 # Workers 是控制服务的必需组件。配置运行池与 secrets_active_key / secrets_keys。
 # 本地开发可用 make dev 启动完整环境。
 workers:
+  # 自定义域名预览模式。subdomain 使用多级地址，flat 使用单层地址并保留双连字符，disabled 关闭。
+  custom_domain_preview_mode: subdomain
   # 普通 Worker HTTP 请求的网关超时；SSE / WebSocket 使用独立策略。
   gateway_request_timeout_seconds: 300
   # 每个控制面副本与 Runtime Pod 都有独立的有界缓存；所有副本共用 PostgreSQL 主库。

@@ -386,11 +386,11 @@ func (s *Server) cfPreviews(st *domain.State, p authorization.Principal, r *http
 		}
 		env := out.(domain.WorkerEnvironment)
 		service := st.Workers.Workers[ref.Worker]
-		domains, err := app.CustomPreviewDomains(r.Context(), service)
+		domains, err := app.CustomPreviewDomains(r.Context(), service, nil)
 		if err != nil {
 			return nil, 0, err
 		}
-		env.PreviewHosts = workerapp.CustomPreviewHosts(domains, env.Name, "")
+		env.PreviewHosts = domains.Hosts(env.Name, "")
 		return s.cfPreviewView(service, env), 200, nil
 	}
 	if r.Method == http.MethodDelete {
@@ -460,11 +460,11 @@ func (s *Server) cfDeploymentURLs(r *http.Request, st *domain.State, d domain.Wo
 	service = app.NormalizeWorker(service)
 	hosts := workerapp.DeploymentHosts(s.Config.Workers, service, d.ID)
 	if d.Environment != appconfig.WorkerBaseline {
-		domains, err := app.CustomPreviewDomains(r.Context(), service)
+		domains, err := app.CustomPreviewDomains(r.Context(), service, map[string]domain.WorkerDeployment{d.ID: d})
 		if err != nil {
 			return nil, err
 		}
-		hosts = append(hosts, workerapp.CustomPreviewHosts(domains, d.Environment, d.ID)...)
+		hosts = append(hosts, domains.Hosts(d.Environment, d.ID)...)
 	}
 	urls := []string{}
 	for _, host := range hosts {
