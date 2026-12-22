@@ -93,7 +93,7 @@ Worker 本身的访问地址可以继续限制在测试网络。
 ### 使用原版 Wrangler
 
 准备 Node.js 和 npm。按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html) 配置 krun 的
-API 地址、组织和 API Token。在第 2 步的同一个终端、示例目录中执行：
+API 地址、工作空间 ID 和 API Token。创建 Hyperdrive 配置需要工作空间上的 `worker.create`，仅更新已有 Worker 的 Key 可直接使用管理员预先创建的配置 ID，跳过下面的创建命令。在第 2 步的同一个终端、示例目录中执行以下命令。
 
 ~~~sh
 npm ci

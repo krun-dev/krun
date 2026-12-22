@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	authapp "github.com/krun-dev/krun/internal/auth"
+	kruncli "github.com/krun-dev/krun/internal/cli"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 	workerapp "github.com/krun-dev/krun/internal/workers"
@@ -29,6 +32,49 @@ func mustWorkspaceRequest(t *testing.T, s *Server, method, path, token, data str
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestWorkspaceKeyCLILogin(t *testing.T) {
+	s, _, _ := cfTestServer(t)
+	server := httptest.NewServer(s)
+	defer server.Close()
+	t.Setenv("KRUN_TOKEN", "")
+	t.Setenv("KRUN_ENDPOINT", "")
+	const admin = "krun_cli_admin"
+	const base = "/api/v1/orgs/org-a/workspaces"
+	var ws domain.Workspace
+	mustWorkspaceRequest(t, s, "POST", base, admin, `{"name":"CLI"}`, 201, &ws)
+	keys := base + "/" + ws.ID + "/api-keys"
+	policy := fmt.Sprintf(`{"name":"ci","expires_in":3600,"policy":{"schema_version":1,"statements":[
+		{"effect":"allow","actions":["worker.list"],"resource":{"kind":"workspace","ids":[%q]}}]}}`, ws.ID)
+	var key struct{ ID, Key string }
+	mustWorkspaceRequest(t, s, "POST", keys, admin, policy, 201, &key)
+	profile := filepath.Join(t.TempDir(), "cli.yaml")
+	var out bytes.Buffer
+	login := []string{"login", "--token-stdin", "--endpoint", server.URL, "--profile", profile}
+	if err := kruncli.Run(t.Context(), login, strings.NewReader(key.Key+"\n"), &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := kruncli.Run(t.Context(), []string{"whoami", "--profile", profile}, strings.NewReader(""), &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	var identity map[string]string
+	if err := json.Unmarshal(out.Bytes(), &identity); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"credential_kind": "api_key",
+		"scope_kind":      "workspace",
+		"workspace_id":    ws.ID,
+		"key_id":          key.ID,
+	}
+	if !reflect.DeepEqual(identity, want) {
+		t.Fatal("expected only the machine credential identity")
+	}
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/orgs", key.Key, "", 404, nil)
+	mustWorkspaceRequest(t, s, "POST", keys+"/"+key.ID+"/rotations", admin, `{"expected_revision":1}`, 200, nil)
+	mustWorkspaceRequest(t, s, "GET", "/api/auth/me", key.Key, "", 401, nil)
 }
 
 func TestWorkspaceCloudflareAccountAndMachineCredential(t *testing.T) {
@@ -147,7 +193,13 @@ func TestWorkspaceCloudflareAccountAndMachineCredential(t *testing.T) {
 	mustWorkspaceRequest(t, s, "GET", otherAccount+"/r2/buckets/workspace-reports", admin, "", 404, nil)
 	mustWorkspaceRequest(t, s, "GET", otherAccount+"/r2/buckets", key.Key, "", 404, nil)
 	var origin struct{ Result struct{ ID string } }
-	mustWorkspaceRequest(t, s, "POST", account+"/hyperdrive/configs", admin, `{"name":"orders","origin":{"scheme":"postgresql","host":"orders.example.test","port":5432,"database":"orders","user":"app","password":"fixture-origin-password"}}`, 200, &origin)
+	originBody := `{"name":"orders","origin":{"scheme":"postgresql","host":"orders.example.test","port":5432,"database":"orders","user":"app","password":"fixture-origin-password"}}`
+	mustWorkspaceRequest(t, s, "POST", account+"/hyperdrive/configs", key.Key, originBody, 403, nil)
+	var provisioner struct{ Key string }
+	createPolicy := fmt.Sprintf(`{"name":"provision","expires_in":3600,"policy":{"schema_version":1,"statements":[
+		{"effect":"allow","actions":["worker.create"],"resource":{"kind":"workspace","ids":[%q]}}]}}`, ws.ID)
+	mustWorkspaceRequest(t, s, "POST", path+"/api-keys", admin, createPolicy, 201, &provisioner)
+	mustWorkspaceRequest(t, s, "POST", account+"/hyperdrive/configs", provisioner.Key, originBody, 200, &origin)
 	mustWorkspaceRequest(t, s, "GET", account+"/hyperdrive/configs/"+origin.Result.ID, key.Key, "", 200, nil)
 	mustWorkspaceRequest(t, s, "GET", otherAccount+"/hyperdrive/configs/"+origin.Result.ID, admin, "", 404, nil)
 	mustWorkspaceRequest(t, s, "POST", path+"/api-keys", key.Key, policy, 403, nil)

@@ -82,12 +82,11 @@ function conditions(value, write = false) {
       throw new TypeError("Date conditions on writes are not supported");
     }
     const date = new Date(value[key]);
-    if (!Number.isFinite(date.valueOf())) {
+    if (value[key] === null || !Number.isFinite(date.valueOf())) {
       throw new TypeError("Invalid date condition");
     }
-    if (date.valueOf() % 1000 !== 0 && !value.secondsGranularity) {
-      throw new TypeError("Subsecond date conditions are not supported");
-    }
+    // S3 compares HTTP dates at whole-second precision. toUTCString drops
+    // milliseconds without rounding the condition into the next second.
     headers[header] = date.toUTCString();
   }
   return headers;

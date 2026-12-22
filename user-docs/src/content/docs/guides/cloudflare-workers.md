@@ -182,7 +182,18 @@ npx wrangler@4.173.1 deployments status
 
 控制台与兼容 API 共用发布记录。0% 定向验证、会话分桶和回滚步骤见 [Workers 灰度发布](/docs/guides/workers-gradual-deployments.html)。
 
-也可以创建独立预览，检查修改：
+也可以创建独立预览。Wrangler 4.173.1 要求在 `wrangler.jsonc` 顶层声明 `previews`。如果报 ``Your Wrangler configuration is missing a `previews` block``，请补充这个字段。本文的最小项目没有预览绑定，可以使用空对象。
+
+```jsonc
+{
+  "name": "hello-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-28",
+  "previews": {}
+}
+```
+
+保留项目实际的 Worker 名称。如果已设置预览默认配置，请核对 Wrangler 提示的绑定和变量后填入 `previews`。创建预览后先访问返回的预览地址，确认响应为 `Hello from krun!`，再执行删除命令。
 
 ```sh
 npx wrangler@4.173.1 preview --name my-preview
