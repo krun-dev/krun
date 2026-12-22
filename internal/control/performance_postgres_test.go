@@ -149,3 +149,66 @@ func TestPostgresLoginAndStartupDoNotLoadSiteCatalogue(t *testing.T) {
 		t.Fatalf("provider registration changed site metadata: %d %v", sites, err)
 	}
 }
+
+func TestPostgresActorScopeIsolatesOtherOrganizations(t *testing.T) {
+	store := postgresTestStore(t)
+	seedPerformanceSites(t, store, 10)
+	ctx := context.Background()
+	for _, query := range []string{
+		`INSERT INTO krun_members(org_id,user_id) VALUES('other','actor')`,
+		`INSERT INTO krun_groups(group_id,scope_kind,scope_id,name) VALUES('g-sys','system','system','Sys'),('g-tenant','organization','tenant','T'),('g-other','organization','other','O')`,
+		`INSERT INTO krun_group_members(group_id,user_id) VALUES('g-sys','actor'),('g-tenant','actor'),('g-other','actor')`,
+		`INSERT INTO krun_assignments(assignment_id,subject_kind,subject_id,role,scope_kind,scope_id) VALUES
+			('grant-sys','user','actor','system_admin','system','system'),
+			('grant-other-org','user','actor','member','organization','other'),
+			('grant-other-worker','user','actor','member','worker','site-000001'),
+			('grant-tenant-worker','user','actor','member','worker','site-000002')`,
+	} {
+		if _, err := postgresTestPool(store).Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	orgState, err := store.Open(withStateScope(ctx, stateReadScope{User: "actor", Organization: "tenant", ActorOnly: true, Summary: true}), PartitionIAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := orgState.Assignments["grant-other-org"]; ok {
+		t.Fatal("actor org scope loaded assignment from another organization")
+	}
+	if _, ok := orgState.Assignments["grant-other-worker"]; ok {
+		t.Fatal("actor org scope loaded worker assignment from another organization")
+	}
+	if _, ok := orgState.Assignments["grant-sys"]; !ok {
+		t.Fatal("actor org scope dropped system assignment")
+	}
+	if _, ok := orgState.Assignments["grant"]; !ok {
+		t.Fatal("actor org scope dropped target organization assignment")
+	}
+	if _, ok := orgState.Assignments["grant-tenant-worker"]; !ok {
+		t.Fatal("actor org scope dropped target organization worker assignment")
+	}
+	if _, ok := orgState.Groups["g-other"]; ok {
+		t.Fatal("actor org scope loaded group from another organization")
+	}
+	if _, ok := orgState.Groups["g-sys"]; !ok || orgState.Groups["g-tenant"].ID == "" {
+		t.Fatal("actor org scope dropped system or target organization group")
+	}
+	if _, ok := orgState.Resources["site-000001"]; ok {
+		t.Fatal("actor org scope loaded resource from another organization")
+	}
+
+	sysState, err := store.Open(withStateScope(ctx, stateReadScope{User: "actor", ActorOnly: true, Summary: true}), PartitionIAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sysState.Assignments) != 1 || sysState.Assignments["grant-sys"].ID == "" {
+		t.Fatalf("actor system scope loaded non-system assignments: %+v", sysState.Assignments)
+	}
+	if len(sysState.Groups) != 1 || sysState.Groups["g-sys"].ID == "" {
+		t.Fatalf("actor system scope loaded non-system groups: %+v", sysState.Groups)
+	}
+	if len(sysState.Resources) != 0 {
+		t.Fatalf("actor system scope loaded resources: %+v", sysState.Resources)
+	}
+}

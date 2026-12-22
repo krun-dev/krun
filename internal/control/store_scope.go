@@ -87,14 +87,18 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 		scope.Summary = true
 	}
 	if c.isKey {
-		owner, found, err := s.Store.APIKeyOwner(r.Context(), c.keyID)
-		if err != nil {
-			return r, err
+		if c.hasKeyOwner {
+			scope.User = c.keyOwner
+		} else {
+			owner, found, err := s.Store.APIKeyOwner(r.Context(), c.keyID)
+			if err != nil {
+				return r, err
+			}
+			if !found {
+				return r, problem(401, "UNAUTHENTICATED", "Authentication required")
+			}
+			scope.User = owner
 		}
-		if !found {
-			return r, problem(401, "UNAUTHENTICATED", "Authentication required")
-		}
-		scope.User = owner
 	}
 	// Audit and Cloudflare endpoints own their pagination contracts.
 	if mode != scopeActorAudit && mode != scopeCloudflareOrganization && mode != scopeCloudflareAccounts {

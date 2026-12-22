@@ -72,6 +72,7 @@ type Server struct {
 	runtimeHubOnce     sync.Once
 	runtimeHub         *runtimeconfig.ResourceHub
 	metrics            *controlMetrics
+	cspHeader          string
 	shuttingDown       atomic.Bool
 }
 
@@ -129,6 +130,7 @@ func NewServer(ctx context.Context, c appconfig.Config, store *Store) (*Server, 
 		}
 	}
 	s.initCloudflare()
+	s.cspHeader = s.consoleContentSecurityPolicy()
 	s.routes()
 	s.initRedirectServer()
 	return s, nil
@@ -286,7 +288,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Request-ID", r.Header.Get("X-Krun-Request-ID"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", s.consoleContentSecurityPolicy())
+	csp := s.cspHeader
+	if csp == "" {
+		csp = s.consoleContentSecurityPolicy()
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
@@ -394,6 +400,8 @@ type authCredentials struct {
 	hasSession  bool
 	isKey       bool
 	keyID       string
+	keyOwner    string
+	hasKeyOwner bool
 	keyRevision int
 }
 
@@ -417,21 +425,24 @@ func (s *Server) readCredentials(r *http.Request) (authCredentials, error) {
 	switch {
 	case strings.HasPrefix(token, "krun_key_"):
 		c.isKey = true
-		keyID, revision, ok, err := s.Store.APIKeyCredential(r.Context(), digest(token))
+		keyID, owner, revision, ok, err := s.Store.APIKeyCredential(r.Context(), digest(token))
 		if err != nil {
 			return c, err
 		}
 		if ok {
 			c.keyID = keyID
+			c.keyOwner = owner
+			c.hasKeyOwner = true
 			c.keyRevision = revision
 		}
 	case token != "":
-		session, ok, err := s.Store.SessionByHash(r.Context(), digest(token))
+		tokenHash := digest(token)
+		session, ok, err := s.Store.SessionByHash(r.Context(), tokenHash)
 		if err != nil {
 			return c, err
 		}
 		c.session, c.hasSession = session, ok
-		c.sessionHash = digest(token)
+		c.sessionHash = tokenHash
 	}
 	return c, nil
 }
@@ -558,9 +569,10 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 			s.writeError(w, r, appErr)
 			return
 		}
-		// Last-seen is best-effort and throttled; it must never turn a read into
-		// a failure, and it is skipped for API-key requests.
-		if c.hasSession {
+		// Last-seen is best-effort and throttled; skip the database update
+		// completely when the loaded session timestamp is still within the
+		// throttle window.
+		if c.hasSession && (c.session.Seen.IsZero() || now().Sub(c.session.Seen) >= sessionTouchThrottle) {
 			if e := s.Store.TouchSession(r.Context(), c.sessionHash); e != nil && r.Context().Err() == nil {
 				slog.Warn("session touch failed", "error", e)
 			}

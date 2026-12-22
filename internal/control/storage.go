@@ -50,3 +50,5 @@ const auditRetention = storage.AuditRetention
 const workerActiveBuildLimit = storage.WorkerActiveBuildLimit
 
 const workerBuildRetainPerWorker = storage.WorkerBuildRetainPerWorker
+
+const sessionTouchThrottle = storage.SessionTouchThrottle

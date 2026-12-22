@@ -1,17 +1,106 @@
 package authorization
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	cedar "github.com/cedar-policy/cedar-go"
 	"github.com/krun-dev/krun/internal/domain"
 )
+
+const maxParsedPolicyCache = 4096
+
+var (
+	parsedPolicyMu    sync.RWMutex
+	parsedPolicyCache = make(map[string]*cedar.Policy, 256)
+)
+
+func parseCachedPolicy(body string) (*cedar.Policy, error) {
+	parsedPolicyMu.RLock()
+	p := parsedPolicyCache[body]
+	parsedPolicyMu.RUnlock()
+	if p != nil {
+		return p, nil
+	}
+	var parsed cedar.Policy
+	if err := parsed.UnmarshalCedar([]byte(body)); err != nil {
+		return nil, err
+	}
+	parsedPolicyMu.Lock()
+	if len(parsedPolicyCache) >= maxParsedPolicyCache {
+		clear(parsedPolicyCache)
+	}
+	parsedPolicyCache[body] = &parsed
+	parsedPolicyMu.Unlock()
+	return &parsed, nil
+}
+
+var (
+	allActionsClause              string
+	orgAdminActionsClause         string
+	organizationPermissionActions []string
+	roleActionsClause             map[string]string
+	workspaceRoleActionsClause    map[string]string
+	selfAPIKeyActionsClause       = actionSetClause([]string{"apiKey.read", "apiKey.update", "apiKey.revoke"})
+)
+
+func init() {
+	all := make([]string, 0, len(actions))
+	orgAdmin := make([]string, 0, len(actions))
+	for action, kinds := range actions {
+		all = append(all, action)
+		if slices.Contains(kinds, "organization") && action != "worker.create" {
+			organizationPermissionActions = append(organizationPermissionActions, action)
+		}
+		if strings.HasPrefix(action, "system.") || action == "organization.create" {
+			continue
+		}
+		if len(kinds) == 1 && kinds[0] == "system" {
+			continue
+		}
+		orgAdmin = append(orgAdmin, action)
+	}
+	sort.Strings(all)
+	sort.Strings(orgAdmin)
+	sort.Strings(organizationPermissionActions)
+	allActionsClause = actionSetClause(all)
+	orgAdminActionsClause = actionSetClause(orgAdmin)
+
+	roleActionsClause = make(map[string]string, len(roleActions))
+	for role, list := range roleActions {
+		roleActionsClause[role] = actionSetClause(list)
+	}
+	workspaceRoleActionsClause = make(map[string]string, 3)
+	for _, role := range []string{"viewer", "developer", "workspace_admin"} {
+		workspaceRoleActionsClause[role] = actionSetClause(workspaceRoleActions(role))
+	}
+}
+
+func actionSetClause(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	if len(list) == 1 {
+		return "action == Action::" + strconv.Quote(list[0])
+	}
+	var b strings.Builder
+	b.Grow(len(list) * 24)
+	b.WriteString("action in [")
+	for i, action := range list {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString("Action::")
+		b.WriteString(strconv.Quote(action))
+	}
+	b.WriteByte(']')
+	return b.String()
+}
 
 type Principal struct {
 	OAuthScope   string
@@ -96,13 +185,26 @@ func SourceAllowed(st *domain.State, u domain.User, org string) bool {
 	return ok && (len(o.Sources) == 0 || slices.Contains(o.Sources, u.Source))
 }
 func addPolicy(ps *cedar.PolicySet, id, body string) error {
-	var p cedar.Policy
-	if e := p.UnmarshalCedar([]byte(body)); e != nil {
+	p, e := parseCachedPolicy(body)
+	if e != nil {
 		return e
 	}
-	ps.Add(cedar.PolicyID(id), &p)
+	ps.Add(cedar.PolicyID(id), p)
 	return nil
 }
+func addPermitPolicy(ps *cedar.PolicySet, id, principal, actionClause, resource, condition string) error {
+	if actionClause == "" {
+		return nil
+	}
+	var body string
+	if condition == "" || condition == "true" {
+		body = fmt.Sprintf("permit (%s, %s, %s);", principal, actionClause, resource)
+	} else {
+		body = fmt.Sprintf("permit (%s, %s, %s) when { %s };", principal, actionClause, resource, condition)
+	}
+	return addPolicy(ps, id, body)
+}
+
 func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 	ps := cedar.NewPolicySet()
 	principal := "principal == User::" + strconv.Quote(u.ID)
@@ -111,34 +213,41 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 			continue
 		}
 		resource := "resource"
-		condition := "true"
-		list := []string{}
+		condition := ""
+		var actionClause string
+		var list []string
+		org := ""
 		if a.Role == "system_admin" && a.ScopeKind == "system" {
-			for action := range actions {
-				list = append(list, action)
-			}
+			// Authorize validates that action is registered for target.Kind before
+			// evaluating policies, so an unrestricted action scope is equivalent.
+			actionClause = "action"
 		} else {
-			org := ScopeOrganization(st, a)
+			org = ScopeOrganization(st, a)
 			if _, ok := st.Members[domain.MemberKey(org, u.ID)]; !ok || !SourceAllowed(st, u, org) {
 				continue
 			}
 			if a.ScopeKind == "organization" {
 				resource = "resource in " + uid("organization", org)
-			} else {
-				resource = "resource == " + uid(a.ScopeKind, a.ScopeID)
-			}
-			if a.Role == "org_admin" {
-				for action, kinds := range actions {
-					if strings.HasPrefix(action, "system.") || action == "organization.create" {
-						continue
-					}
-					if len(kinds) == 1 && kinds[0] == "system" {
-						continue
-					}
-					list = append(list, action)
+				if a.Role == "org_admin" {
+					actionClause = orgAdminActionsClause
+				} else {
+					actionClause = roleActionsClause[a.Role]
 				}
 			} else {
-				list = roleActions[a.Role]
+				resource = "resource == " + uid(a.ScopeKind, a.ScopeID)
+				if a.Role == "org_admin" {
+					for action, kinds := range actions {
+						if strings.HasPrefix(action, "system.") || action == "organization.create" {
+							continue
+						}
+						if len(kinds) == 1 && kinds[0] == "system" {
+							continue
+						}
+						list = append(list, action)
+					}
+				} else {
+					list = roleActions[a.Role]
+				}
 			}
 		}
 		if len(a.Conditions.Environments) > 0 {
@@ -147,50 +256,74 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 		// Existing organization roles govern the organization and its original
 		// resources. Only administrators inherit access to distinct Workspaces.
 		if a.Role != "system_admin" && a.Role != "org_admin" {
-			condition += ` && context.workspace == ""`
-		}
-		for _, action := range list {
-			actionResource := resource
-			if (a.ScopeKind == "worker" || a.ScopeKind == "model") && (action == a.ScopeKind+".list" || action == "organization.read") {
-				actionResource = "resource == " + uid("organization", ScopeOrganization(st, a))
+			if condition == "" {
+				condition = `context.workspace == ""`
+			} else {
+				condition += ` && context.workspace == ""`
 			}
-			body := fmt.Sprintf("permit (%s, action == Action::%q, %s) when { %s };", principal, action, actionResource, condition)
-			if e := addPolicy(ps, a.ID+action, body); e != nil {
+		}
+		if actionClause != "" {
+			if e := addPermitPolicy(ps, a.ID, principal, actionClause, resource, condition); e != nil {
+				return nil, e
+			}
+			continue
+		}
+		var resActions, orgActions []string
+		listAction := a.ScopeKind + ".list"
+		for _, action := range list {
+			if (a.ScopeKind == "worker" || a.ScopeKind == "model") && (action == listAction || action == "organization.read") {
+				orgActions = append(orgActions, action)
+			} else {
+				resActions = append(resActions, action)
+			}
+		}
+		if len(resActions) > 0 {
+			if e := addPermitPolicy(ps, a.ID+"-res", principal, actionSetClause(resActions), resource, condition); e != nil {
+				return nil, e
+			}
+		}
+		if len(orgActions) > 0 {
+			orgResource := "resource == " + uid("organization", org)
+			if e := addPermitPolicy(ps, a.ID+"-org", principal, actionSetClause(orgActions), orgResource, condition); e != nil {
 				return nil, e
 			}
 		}
 	}
-	members := make(map[string]domain.WorkspaceMember)
-	for key, member := range st.WorkspaceMembers {
-		members[key] = member
-	}
-	for _, grant := range st.DirectoryGrants {
-		if !activeDirectoryGrant(st, grant, u) {
-			continue
-		}
-		if grant.Kind == "organization" {
-			body := fmt.Sprintf(`permit (%s, action == Action::"organization.read", resource == %s);`, principal, uid("organization", grant.TargetID))
-			if err := addPolicy(ps, "directory-"+grant.Namespace+"-"+grant.TargetID, body); err != nil {
-				return nil, err
+	var members map[string]domain.WorkspaceMember
+	if len(st.WorkspaceMembers) > 0 || len(st.DirectoryGrants) > 0 {
+		members = make(map[string]domain.WorkspaceMember, len(st.WorkspaceMembers))
+		for key, member := range st.WorkspaceMembers {
+			if member.User == u.ID {
+				members[key] = member
 			}
-			continue
 		}
-		key := domain.MemberKey(grant.TargetID, u.ID)
-		if _, ok := members[key]; !ok {
-			members[key] = domain.WorkspaceMember{Workspace: grant.TargetID, User: u.ID, Role: grant.Role}
+		for _, grant := range st.DirectoryGrants {
+			if !activeDirectoryGrant(st, grant, u) {
+				continue
+			}
+			if grant.Kind == "organization" {
+				body := fmt.Sprintf(`permit (%s, action == Action::"organization.read", resource == %s);`, principal, uid("organization", grant.TargetID))
+				if err := addPolicy(ps, "directory-"+grant.Namespace+"-"+grant.TargetID, body); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			key := domain.MemberKey(grant.TargetID, u.ID)
+			if _, ok := members[key]; !ok {
+				members[key] = domain.WorkspaceMember{Workspace: grant.TargetID, User: u.ID, Role: grant.Role}
+			}
 		}
-	}
-	for _, member := range members {
-		if member.User != u.ID {
-			continue
-		}
-		workspace, ok := st.Workspaces[member.Workspace]
-		if !ok || !SourceAllowed(st, u, workspace.Organization) {
-			continue
-		}
-		for _, action := range workspaceRoleActions(member.Role) {
-			body := fmt.Sprintf("permit (%s, action == Action::%q, resource) when { context.workspace == %q };", principal, action, member.Workspace)
-			if err := addPolicy(ps, "workspace-"+member.Workspace+"-"+action, body); err != nil {
+		for _, member := range members {
+			workspace, ok := st.Workspaces[member.Workspace]
+			if !ok || !SourceAllowed(st, u, workspace.Organization) {
+				continue
+			}
+			clause := workspaceRoleActionsClause[member.Role]
+			if clause == "" {
+				continue
+			}
+			cond := fmt.Sprintf("context.workspace == %q", member.Workspace)
+			if err := addPermitPolicy(ps, "workspace-"+member.Workspace, principal, clause, "resource", cond); err != nil {
 				return nil, err
 			}
 		}
@@ -201,10 +334,8 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 	if e := addPolicy(ps, "personal-create", fmt.Sprintf("permit (%s, action == Action::\"apiKey.create\", resource == %s);", principal, uid("system", "system"))); e != nil {
 		return nil, e
 	}
-	for _, action := range []string{"apiKey.read", "apiKey.update", "apiKey.revoke"} {
-		if e := addPolicy(ps, "personal-"+action, fmt.Sprintf("permit (%s, action == Action::%q, resource) when { resource.kind == \"api_key\" && resource.owner == %q && resource.organization == \"\" };", principal, action, u.ID)); e != nil {
-			return nil, e
-		}
+	if e := addPolicy(ps, "personal-manage", fmt.Sprintf("permit (%s, %s, resource) when { resource.kind == \"api_key\" && resource.owner == %q && resource.organization == \"\" };", principal, selfAPIKeyActionsClause, u.ID)); e != nil {
+		return nil, e
 	}
 	// Membership grants only management of the user's own restricted credentials.
 	for _, m := range st.Members {
@@ -214,10 +345,8 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 		if e := addPolicy(ps, "self-create-"+m.Organization, fmt.Sprintf("permit (%s, action == Action::\"apiKey.create\", resource == %s);", principal, uid("organization", m.Organization))); e != nil {
 			return nil, e
 		}
-		for _, action := range []string{"apiKey.read", "apiKey.update", "apiKey.revoke"} {
-			if e := addPolicy(ps, "self-"+m.Organization+action, fmt.Sprintf("permit (%s, action == Action::%q, resource) when { resource has owner && resource.owner == %q && resource has organization && resource.organization == %q };", principal, action, u.ID, m.Organization)); e != nil {
-				return nil, e
-			}
+		if e := addPolicy(ps, "self-manage-"+m.Organization, fmt.Sprintf("permit (%s, %s, resource) when { resource has owner && resource.owner == %q && resource has organization && resource.organization == %q };", principal, selfAPIKeyActionsClause, u.ID, m.Organization)); e != nil {
+			return nil, e
 		}
 	}
 	return ps, nil
@@ -276,33 +405,87 @@ func compileKey(k domain.APIKey) (*cedar.PolicySet, error) {
 		if len(s.Conditions.Environments) > 0 {
 			parts = append(parts, stringSet(s.Conditions.Environments)+".contains(context.environment)")
 		}
-		for _, action := range statementActions(s) {
-			body := fmt.Sprintf("%s (principal == ApiKey::%q, action == Action::%q, resource) when { %s };", effect, k.ID, action, strings.Join(parts, " && "))
-			if e := addPolicy(ps, fmt.Sprintf("key-%d-%s", i, action), body); e != nil {
-				return nil, e
-			}
+		acts := statementActions(s)
+		if len(acts) == 0 {
+			continue
+		}
+		clause := actionSetClause(acts)
+		body := fmt.Sprintf("%s (principal == ApiKey::%q, %s, resource) when { %s };", effect, k.ID, clause, strings.Join(parts, " && "))
+		if e := addPolicy(ps, fmt.Sprintf("key-%d", i), body); e != nil {
+			return nil, e
 		}
 	}
 	return ps, nil
 }
-func evaluate(ps *cedar.PolicySet, kind, id, action string, t Target) (bool, error) {
-	parents := []any{}
-	if t.Organization != "" && t.Kind != "organization" {
-		parents = append(parents, map[string]string{"type": "Organization", "id": t.Organization})
+
+func cachedCompileKey(cache *requestCache, k domain.APIKey) (*cedar.PolicySet, error) {
+	if cache != nil {
+		if ps := cache.keys[k.ID]; ps != nil {
+			return ps, nil
+		}
 	}
-	list := []any{map[string]any{"uid": map[string]string{"type": entityType(t.Kind), "id": t.ID}, "parents": parents, "attrs": map[string]string{"kind": t.Kind, "organization": t.Organization, "owner": t.Owner}}}
-	if t.Organization != "" && t.Kind != "organization" {
-		list = append(list, map[string]any{"uid": map[string]string{"type": "Organization", "id": t.Organization}, "parents": []any{}, "attrs": map[string]string{"kind": "organization", "organization": t.Organization, "owner": ""}})
+	ps, err := compileKey(k)
+	if err == nil && cache != nil {
+		cache.keys[k.ID] = ps
 	}
-	raw, _ := json.Marshal(list)
+	return ps, err
+}
+
+func buildEvalInputs(t Target) (cedar.EntityMap, cedar.Record) {
+	resUID := cedar.NewEntityUID(cedar.EntityType(entityType(t.Kind)), cedar.String(t.ID))
+	var parents cedar.EntityUIDSet
+	entities := make(cedar.EntityMap, 2)
+	if t.Organization != "" && t.Kind != "organization" {
+		orgUID := cedar.NewEntityUID("Organization", cedar.String(t.Organization))
+		parents = cedar.NewEntityUIDSet(orgUID)
+		entities[orgUID] = cedar.Entity{
+			UID:     orgUID,
+			Parents: cedar.NewEntityUIDSet(),
+			Attributes: cedar.NewRecord(cedar.RecordMap{
+				"kind":         cedar.String("organization"),
+				"organization": cedar.String(t.Organization),
+				"owner":        cedar.String(""),
+			}),
+		}
+	} else {
+		parents = cedar.NewEntityUIDSet()
+	}
+	entities[resUID] = cedar.Entity{
+		UID:     resUID,
+		Parents: parents,
+		Attributes: cedar.NewRecord(cedar.RecordMap{
+			"kind":         cedar.String(t.Kind),
+			"organization": cedar.String(t.Organization),
+			"owner":        cedar.String(t.Owner),
+		}),
+	}
+	evalCtx := cedar.NewRecord(cedar.RecordMap{
+		"environment": cedar.String(t.Environment),
+		"workspace":   cedar.String(t.Workspace),
+	})
+	return entities, evalCtx
+}
+
+func evaluateCached(cache *requestCache, ps *cedar.PolicySet, kind, id, action string, t Target) (bool, error) {
 	var entities cedar.EntityMap
-	if e := json.Unmarshal(raw, &entities); e != nil {
-		return false, e
+	var evalCtx cedar.Record
+	if cache != nil && cache.hasTarget && cache.lastTarget == t {
+		entities = cache.lastEnts
+		evalCtx = cache.lastContext
+	} else {
+		entities, evalCtx = buildEvalInputs(t)
+		if cache != nil {
+			cache.hasTarget = true
+			cache.lastTarget = t
+			cache.lastEnts = entities
+			cache.lastContext = evalCtx
+		}
 	}
-	req := cedar.Request{Principal: cedar.NewEntityUID(cedar.EntityType(kind), cedar.String(id)), Action: cedar.NewEntityUID("Action", cedar.String(action)), Resource: cedar.NewEntityUID(cedar.EntityType(entityType(t.Kind)), cedar.String(t.ID))}
-	raw, _ = json.Marshal(map[string]string{"environment": t.Environment, "workspace": t.Workspace})
-	if e := json.Unmarshal(raw, &req.Context); e != nil {
-		return false, e
+	req := cedar.Request{
+		Principal: cedar.NewEntityUID(cedar.EntityType(kind), cedar.String(id)),
+		Action:    cedar.NewEntityUID("Action", cedar.String(action)),
+		Resource:  cedar.NewEntityUID(cedar.EntityType(entityType(t.Kind)), cedar.String(t.ID)),
+		Context:   evalCtx,
 	}
 	decision, diag := cedar.Authorize(ps, entities, req)
 	if len(diag.Errors) > 0 {
@@ -336,7 +519,7 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 		return d, nil
 	}
 	if p.Key != nil && p.Key.ScopeKind == "workspace" {
-		return authorizeWorkspaceKey(st, p, action, t, d)
+		return authorizeWorkspaceKey(st, p, cache, action, t, d)
 	}
 	if t.Workspace != "" && !WorkspaceUserAllowed(st, p.User, t.Organization, t.Workspace) {
 		return d, nil
@@ -361,18 +544,18 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 	if e != nil {
 		return d, e
 	}
-	d.UserAllowed, e = evaluate(ps, "User", p.User.ID, action, t)
+	d.UserAllowed, e = evaluateCached(cache, ps, "User", p.User.ID, action, t)
 	if e != nil {
 		return d, e
 	}
 	if p.Key != nil && p.Key.ScopeKind == "personal" {
 		d.KeyAllowed = personalKeyActionAllowed(action)
 		if d.KeyAllowed && len(p.Key.Policy.Statements) != 0 {
-			ps, err := compileKey(*p.Key)
+			ps, err := cachedCompileKey(cache, *p.Key)
 			if err != nil {
 				return d, err
 			}
-			d.KeyAllowed, err = evaluate(ps, "ApiKey", p.Key.ID, action, t)
+			d.KeyAllowed, err = evaluateCached(cache, ps, "ApiKey", p.Key.ID, action, t)
 			if err != nil {
 				return d, err
 			}
@@ -385,20 +568,11 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 		if p.Key.ScopeKind == "organization" && p.Key.Organization != t.Organization {
 			return d, nil
 		}
-		ps = nil
-		if cache != nil {
-			ps = cache.keys[p.Key.ID]
-		}
-		if ps == nil {
-			ps, e = compileKey(*p.Key)
-			if e == nil && cache != nil {
-				cache.keys[p.Key.ID] = ps
-			}
-		}
+		ps, e = cachedCompileKey(cache, *p.Key)
 		if e != nil {
 			return d, e
 		}
-		d.KeyAllowed, e = evaluate(ps, "ApiKey", p.Key.ID, action, t)
+		d.KeyAllowed, e = evaluateCached(cache, ps, "ApiKey", p.Key.ID, action, t)
 		if e != nil {
 			return d, e
 		}
