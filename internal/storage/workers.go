@@ -414,6 +414,9 @@ func writeBuilds(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) err
 		}
 		if !existed {
 			if !workerBuildTerminal(b.State) {
+				if err := checkCapacity(ctx, tx, b.Organization, "active_builds", 1); err != nil {
+					return err
+				}
 				tag, err := tx.Exec(ctx, `UPDATE krun_workers
 					SET active_build_count=active_build_count+1, updated_at=now()
 					WHERE worker_id=$1 AND active_build_count < $2`, b.Worker, WorkerActiveBuildLimit)
@@ -596,6 +599,11 @@ func (s *Store) WorkerBuildPrivate(ctx context.Context, id string) (domain.Worke
 
 func writeArtifacts(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
 	for id, a := range aw.Artifacts {
+		if a.Size > bw.Artifacts[id].Size {
+			if err := checkCapacity(ctx, tx, a.Organization, "artifact_bytes", int64(a.Size-bw.Artifacts[id].Size)); err != nil {
+				return err
+			}
+		}
 		if old, ok := bw.Artifacts[id]; ok && sameArtifact(old, a) {
 			continue
 		}

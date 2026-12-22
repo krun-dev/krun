@@ -333,13 +333,15 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
       action: t("添加成员"),
     },
     groups: {
-      title: t("用户组"),
+      title: p.system ? t("系统用户组") : t("用户组"),
       description: t("把共同协作的成员放进用户组，通过角色统一授予权限。"),
       action: t("创建用户组"),
     },
     roles: {
-      title: t("角色授权"),
-      description: t("为用户或用户组分配固定角色，并明确组织、资源与环境范围。"),
+      title: p.system ? t("管理员授权") : t("角色授权"),
+      description: p.system
+        ? t("授予系统管理员后，用户可以管理整个平台。")
+        : t("为用户或用户组分配固定角色，并明确组织、资源与环境范围。"),
       action: t("授予角色"),
     },
   };
@@ -998,83 +1000,6 @@ export function CheckPage({
           </CardContent>
         </Card>
       </div>
-    </>
-  );
-}
-export function UsersPage({
-  notify,
-  refresh,
-  reload,
-}: {
-  notify: (message: string) => void;
-  refresh: number;
-  reload: () => void;
-}) {
-  useTranslation();
-  const { data, error, loading } = useData<List<User>>("/api/v1/system/users", refresh);
-  return (
-    <>
-      <PageHeader
-        title={t("系统用户")}
-        description={t("不同来源的账号独立保存权限。停用用户会撤销已有会话并阻止其 Key 访问。")}
-      />
-      {loading ? (
-        <Loading />
-      ) : error ? (
-        <ErrorState error={t(error)} />
-      ) : (
-        <DataTable
-          rows={data?.items ?? []}
-          getKey={(u) => u.user_id}
-          columns={[
-            {
-              title: t("用户"),
-              render: (u) => (
-                <div>
-                  <p className="font-medium">{u.name}</p>
-                  <p className="text-xs text-muted-foreground">{u.email}</p>
-                </div>
-              ),
-            },
-            { title: t("本地 ID"), render: (u) => <ID value={u.user_id} /> },
-            {
-              title: t("外部身份"),
-              render: (u) => (
-                <div>
-                  <Badge variant="outline">{u.source_id}</Badge>
-                  <p className="mt-1 text-xs text-muted-foreground">{u.external_id || u.subject}</p>
-                </div>
-              ),
-            },
-            {
-              title: t("状态"),
-              render: (u) => <StatusBadge active={u.status === "active"} />,
-            },
-            {
-              title: t("操作"),
-              render: (u) => (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      await api("/api/v1/system/users/" + u.user_id, "PATCH", {
-                        status: u.status === "active" ? "disabled" : "active",
-                      });
-                      notify(t("用户状态已更新。"));
-                      reload();
-                    } catch (e) {
-                      notify(errorMessage(e));
-                    }
-                  }}
-                >
-                  {u.status === "active" ? t("停用") : t("启用")}
-                </Button>
-              ),
-            },
-          ]}
-        />
-      )}
     </>
   );
 }

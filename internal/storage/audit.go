@@ -74,13 +74,57 @@ func (s *Store) ReadAudits(ctx context.Context, cutoff time.Time, organization s
 // ReadAuditSnapshot applies the time window before limiting the result so newer
 // records cannot displace rows from a previous snapshot.
 func (s *Store) ReadAuditSnapshot(ctx context.Context, cutoff, asOf time.Time, organization string, limit int) ([]domain.Audit, error) {
+	return s.FilterAudits(AuditFilter{}).ReadAuditSnapshot(ctx, cutoff, asOf, organization, limit)
+}
+
+type AuditFilter struct {
+	Actor, Resource, Action, Organization, RequestID, Decision string
+	From, To                                                   time.Time
+	Sensitive                                                  bool
+}
+type auditReader struct {
+	store  *Store
+	filter AuditFilter
+}
+
+func (s *Store) FilterAudits(filter AuditFilter) auditReader { return auditReader{s, filter} }
+
+func (reader auditReader) ReadAuditSnapshot(ctx context.Context, cutoff, asOf time.Time, organization string, limit int) ([]domain.Audit, error) {
+	f := reader.filter
+	if f.From.After(cutoff) {
+		cutoff = f.From
+	}
+	if !f.To.IsZero() && f.To.Before(asOf) {
+		asOf = f.To
+	}
 	var rows []models.Audit
-	query := s.orm.NewSelect().Model(&rows).
+	query := reader.store.orm.NewSelect().Model(&rows).
 		Where("time BETWEEN ? AND ?", cutoff, asOf).
 		OrderExpr("time DESC, id DESC").
 		Limit(int64(limit))
 	if organization != "" {
 		query = query.Where("organization_id = ?", organization)
+	}
+	if f.Actor != "" {
+		query = query.Where("actor = ?", f.Actor)
+	}
+	if f.Organization != "" {
+		query = query.Where("organization_id = ?", f.Organization)
+	}
+	if f.Action != "" {
+		query = query.Where("action = ?", f.Action)
+	}
+	if f.Resource != "" {
+		query = query.Where("resource = ?", f.Resource)
+	}
+	if f.RequestID != "" {
+		query = query.Where("request_id = ?", f.RequestID)
+	}
+	if f.Decision != "" {
+		query = query.Where("allowed = ?", f.Decision == "allow")
+	}
+	if f.Sensitive {
+		query = query.Where("action IN ('system.role.grant','system.role.revoke','system.user.update','apiKey.revoke','organization.limits.update','workspace.transfer.execute','directory.mapping.bind','iam.grant','iam.revoke')")
 	}
 	if err := query.Scan(ctx); err != nil {
 		return nil, err

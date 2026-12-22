@@ -1,3 +1,5 @@
+import { Input } from "./ui/input";
+import { adminHref } from "@/lib/platform";
 import { errorMessage, t, locale, credentialLabel } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
@@ -23,7 +25,17 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
     data?: AuditPageResponse;
     error?: string;
   }>({ key: "" });
+  const [resetKey, remount] = useState(0);
+  const [filters, setFilters] = useState<Record<string, string>>(() => {
+    const params = new URLSearchParams(location.search);
+    return Object.fromEntries(
+      ["actor", "resource", "decision", "from"]
+        .filter((k) => params.has(k))
+        .map((k) => [k, params.get(k)!]),
+    );
+  });
   const query = new URLSearchParams({
+    ...filters,
     limit,
     ...(cursors[page] ? { cursor: cursors[page] } : {}),
   });
@@ -70,6 +82,7 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
     setExporting(true);
     try {
       const params = new URLSearchParams({
+        ...filters,
         cursor: cursors[0] || data.cursor,
         redact: String(redact),
       });
@@ -118,6 +131,89 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
           </div>
         }
       />
+      <form
+        key={resetKey}
+        className="mb-5 grid gap-3 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const next: Record<string, string> = {};
+          for (const [key, value] of new FormData(e.currentTarget)) {
+            const raw = String(value).trim();
+            if (raw) next[key] = key === "from" || key === "to" ? new Date(raw).toISOString() : raw;
+          }
+          setFilters(next);
+          reset();
+        }}
+        onReset={() => {
+          setFilters({});
+          remount((v) => v + 1);
+          reset();
+        }}
+      >
+        {Object.entries({
+          actor: "主体",
+          organization: "组织 ID",
+          resource: "资源 ID",
+          action: "动作",
+          request_id: "请求 ID",
+          from: "开始时间",
+          to: "结束时间",
+        })
+          .filter(([k]) => k !== "organization" || base === "/api/v1/system")
+          .map(([key, label]) => {
+            const date = key === "from" || key === "to";
+            const value = filters[key] || "";
+            const local =
+              date && value && !isNaN(Date.parse(value))
+                ? new Date(Date.parse(value) - new Date(value).getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .slice(0, 16)
+                : value;
+            return (
+              <label
+                className="grid gap-1 text-xs text-muted-foreground"
+                key={key}
+              >
+                {t(label)}
+                <Input
+                  type={date ? "datetime-local" : "text"}
+                  className="text-foreground"
+                  name={key}
+                  defaultValue={local}
+                />
+              </label>
+            );
+          })}
+        <label className="grid gap-1 text-xs text-muted-foreground">
+          {t("决策")}
+          <select
+            className="rounded-md border bg-background p-2 text-foreground"
+            name="decision"
+            defaultValue={filters.decision || ""}
+          >
+            <option value="">{t("全部")}</option>
+            <option value="allow">{t("允许")}</option>
+            <option value="deny">{t("拒绝")}</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="sensitive"
+            value="true"
+          />
+          {t("仅敏感操作")}
+        </label>
+        <div className="flex gap-2">
+          <Button type="submit">{t("筛选")}</Button>
+          <Button
+            type="reset"
+            variant="outline"
+          >
+            {t("重置")}
+          </Button>
+        </div>
+      </form>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
         <label className="flex items-center gap-2 text-sm font-medium">
           <Checkbox
@@ -208,7 +304,16 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
               title: t("主体"),
               render: (entry) => (
                 <div>
-                  <ID value={entry.actor} />
+                  {base === "/api/v1/system" ? (
+                    <a
+                      className="text-primary"
+                      href={adminHref("users", { q: entry.actor })}
+                    >
+                      {entry.actor}
+                    </a>
+                  ) : (
+                    <ID value={entry.actor} />
+                  )}
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {credentialLabel(entry.credential)}
                   </p>
@@ -217,7 +322,17 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
             },
             {
               title: t("资源"),
-              render: (entry) => <ID value={entry.resource} />,
+              render: (entry) =>
+                base === "/api/v1/system" ? (
+                  <a
+                    className="text-primary"
+                    href={adminHref("search", { q: entry.resource })}
+                  >
+                    {entry.resource}
+                  </a>
+                ) : (
+                  <ID value={entry.resource} />
+                ),
             },
             {
               title: t("决策"),

@@ -287,3 +287,13 @@ type WorkspaceTransfer struct {
 	Digest            string    `bun:"digest"`
 	ExpiresAt         time.Time `bun:"expires_at"`
 }
+
+type PlatformLimit struct {
+	bun.BaseModel `bun:"table:krun_platform_limits,alias:krun_platform_limits"`
+	OrgID         string `bun:"org_id,pk"`
+	Workers       int    `bun:"workers"`
+	Buckets       int    `bun:"buckets"`
+	ActiveBuilds  int    `bun:"active_builds"`
+	ArtifactBytes int64  `bun:"artifact_bytes"`
+	Revision      int    `bun:"revision"`
+}

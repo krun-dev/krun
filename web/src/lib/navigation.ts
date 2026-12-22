@@ -1,4 +1,6 @@
+import { adminNavigation, type AdminSection } from "./platform";
 export type Section =
+  | AdminSection
   | "overview"
   | "orgs"
   | "members"
@@ -28,10 +30,7 @@ export function canOpenSection(
   permissions: OrganizationPermissions | null,
 ): boolean {
   if (systemView) {
-    return (
-      systemAdmin &&
-      ["orgs", "users", "audit", "workers", "buckets", "keys", "system-config"].includes(section)
-    );
+    return systemAdmin && adminNavigation.some((n) => n.id === section);
   }
   if (section === "overview" || section === "workspaces") {
     return true;

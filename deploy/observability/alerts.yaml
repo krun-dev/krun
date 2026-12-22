@@ -67,3 +67,33 @@ groups:
           summary: 业务 HTTPS 探测失败，或探测器无法采集
         labels:
           component: worker-ingress
+      - uid: krun-pool-http-errors
+        title: krun 资源池持续出现高比例 5xx
+        dashboardUid: krun-platform-usage
+        panelId: 9
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: victoria-metrics
+            relativeTimeRange: { from: 300, to: 0 }
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: >-
+                sum by (namespace,pool) (increase(krun_worker_requests_total{job="krun-worker-runtime",status_class="5xx"}[5m]))
+                / (sum by (namespace,pool) (increase(krun_worker_requests_total{job="krun-worker-runtime"}[5m])) >= 100)
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: { from: 0, to: 0 }
+            model:
+              refId: B
+              type: math
+              expression: '$A > 0.05'
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: 资源池五分钟请求量至少 100 次且 5xx 比例持续高于 5%
+        labels:
+          component: runtime-http

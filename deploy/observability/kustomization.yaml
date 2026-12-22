@@ -31,3 +31,4 @@ configMapGenerator:
     files:
       - workers-runtime.json
       - worker-metrics.json
+      - platform-usage.json

@@ -18,6 +18,12 @@ VictoriaMetrics 单节点版同时提供写入、存储和查询，集群版的 
 
 选择环境、比较版本和解读面板的步骤见 [Workers 观测](../../user-docs/src/content/docs/guides/workers-observability.md)。
 
+## 平台管理
+
+平台概览和用量页复用 `worker_metrics.grafana_url`，按固定 UID 打开 `krun-platform-usage` 和 `krun-workers-runtime`。将 `platform-usage.json` 与现有看板一起部署到相同 Grafana，使用已有 `victoria-metrics` 数据源。使用独立 Grafana 时导入对应 JSON，按需同步 `alerts.yaml`。平台级看板应由 Grafana 单独限制访问权限。嵌入要求允许来自控制台的 iframe，并让浏览器能登录 Grafana。控制台不传递 Grafana 令牌。未配置看板时仍可查询业务清单和配额。
+
+用量看板的请求量、5xx、P95 和活跃 Worker 数统计所选时间段，折线按采样时间点计算 Top 10。指标 `organization_id` 在工作空间中是 Workspace ID，旧资源使用组织 ID。控制台的「全平台工作空间」可查所属组织。无采样记录的 Worker 不参与排名。监控数据保留期由 VictoriaMetrics 管理。
+
 ## 配置收敛与业务入口
 
 **Runtime configuration convergence** 按 serving Pod 观测配置新鲜度与 ACK。
@@ -36,7 +42,7 @@ VictoriaMetrics 单节点版同时提供写入、存储和查询，集群版的 
 使用该网络用户实际访问的域名。目标用 HTTPS URL 配置，保留标准证书验证。
 [Blackbox Exporter 探测配置](https://github.com/prometheus/blackbox_exporter/blob/v0.28.0/CONFIGURATION.md)
 
-Grafana 预置两条独立的告警。已发现的 Runtime Pod 持续 2 分钟未收敛或采集失败时告警。
+Grafana 预置三条独立的告警。资源池五分钟内至少有 100 次请求且 HTTP 5xx 比例持续五分钟高于 5% 时触发告警。已发现的 Runtime Pod 持续 2 分钟未收敛或采集失败时告警。
 已配置的入口探测持续 1 分钟失败或采集失败时告警。若 vmagent 整体停采，面板会缺少新样本。
 采集链路存活和数据新鲜度由部署侧监控。外部通知使用部署方配置的
 [Grafana 联系点与通知策略](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/)。

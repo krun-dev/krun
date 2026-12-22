@@ -242,6 +242,9 @@ func (s *Store) ReserveBuildArtifact(ctx context.Context, id, replica string, ar
 		return err
 	}
 	if !previouslyStored {
+		if err := checkCapacity(ctx, tx, artifact.Organization, "artifact_bytes", int64(artifact.Size)); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO krun_worker_artifacts
 		(artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at)
 		VALUES ($1,$2,'staging',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)

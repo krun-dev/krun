@@ -39,6 +39,9 @@ func (s *Store) writeWorkerBuckets(ctx context.Context, tx pgx.Tx, before, after
 			CreatedAt: bucket.Created,
 		}
 		if !exists {
+			if err := checkCapacity(ctx, tx, bucket.Organization, "buckets", 1); err != nil {
+				return err
+			}
 			if err := storageMutation(ctx, tx, s.orm.NewInsert().Model(&row).On("CONFLICT DO NOTHING").Returning("NULL"), true); err != nil {
 				return err
 			}
