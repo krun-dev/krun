@@ -2,7 +2,6 @@ package gitrepository
 
 import (
 	"errors"
-	"net/http"
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
@@ -33,7 +32,7 @@ func (githubProxyTransport) NewUploadPackSession(ep *transport.Endpoint, auth tr
 	dst := *ep
 	dst.Protocol = "https"
 	dst.Proxy = transport.ProxyOptions{}
-	cli := githttp.NewClient(&http.Client{Transport: tr, CheckRedirect: upstream.RejectRedirect})
+	cli := githttp.NewClient(upstream.NewClient(0, tr, upstream.RejectRedirect))
 	return cli.NewUploadPackSession(&dst, auth)
 }
 

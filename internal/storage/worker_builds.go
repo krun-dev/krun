@@ -2,11 +2,13 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 var ErrArtifactBeingCollected = errors.New("artifact is being garbage-collected")
@@ -17,27 +19,35 @@ var ErrBuildClaimLost = errors.New("build claim is no longer owned")
 // lease, or takes over a lease whose owner stopped making progress. A
 // controller calls this before every externally-visible build side effect.
 func (s *Store) ClaimBuild(ctx context.Context, id, replica string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_builds
-		SET state='building', claimed_by=$2, claimed_at=now(), started_at=COALESCE(started_at,now())
-		WHERE build_id=$1 AND NOT EXISTS (SELECT 1 FROM krun_worker_cleanup c WHERE c.worker_id=krun_worker_builds.worker_id) AND (
-			state='queued'
-			OR (state IN ('fetching','building') AND (
-				claimed_by=$2 OR claimed_at IS NULL OR claimed_at < now() - $3::interval
-			))
-		)`, id, replica, workerClaimLease)
+	result, err := s.orm.NewUpdate().Model((*models.Build)(nil)).
+		Set("state = 'building'").
+		Set("claimed_by = ?", replica).
+		Set("claimed_at = now()").
+		Set("started_at = COALESCE(started_at, now())").
+		Where("build_id = ?", id).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_cleanup c WHERE c.worker_id = krun_worker_builds.worker_id)").
+		Where("(state = 'queued' OR (state IN ('fetching','building') AND (claimed_by = ? OR claimed_at IS NULL OR claimed_at < now() - ?::interval)))", replica, workerClaimLease).
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (s *Store) RenewBuildClaim(ctx context.Context, id, replica string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_builds SET claimed_at=now()
-		WHERE build_id=$1 AND claimed_by=$2 AND state IN ('fetching','building') AND NOT EXISTS (SELECT 1 FROM krun_worker_cleanup c WHERE c.worker_id=krun_worker_builds.worker_id)`, id, replica)
+	result, err := s.orm.NewUpdate().Model((*models.Build)(nil)).
+		Set("claimed_at = now()").
+		Where("build_id = ?", id).
+		Where("claimed_by = ?", replica).
+		Where("state IN ('fetching','building')").
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_cleanup c WHERE c.worker_id = krun_worker_builds.worker_id)").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 // setClaimedBuildState applies a controller transition only while this replica
@@ -45,12 +55,17 @@ func (s *Store) RenewBuildClaim(ctx context.Context, id, replica string) (bool, 
 // used for controller progress because their read happens before the write
 // transaction and can otherwise revive a terminal build.
 func (s *Store) SetClaimedBuildState(ctx context.Context, id, replica, from, to string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_builds SET state=$4
-		WHERE build_id=$1 AND claimed_by=$2 AND state=$3`, id, replica, from, to)
+	result, err := s.orm.NewUpdate().Model((*models.Build)(nil)).
+		Set("state = ?", to).
+		Where("build_id = ?", id).
+		Where("claimed_by = ?", replica).
+		Where("state = ?", from).
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (s *Store) SetClaimedBuildRepository(ctx context.Context, id, replica string, source domain.WorkerBuildRepository) (bool, error) {
@@ -58,13 +73,17 @@ func (s *Store) SetClaimedBuildRepository(ctx context.Context, id, replica strin
 	if err != nil {
 		return false, err
 	}
-
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_builds SET repository=$3
-		WHERE build_id=$1 AND claimed_by=$2 AND state IN ('fetching','building')`, id, replica, raw)
+	result, err := s.orm.NewUpdate().Model((*models.Build)(nil)).
+		Set("repository = ?", json.RawMessage(raw)).
+		Where("build_id = ?", id).
+		Where("claimed_by = ?", replica).
+		Where("state IN ('fetching','building')").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 // storeClaimedRepositoryBuild atomically persists the fetched source metadata,
@@ -135,7 +154,10 @@ func (s *Store) StoreClaimedRepositoryBuild(ctx context.Context, id, replica str
 // packed into a bundle, and drops the inlined copy.
 func (s *Store) SetBuildSource(ctx context.Context, id, key string) error {
 	var organization string
-	if err := s.pool.QueryRow(ctx, `SELECT org_id FROM krun_worker_builds WHERE build_id=$1`, id).Scan(&organization); err != nil {
+	if err := s.orm.NewSelect().Model((*models.Build)(nil)).
+		Column("org_id").
+		Where("build_id = ?", id).
+		Scan(ctx, &organization); err != nil {
 		return err
 	}
 	return s.registerGeneratedBuildSource(ctx, id, organization, key)
@@ -156,29 +178,40 @@ func (s *Store) finishBuildOwned(ctx context.Context, id, replica, state, messag
 		return errors.New("finishBuild requires a terminal state")
 	}
 
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.beginORMTransaction(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	var worker string
-	err = tx.QueryRow(ctx, `UPDATE krun_worker_builds
-		SET state=$2, error=$3, artifact_id=$4, finished_at=now()
-		WHERE build_id=$1 AND state NOT IN ('succeeded','failed')
-		  AND ($5='' OR claimed_by=$5)
-		RETURNING worker_id`, id, state, message, artifact, replica).Scan(&worker)
-	if errors.Is(err, pgx.ErrNoRows) {
+	update := tx.orm.NewUpdate().Model((*models.Build)(nil)).
+		Set("state = ?", state).
+		Set("error = ?", message).
+		Set("artifact_id = ?", artifact).
+		Set("finished_at = now()").
+		Where("build_id = ?", id).
+		Where("state NOT IN ('succeeded','failed')")
+	if replica != "" {
+		update = update.Where("claimed_by = ?", replica)
+	}
+	err = update.Returning("worker_id").Scan(ctx, &worker)
+	if errors.Is(err, sql.ErrNoRows) {
 		return tx.Commit(ctx)
 	}
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE krun_workers
-		SET active_build_count=GREATEST(active_build_count-1,0), updated_at=now()
-		WHERE worker_id=$1`, worker); err != nil {
+	if _, err = tx.orm.NewUpdate().Model((*models.Worker)(nil)).
+		Set("active_build_count = GREATEST(active_build_count - 1, 0)").
+		Set("updated_at = now()").
+		Where("worker_id = ?", worker).
+		Exec(ctx); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE krun_worker_build_private SET log_key=$2 WHERE build_id=$1`, id, logKey); err != nil {
+	if _, err = tx.orm.NewUpdate().Model((*models.BuildPrivate)(nil)).
+		Set("log_key = ?", logKey).
+		Where("build_id = ?", id).
+		Exec(ctx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

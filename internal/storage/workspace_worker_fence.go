@@ -2,10 +2,12 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 	"github.com/uptrace/bun"
 )
 
@@ -47,9 +49,12 @@ func (s *Store) WorkspaceWriteContext(ctx context.Context, workspace, parent str
 		return ctx, nil
 	}
 	fence := workspaceFence{id: workspace, parent: parent}
-	err := s.pool.QueryRow(ctx, `SELECT ownership_revision FROM krun_workspaces WHERE workspace_id=$1 AND org_id=$2`,
-		workspace, parent).Scan(&fence.revision)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.orm.NewSelect().Model((*models.Workspace)(nil)).
+		Column("ownership_revision").
+		Where("workspace_id = ?", workspace).
+		Where("org_id = ?", parent).
+		Scan(ctx, &fence.revision)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ctx, domain.NotFound()
 	}
 	if err != nil {

@@ -79,7 +79,7 @@ func (c *Client) readBuildLogObject(ctx context.Context, target string) (string,
 	if err != nil {
 		return "", errors.New("invalid log object request")
 	}
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("log redirects refused") }}
+	client := newRefuseRedirectClient(20*time.Second, "log redirects refused")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", errors.New("unable to read build log object")

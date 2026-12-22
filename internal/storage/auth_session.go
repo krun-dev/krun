@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage/models"
 )
@@ -30,11 +29,16 @@ func (s *Store) APIKeyCredential(ctx context.Context, hash string) (string, int,
 	}
 	var id string
 	var revision int
-	err := s.pool.QueryRow(ctx, `SELECT k.key_id,k.revision
-		FROM krun_api_key_credentials c JOIN krun_api_keys k USING(key_id)
-		WHERE c.hash=$1 AND (c.expires_at IS NULL OR c.expires_at>now())
-		ORDER BY c.expires_at NULLS FIRST, c.key_id LIMIT 1`, hash).Scan(&id, &revision)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.orm.NewSelect().
+		TableExpr("krun_api_key_credentials AS c").
+		Join("JOIN krun_api_keys AS k USING (key_id)").
+		ColumnExpr("k.key_id, k.revision").
+		Where("c.hash = ?", hash).
+		Where("(c.expires_at IS NULL OR c.expires_at > now())").
+		OrderExpr("c.expires_at NULLS FIRST, c.key_id").
+		Limit(1).
+		Scan(ctx, &id, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, false, nil
 	}
 	return id, revision, err == nil, err

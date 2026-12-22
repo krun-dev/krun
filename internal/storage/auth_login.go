@@ -2,16 +2,14 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	sql "database/sql"
 	"errors"
 	"sort"
 	"time"
 
-	models "github.com/krun-dev/krun/internal/storage/models"
-
-	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 type loginStatePayload struct {
@@ -28,16 +26,21 @@ type loginStatePayload struct {
 // in the same transaction. Concurrent starts cannot create two valid states at
 // the same generation.
 func (s *Store) BeginLoginState(ctx context.Context, browserHash string, expected domain.Browser, stateHash string, login domain.Login) (domain.Login, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.beginORMTransaction(ctx)
 	if err != nil {
 		return domain.Login{}, err
 	}
 	defer tx.Rollback(ctx)
 	var generation int
-	err = tx.QueryRow(ctx, `UPDATE krun_browsers SET generation=generation+1
-		WHERE browser_hash=$1 AND generation=$2 AND csrf=$3 AND expires_at > now()
-		RETURNING generation`, browserHash, expected.Generation, expected.CSRF).Scan(&generation)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err = tx.orm.NewUpdate().Model((*models.Browser)(nil)).
+		Set("generation = generation + 1").
+		Where("browser_hash = ?", browserHash).
+		Where("generation = ?", expected.Generation).
+		Where("csrf = ?", expected.CSRF).
+		Where("expires_at > now()").
+		Returning("generation").
+		Scan(ctx, &generation)
+	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Login{}, domain.ForbiddenCode("AUTH_STATE_INVALID", "Login state changed")
 	}
 	if err != nil {
@@ -56,9 +59,14 @@ func (s *Store) BeginLoginState(ctx context.Context, browserHash string, expecte
 	if err != nil {
 		return domain.Login{}, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO krun_auth_states
-		(state_hash, kind, payload, expires_at, consumed)
-		VALUES ($1,'login',$2,$3,$4)`, stateHash, payload, login.Expires, login.Consumed); err != nil {
+	row := models.AuthState{
+		StateHash: stateHash,
+		Kind:      "login",
+		Payload:   payload,
+		ExpiresAt: login.Expires,
+		Consumed:  login.Consumed,
+	}
+	if _, err = tx.orm.NewInsert().Model(&row).Returning("NULL").Exec(ctx); err != nil {
 		return domain.Login{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -74,7 +82,7 @@ type emailSendLock struct{ scope, hash string }
 // that transaction. This closes the count-then-insert race without storing raw
 // email addresses or client IPs in the lock table.
 func (s *Store) BeginEmailLogin(ctx context.Context, browserHash string, expected domain.Browser, challengeHash string, login domain.EmailLogin, window time.Duration, ipLimit int) (domain.EmailLogin, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.beginORMTransaction(ctx)
 	if err != nil {
 		return domain.EmailLogin{}, err
 	}
@@ -96,38 +104,59 @@ func (s *Store) BeginEmailLogin(ctx context.Context, browserHash string, expecte
 		}
 	}
 	since := now().Add(-window)
-	var fromIP int
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM krun_email_logins WHERE ip=$1 AND sent_at >= $2`, login.IP, since).Scan(&fromIP); err != nil {
+	fromIP, err := tx.orm.NewSelect().Model((*models.EmailLogin)(nil)).
+		Where("ip = ?", login.IP).
+		Where("sent_at >= ?", since).
+		Count(ctx)
+	if err != nil {
 		return domain.EmailLogin{}, err
 	}
-	if fromIP >= ipLimit {
+	if fromIP >= int64(ipLimit) {
 		return domain.EmailLogin{}, domain.Problem(429, "RATE_LIMITED", "Try again later")
 	}
-	var recent bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM krun_email_logins WHERE sent_at >= $1 AND (email=$2 OR browser_hash=$3)
-	)`, since, login.Email, browserHash).Scan(&recent); err != nil {
+	recent, err := tx.orm.NewSelect().Model((*models.EmailLogin)(nil)).
+		Where("sent_at >= ?", since).
+		Where("(email = ? OR browser_hash = ?)", login.Email, browserHash).
+		Exists(ctx)
+	if err != nil {
 		return domain.EmailLogin{}, err
 	}
 	if recent {
 		return domain.EmailLogin{}, domain.Problem(429, "RATE_LIMITED", "Wait 60 seconds before requesting another code")
 	}
 	var generation int
-	err = tx.QueryRow(ctx, `UPDATE krun_browsers SET generation=generation+1, expires_at=$4
-		WHERE browser_hash=$1 AND generation=$2 AND csrf=$3 AND expires_at > now()
-		RETURNING generation`, browserHash, expected.Generation, expected.CSRF, now().Add(15*time.Minute)).Scan(&generation)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err = tx.orm.NewUpdate().Model((*models.Browser)(nil)).
+		Set("generation = generation + 1").
+		Set("expires_at = ?", now().Add(15*time.Minute)).
+		Where("browser_hash = ?", browserHash).
+		Where("generation = ?", expected.Generation).
+		Where("csrf = ?", expected.CSRF).
+		Where("expires_at > now()").
+		Returning("generation").
+		Scan(ctx, &generation)
+	if errors.Is(err, sql.ErrNoRows) {
 		return domain.EmailLogin{}, domain.ForbiddenCode("AUTH_STATE_INVALID", "Login state changed")
 	}
 	if err != nil {
 		return domain.EmailLogin{}, err
 	}
 	login.Generation = generation
-	if _, err = tx.Exec(ctx, `INSERT INTO krun_email_logins
-		(challenge_hash, provider, browser_hash, fingerprint, email, code_hash, return_to, ip, generation, attempts, sent_at, expires_at, consumed)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, challengeHash, login.Provider,
-		login.Browser, login.Fingerprint, login.Email, login.CodeHash, login.ReturnTo, login.IP,
-		login.Generation, login.Attempts, login.Sent, login.Expires, login.Consumed); err != nil {
+	row := models.EmailLogin{
+		ChallengeHash: challengeHash,
+		Provider:      login.Provider,
+		BrowserHash:   login.Browser,
+		Fingerprint:   login.Fingerprint,
+		Email:         login.Email,
+		CodeHash:      login.CodeHash,
+		ReturnTo:      login.ReturnTo,
+		IP:            login.IP,
+		Generation:    login.Generation,
+		Attempts:      login.Attempts,
+		SentAt:        login.Sent,
+		ExpiresAt:     login.Expires,
+		Consumed:      login.Consumed,
+	}
+	if _, err = tx.orm.NewInsert().Model(&row).Returning("NULL").Exec(ctx); err != nil {
 		return domain.EmailLogin{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -155,11 +184,17 @@ func (s *Store) LoginState(ctx context.Context, hash string) (domain.Login, bool
 // consumeLoginState marks a login transaction used. The conditional update is
 // what makes a replayed callback lose: rows affected is 0 when it was taken.
 func (s *Store) ConsumeLoginState(ctx context.Context, hash string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_auth_states SET consumed=true WHERE state_hash=$1 AND kind='login' AND consumed=false`, hash)
+	result, err := s.orm.NewUpdate().Model((*models.AuthState)(nil)).
+		Set("consumed = TRUE").
+		Where("state_hash = ?", hash).
+		Where("kind = 'login'").
+		Where("consumed = FALSE").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (s *Store) EmailLogin(ctx context.Context, hash string) (domain.EmailLogin, bool, error) {
@@ -188,9 +223,16 @@ func (s *Store) InvalidateEmailLogin(ctx context.Context, hash string) error {
 // challenge is live. The conditional update prevents concurrent requests from
 // losing increments or exceeding the attempt budget with stale snapshots.
 func (s *Store) FailEmailLogin(ctx context.Context, hash string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_email_logins SET attempts=attempts+1 WHERE challenge_hash=$1 AND consumed=false AND attempts < 5 AND expires_at > now()`, hash)
+	result, err := s.orm.NewUpdate().Model((*models.EmailLogin)(nil)).
+		Set("attempts = attempts + 1").
+		Where("challenge_hash = ?", hash).
+		Where("consumed = FALSE").
+		Where("attempts < 5").
+		Where("expires_at > now()").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }

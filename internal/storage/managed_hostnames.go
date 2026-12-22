@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
+	"github.com/uptrace/bun"
 )
 
 // A change to any target causes its entire hostname to be read in the same
@@ -37,18 +39,26 @@ func (s *Store) ManagedHostnames(ctx context.Context, org string) ([]domain.Mana
 // ApplicationHostnameOptions lists eligible hostnames and their shared revisions
 // without loading routes that point to other targets.
 func (s *Store) ApplicationHostnameOptions(ctx context.Context, org string, suffixes []string) ([]domain.ManagedHostnameOption, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT host,revision FROM krun_worker_hostnames
-		WHERE org_id=$1 AND domain_type='application' AND NOT retired AND suffix_id=ANY($2)
-		ORDER BY host`, org, suffixes)
+	if len(suffixes) == 0 {
+		return []domain.ManagedHostnameOption{}, nil
+	}
+	var rows []models.Hostname
+	err := s.orm.NewSelect().Model(&rows).
+		Column("host", "revision").
+		Where("org_id = ?", org).
+		Where("domain_type = 'application'").
+		Where("NOT retired").
+		Where("suffix_id IN (?)", bun.In(suffixes)).
+		Order("host ASC").
+		Scan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	options, err := pgx.CollectRows(rows, pgx.RowToStructByPos[domain.ManagedHostnameOption])
-	if options == nil && err == nil {
-		options = []domain.ManagedHostnameOption{}
+	options := make([]domain.ManagedHostnameOption, 0, len(rows))
+	for _, row := range rows {
+		options = append(options, domain.ManagedHostnameOption{Host: row.Host, Revision: row.Revision})
 	}
-	return options, err
+	return options, nil
 }
 
 func (s *Store) WorkerManagedHostnames(ctx context.Context, org, worker string) ([]domain.ManagedHostname, error) {

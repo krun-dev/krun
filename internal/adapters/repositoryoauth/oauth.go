@@ -103,11 +103,7 @@ func (s *Client) repositoryHTTPContext(parent context.Context, provider appconfi
 	if err != nil {
 		return nil, nil, err
 	}
-	client := &http.Client{
-		Transport:     RepositoryOAuthResponseLimit{base: transport, limit: limit},
-		Timeout:       15 * time.Second,
-		CheckRedirect: upstreamhttp.RejectRedirect,
-	}
+	client := upstreamhttp.NewClient(15*time.Second, RepositoryOAuthResponseLimit{base: transport, limit: limit}, upstreamhttp.RejectRedirect)
 	ctx, stop := context.WithTimeout(parent, 15*time.Second)
 	cancel := func() {
 		stop()

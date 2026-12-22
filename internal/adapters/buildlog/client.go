@@ -3,7 +3,6 @@
 package buildlog
 
 import (
-	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -12,13 +11,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/krun-dev/krun/internal/adapters/victorialogs"
 	"github.com/krun-dev/krun/internal/domain"
 )
 
@@ -79,11 +78,6 @@ func validRow(key []byte, line Line, stream, proof string) bool {
 	return hmac.Equal(digest, signature(key, text))
 }
 
-var queryClient = &http.Client{
-	Timeout:       1500 * time.Millisecond,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
 type Position struct {
 	Phase    string
 	Sequence uint64
@@ -117,49 +111,30 @@ func ReadPage(ctx context.Context, base, key string, build domain.WorkerBuild, a
 }
 
 func read(ctx context.Context, base, key string, build domain.WorkerBuild, filter, order string, limit int) ([]Line, error) {
-	endpoint, err := url.JoinPath(base, "select/logsql/query")
-	if err != nil {
-		return nil, err
-	}
 	// Quote every identifier. Auth comes from krun, never from the log data.
 	query := `_time:8d AND component:="worker-build" AND organization:=` + strconv.Quote(build.Organization) +
 		` AND worker:=` + strconv.Quote(build.Worker) + ` AND build_id:=` + strconv.Quote(build.ID) +
 		filter + ` | sort by (phase ` + order + `, sequence ` + order + `) | limit ` +
 		strconv.Itoa(limit) + ` | fields _msg, _time, phase, sequence, stream, log_proof`
-	form := url.Values{"query": {query}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := queryClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("VictoriaLogs rejected the build log query")
-	}
-	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
 	lines := []Line{}
 	seen := map[[2]string]bool{}
 	rowKeys := map[string][]byte{}
 	for _, phase := range []string{"0", "1"} {
 		rowKeys[phase], _ = hex.DecodeString(RowKey(key, build, phase))
 	}
-	for scanner.Scan() {
+	err := victorialogs.Query(ctx, base, url.Values{"query": {query}}, 1500*time.Millisecond, 4<<20, func(raw []byte) error {
 		var row struct {
 			Line
 			Stream string `json:"stream"`
 			Proof  string `json:"log_proof"`
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
-			return nil, err
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return err
 		}
 		line := row.Line
 		if direct(build.Job) || row.Proof != "" {
 			if len(key) < 32 || !validRow(rowKeys[line.Phase], line, row.Stream, row.Proof) {
-				continue
+				return nil
 			}
 		}
 		k := [2]string{line.Phase, line.Sequence}
@@ -167,8 +142,12 @@ func read(ctx context.Context, base, key string, build domain.WorkerBuild, filte
 			lines = append(lines, line)
 			seen[k] = true
 		}
+		return nil
+	})
+	if errors.Is(err, victorialogs.ErrRejected) {
+		return nil, errors.New("VictoriaLogs rejected the build log query")
 	}
-	if err := scanner.Err(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	sort.Slice(lines, func(i, j int) bool {

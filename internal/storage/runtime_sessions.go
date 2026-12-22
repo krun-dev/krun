@@ -5,29 +5,63 @@ import (
 	"errors"
 
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 func (s *Store) OpenRuntimeSession(ctx context.Context, pool, pod, epoch, session string) error {
 	if pod == "" || len(pod) > 128 {
 		return domain.Invalid("SESSION_INVALID", "Invalid runtime session identity")
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO worker_runtime_sessions(pod_uid,pool,config_epoch,session_id) VALUES($1,$2,$3,$4)
-		ON CONFLICT(pod_uid) DO UPDATE SET pool=excluded.pool,config_epoch=excluded.config_epoch,session_id=excluded.session_id,
-		inventory_complete=false,connected=true,fresh=false,rejected=false,updated_at=now()`, pod, pool, epoch, session)
+	row := models.RuntimeSession{
+		PodUID:      pod,
+		Pool:        pool,
+		ConfigEpoch: epoch,
+		SessionID:   session,
+	}
+	_, err := s.orm.NewInsert().Model(&row).
+		Column("pod_uid", "pool", "config_epoch", "session_id").
+		On("CONFLICT (pod_uid) DO UPDATE").
+		Set("pool = EXCLUDED.pool").
+		Set("config_epoch = EXCLUDED.config_epoch").
+		Set("session_id = EXCLUDED.session_id").
+		Set("inventory_complete = FALSE").
+		Set("connected = TRUE").
+		Set("fresh = FALSE").
+		Set("rejected = FALSE").
+		Set("updated_at = now()").
+		Returning("NULL").
+		Exec(ctx)
 	return err
 }
 
 func (s *Store) TouchRuntimeSession(ctx context.Context, pod, session string, complete, fresh bool) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE worker_runtime_sessions SET inventory_complete=$3,fresh=$4,updated_at=now()
-		WHERE pod_uid=$1 AND session_id=$2 AND connected`, pod, session, complete, fresh)
-	if err == nil && tag.RowsAffected() != 1 {
+	result, err := s.orm.NewUpdate().Model((*models.RuntimeSession)(nil)).
+		Set("inventory_complete = ?", complete).
+		Set("fresh = ?", fresh).
+		Set("updated_at = now()").
+		Where("pod_uid = ?", pod).
+		Where("session_id = ?", session).
+		Where("connected").
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count != 1 {
 		return errors.New("runtime session was replaced or expired")
 	}
 	return err
 }
 
 func (s *Store) CloseRuntimeSession(ctx context.Context, pod, session string, rejected bool) error {
-	_, err := s.pool.Exec(ctx, `UPDATE worker_runtime_sessions SET connected=false,fresh=false,rejected=$3,updated_at=now() WHERE pod_uid=$1 AND session_id=$2`, pod, session, rejected)
+	_, err := s.orm.NewUpdate().Model((*models.RuntimeSession)(nil)).
+		Set("connected = FALSE").
+		Set("fresh = FALSE").
+		Set("rejected = ?", rejected).
+		Set("updated_at = now()").
+		Where("pod_uid = ?", pod).
+		Where("session_id = ?", session).
+		Exec(ctx)
 	return err
 }
 
@@ -42,23 +76,17 @@ func (s *Store) RuntimePropagation(ctx context.Context, pool, worker, environmen
 		return out, err
 	}
 	if !confirmed {
-		rows, err := s.pool.Query(ctx, `SELECT pod_uid FROM worker_runtime_sessions WHERE pool=$1 AND updated_at>now()-interval '1 minute' ORDER BY pod_uid`, pool)
+		var discovered []string
+		err := s.orm.NewSelect().Model((*models.RuntimeSession)(nil)).
+			Column("pod_uid").
+			Where("pool = ?", pool).
+			Where("updated_at > now() - interval '1 minute'").
+			Order("pod_uid ASC").
+			Scan(ctx, &discovered)
 		if err != nil {
 			return out, err
 		}
-		for rows.Next() {
-			var id string
-			if err = rows.Scan(&id); err != nil {
-				rows.Close()
-				return out, err
-			}
-			pods = append(pods, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return out, err
-		}
+		pods = append(pods, discovered...)
 		out.Total = len(pods)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT s.pod_uid,s.connected,s.fresh,s.inventory_complete,s.rejected,

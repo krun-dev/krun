@@ -13,7 +13,14 @@ import (
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	domain "github.com/krun-dev/krun/internal/domain"
+	corev1 "k8s.io/api/core/v1"
 )
+
+func (k *Client) GetBuildJob(ctx context.Context, name string) (WorkerJob, error) {
+	var job WorkerJob
+	err := k.Call(ctx, http.MethodGet, k.Jobs()+"/"+url.PathEscape(name), nil, &job)
+	return job, err
+}
 
 type WorkerJob struct {
 	Metadata struct {
@@ -308,14 +315,14 @@ func (k *Client) AdoptBuildInput(ctx context.Context, name string, job WorkerJob
 }
 
 func (k *Client) BuildLog(ctx context.Context, job string) string {
-	var pods WorkerPodList
+	var pods corev1.PodList
 	if k.Call(ctx, "GET", k.Core("pods")+"?labelSelector="+url.QueryEscape("job-name="+job), nil, &pods) != nil || len(pods.Items) == 0 {
 		return "Builder log unavailable"
 	}
 	var logs []string
 	for _, container := range []string{"builder-build", "builder-pack"} {
 		var text string
-		route := k.Core("pods") + "/" + pods.Items[0].Metadata.Name + "/log?container=" + url.QueryEscape(container) + "&limitBytes=16384"
+		route := k.Core("pods") + "/" + pods.Items[0].Name + "/log?container=" + url.QueryEscape(container) + "&limitBytes=16384"
 		if k.Call(ctx, "GET", route, nil, &text) == nil && strings.TrimSpace(text) != "" {
 			logs = append(logs, text)
 		}

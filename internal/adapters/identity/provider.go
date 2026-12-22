@@ -71,7 +71,7 @@ func NewHTTPClient(c appconfig.Config) *http.Client {
 			return nil
 		},
 	})
-	return &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: upstream.RejectRedirect}
+	return upstream.NewClient(5*time.Second, transport, upstream.RejectRedirect)
 }
 
 func New(ctx context.Context, c appconfig.Config, p appconfig.ProviderConfig, client *http.Client) (*Provider, error) {

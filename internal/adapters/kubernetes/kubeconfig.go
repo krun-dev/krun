@@ -3,11 +3,9 @@ package kubernetes
 import (
 	"fmt"
 	"net/url"
-	"strings"
 	"time"
 
 	appconfig "github.com/krun-dev/krun/internal/config"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -41,24 +39,9 @@ func newKubeconfigClient(config *appconfig.WorkersConfig) (*Client, error) {
 		return nil, fmt.Errorf("Workers kubeconfig server must be an HTTPS URL without credentials, query or fragment")
 	}
 	settings.Timeout = 10 * time.Second
-	client, err := rest.HTTPClientFor(settings)
+	client, err := newClientFromRESTConfig(config, settings)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Workers kubeconfig transport: %w", err)
 	}
-	return &Client{
-		Base:                  strings.TrimSuffix(settings.Host, "/"),
-		TokenFile:             settings.BearerTokenFile,
-		Client:                client,
-		Namespace:             config.Namespace,
-		NpmRegistry:           config.NPMRegistry,
-		runtimeClass:          config.BuilderRuntimeClass,
-		timeoutSeconds:        config.BuilderTimeoutSeconds,
-		requestTimeoutSeconds: config.GatewayRequestTimeoutSeconds,
-		builderBuildResources: config.BuilderBuildResources,
-		builderPackResources:  config.BuilderPackResources,
-		builderNodeSelector:   config.BuilderNodeSelector,
-		builderTolerations:    config.BuilderTolerations,
-		builderInputMode:      config.BuilderInputMode,
-		builderLogs:           config.BuilderLogs,
-	}, nil
+	return client, nil
 }

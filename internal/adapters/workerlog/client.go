@@ -1,15 +1,15 @@
 package workerlog
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
+	"io"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/krun-dev/krun/internal/adapters/victorialogs"
 )
 
 type Query struct {
@@ -30,48 +30,33 @@ type Entry struct {
 	Stack     string    `json:"stack,omitempty"`
 }
 
-var queryClient = &http.Client{
-	Timeout:       3 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
 func Read(ctx context.Context, base string, q Query) ([]Entry, error) {
-	endpoint, err := url.JoinPath(base, "select/logsql/query")
-	if err != nil {
-		return nil, err
-	}
-	query := logFilter(q)
-	query += ` | fields _time, _msg, level, version, stack`
+	query := logFilter(q) + ` | fields _time, _msg, level, version, stack`
 	form := url.Values{
 		"query": {query},
 		"start": {q.From.Format(time.RFC3339Nano)},
 		"end":   {q.To.Format(time.RFC3339Nano)},
 		"limit": {strconv.Itoa(q.Limit)},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := queryClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errors.New("VictoriaLogs rejected the Worker log query")
-	}
 	entries := make([]Entry, 0, q.Limit)
-	// The Scanner caps each row at 64 KiB and the request caps the number of rows.
-	scanner := bufio.NewScanner(resp.Body)
-	for len(entries) < q.Limit && scanner.Scan() {
+	err := victorialogs.Query(ctx, base, form, 3*time.Second, 0, func(line []byte) error {
+		if len(entries) >= q.Limit {
+			return io.EOF
+		}
 		var entry Entry
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			return nil, err
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return err
 		}
 		entries = append(entries, entry)
+		if len(entries) >= q.Limit {
+			return io.EOF
+		}
+		return nil
+	})
+	if errors.Is(err, victorialogs.ErrRejected) {
+		return nil, errors.New("VictoriaLogs rejected the Worker log query")
 	}
-	if err := scanner.Err(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return entries, nil

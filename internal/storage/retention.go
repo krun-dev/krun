@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 const WorkerConfigurationRetain = 30 * 24 * time.Hour
@@ -149,27 +150,31 @@ func (s *Store) GarbageArtifacts(ctx context.Context, cutoff time.Time, limit in
 }
 
 func (s *Store) ClaimGarbageArtifact(ctx context.Context, id, replica string, expectedRevision int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_artifacts a
-		SET state='deleting', gc_claimed_by=$2, gc_claimed_at=now()
-		WHERE a.artifact_id=$1 AND (
-			a.state IN ('staging','finalized') OR (a.state='deleting' AND (a.gc_claimed_at IS NULL OR a.gc_claimed_at < now() - $3::interval))
-		)
-		AND a.use_revision=$4
-		AND NOT EXISTS (SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id=a.artifact_id)
-		AND NOT EXISTS (SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id=a.artifact_id)`, id, replica, workerArtifactGCLease, expectedRevision)
+	result, err := s.orm.NewUpdate().Model((*models.Artifact)(nil)).
+		Set("state = 'deleting'").
+		Set("gc_claimed_by = ?", replica).
+		Set("gc_claimed_at = now()").
+		Where("artifact_id = ?", id).
+		Where("(state IN ('staging','finalized') OR (state = 'deleting' AND (gc_claimed_at IS NULL OR gc_claimed_at < now() - ?::interval)))", workerArtifactGCLease).
+		Where("use_revision = ?", expectedRevision).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id = krun_worker_artifacts.artifact_id)").
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id = krun_worker_artifacts.artifact_id)").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (s *Store) DeleteGarbageArtifact(ctx context.Context, id, replica string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_artifacts a
-		WHERE a.artifact_id=$1 AND a.state='deleting' AND a.gc_claimed_by=$2 AND NOT EXISTS (
-			SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id=a.artifact_id
-		) AND NOT EXISTS (
-			SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id=a.artifact_id
-		)`, id, replica)
+	_, err := s.orm.NewDelete().Model((*models.Artifact)(nil)).
+		Where("artifact_id = ?", id).
+		Where("state = 'deleting'").
+		Where("gc_claimed_by = ?", replica).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id = krun_worker_artifacts.artifact_id)").
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id = krun_worker_artifacts.artifact_id)").
+		Exec(ctx)
 	return err
 }
 
@@ -178,15 +183,21 @@ func (s *Store) DeleteGarbageArtifact(ctx context.Context, id, replica string) e
 // can never succeed; an operator must clean the old store and then remove (or
 // deliberately re-home) this metadata row.
 func (s *Store) BlockGarbageArtifact(ctx context.Context, id, replica string, expectedRevision int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_artifacts a
-		SET state='cleanup_blocked', gc_claimed_by=$2, gc_claimed_at=now()
-		WHERE artifact_id=$1 AND use_revision=$3 AND state IN ('staging','finalized','deleting')
-		AND NOT EXISTS (SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id=a.artifact_id)
-		AND NOT EXISTS (SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id=a.artifact_id)`, id, replica, expectedRevision)
+	result, err := s.orm.NewUpdate().Model((*models.Artifact)(nil)).
+		Set("state = 'cleanup_blocked'").
+		Set("gc_claimed_by = ?", replica).
+		Set("gc_claimed_at = now()").
+		Where("artifact_id = ?", id).
+		Where("use_revision = ?", expectedRevision).
+		Where("state IN ('staging','finalized','deleting')").
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_versions r WHERE r.artifact_id = krun_worker_artifacts.artifact_id)").
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_builds b WHERE b.artifact_id = krun_worker_artifacts.artifact_id)").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 // RunRetention bounds each cleanup cycle independently; callers choose logging.
