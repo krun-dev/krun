@@ -45,6 +45,27 @@ const combinedGet = await prepareStorageRequest(grant, "get", "key", {
 });
 assert.equal(combinedGet.headers["if-match"], '"a"');
 assert.equal(combinedGet.headers["if-modified-since"], "Thu, 01 Jan 2026 00:00:00 GMT");
+for (const [field, header] of [
+  ["uploadedBefore", "if-unmodified-since"],
+  ["uploadedAfter", "if-modified-since"],
+]) {
+  const date = new Date("2026-01-01T00:00:00.999Z");
+  const read = await prepareStorageRequest(grant, "get", "key", {
+    onlyIf: { [field]: date, etagMatches: "a" },
+  });
+  assert.equal(read.headers[header], "Thu, 01 Jan 2026 00:00:00 GMT");
+  assert.equal(read.headers["if-match"], '"a"');
+  for (const invalid of [new Date(NaN), null]) {
+    await assert.rejects(
+      prepareStorageRequest(grant, "get", "key", { onlyIf: { [field]: invalid } }),
+      /Invalid date condition/,
+    );
+  }
+  await assert.rejects(
+    prepareStorageRequest(grant, "put", "key", { onlyIf: { [field]: date } }),
+    /Date conditions on writes/,
+  );
+}
 await assert.rejects(
   prepareStorageRequest(grant, "put", "key", {
     onlyIf: { etagMatches: "a", etagDoesNotMatch: "*" },
@@ -161,12 +182,16 @@ const plainGet = await noRangeHeaders.get("key", {
 });
 assert.equal(await plainGet.text(), "hello");
 
-const weakNotModified = createR2Bucket(
+const notModified = createR2Bucket(
   { sign: (operation, key, opts) => prepareStorageRequest(grant, operation, key, opts) },
   {
     fetch: (target, init) => {
       if (init.method === "GET") {
-        assert.equal(init.headers?.["if-none-match"], 'W/"opaque-etag"');
+        if (init.headers["if-modified-since"]) {
+          assert.equal(init.headers["if-modified-since"], "Wed, 04 Nov 2026 01:00:00 GMT");
+        } else {
+          assert.equal(init.headers["if-none-match"], 'W/"opaque-etag"');
+        }
         return new Response(null, { status: 304 });
       }
       return new Response(null, {
@@ -181,11 +206,14 @@ const weakNotModified = createR2Bucket(
     },
   },
 );
-const conditionalMiss = await weakNotModified.get("key", {
-  onlyIf: new Headers({ "if-none-match": 'W/"opaque-etag"' }),
-});
-assert.equal(conditionalMiss.etag, "opaque-etag");
-assert.equal(conditionalMiss.body, undefined);
+for (const onlyIf of [
+  new Headers({ "if-none-match": 'W/"opaque-etag"' }),
+  { uploadedAfter: new Date("2026-11-04T01:00:00.123Z") },
+]) {
+  const conditionalMiss = await notModified.get("key", { onlyIf });
+  assert.equal(conditionalMiss.etag, "opaque-etag");
+  assert.equal(conditionalMiss.body, undefined);
+}
 
 const forbidden = createR2Bucket(
   { sign: () => prepareStorageRequest(grant, "get", "key") },

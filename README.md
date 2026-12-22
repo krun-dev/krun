@@ -29,7 +29,7 @@ krun 基于 workerd 运行模块格式的 JavaScript 和 TypeScript Worker。下
 | Secret（`secret_text`） | 通过 `env` 读取 Secret 字符串，支持控制台和 Wrangler 管理。管理接口只返回脱敏元数据。 |
 | 版本元数据（`version_metadata`） | 通过指定的 `env` binding 读取 `id`、`tag`、`timestamp`。 |
 | 静态资产（`assets`） | 支持 `env.ASSETS.fetch(request)`（名称可配置）、纯静态部署和常用路由模式，包括 SPA 回退。重写限站内路径。 [资产配置](user-docs/src/content/docs/guides/wrangler-configuration.md#静态资产配置) |
-| R2（`r2_bucket`） | 支持 S3 兼容逻辑桶的 `head`、`get`、`put`、`delete`、`list`（含 `startAfter`）和分片上传，覆盖常用 Range、读组合条件及非流式 PUT 校验和（`md5` / `sha1` / `sha256` / `sha384` / `sha512`）。每页最多 64 项，批量删除最多 1000 项。SSE-C、流式 PUT 校验和及写组合/日期条件超出兼容范围。 [R2 方法与限制](docs/workers-r2.md#已实现的-runtime-api) |
+| R2（`r2_bucket`） | 支持 S3 兼容逻辑桶的 `head`、`get`、`put`、`delete`、`list`（含 `startAfter`）和分片上传，覆盖常用 Range、读组合条件（日期可带毫秒，按秒比较）及非流式 PUT 校验和（`md5` / `sha1` / `sha256` / `sha384` / `sha512`）。每页最多 64 项，批量删除最多 1000 项。SSE-C、流式 PUT 校验和及写组合/日期条件超出兼容范围。 [R2 方法与限制](docs/workers-r2.md#已实现的-runtime-api) |
 | Hyperdrive（`hyperdrive`） | 支持 PostgreSQL 配置管理和 `env.DB.connectionString`（名称可配置）。Worker 通过 workerd 按池出网规则直连 PostgreSQL。兼容范围涵盖配置和绑定，查询缓存与平台连接池超出范围。 [PostgreSQL 托管接入](user-docs/src/content/docs/guides/workers-hyperdrive.md) |
 | 服务绑定（`service`） | 通过 `env.BINDING.fetch(request)` 调用同一组织内 Worker 的默认 HTTP 入口，支持同池和跨池。Wrangler `services` 跟随目标发布，krun 原生配置可固定目标版本。 [Cloudflare 协议适配](docs/cloudflare-api.md#服务绑定) |
 

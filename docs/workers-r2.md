@@ -99,7 +99,7 @@ KRUN_UI_ORIGIN=https://console.example.com npx playwright test tests/ui/r2.spec.
 | 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端 Last-Modified 转 Date、元数据、非流式写入的 `checksums`、Standard 存储类型 |
 | body 方法 | ReadableStream、bodyUsed、arrayBuffer、text、json、blob、writeHttpMetadata |
 | Range | offset/length、suffix，或单个 HTTP bytes range |
-| 条件 GET | ETag 条件与秒精度日期条件（支持组合条件）；支持条件 Headers |
+| 条件 GET | 支持 ETag、日期及组合条件，也可传入条件 Headers。日期可带毫秒，签名时按 S3 HTTP 日期格式截去毫秒 |
 | 条件 PUT | If-Match，或 If-None-Match `*`；412 返回 `null`，409 等保留为错误 |
 | multipart | createMultipartUpload、同步 resumeMultipartUpload、uploadPart、complete、abort |
 

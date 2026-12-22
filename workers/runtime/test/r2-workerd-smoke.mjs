@@ -185,6 +185,12 @@ export default class extends WorkerEntrypoint {
       });
       const get = await this.env.BUCKET.get('hello.txt');
       const text = await get.text();
+      const dated = await this.env.BUCKET.get('hello.txt', {
+        onlyIf: { uploadedBefore: new Date(get.uploaded.getTime() + 60123) },
+      });
+      if (await dated.text() !== text) {
+        throw new Error('subsecond conditional GET changed the response');
+      }
       const conditional = await this.env.BUCKET.get('hello.txt', {
         onlyIf: new Headers({ 'if-none-match': get.httpEtag }),
       });
