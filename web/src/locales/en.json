@@ -1046,6 +1046,8 @@
   "退役会撤除所有路由，并继续保留该域名。": "Retiring removes all routes and keeps the hostname reserved.",
   "域名后缀": "Domain suffix",
   "Worker 自定义域名": "Worker custom domains",
+  "预览地址使用双连字符，例如 dev--demo。域名前缀不能包含双连字符。": "Preview URLs use two hyphens, for example dev--demo. Domain prefixes cannot contain two consecutive hyphens.",
+  "此平台仅为自定义域名提供生产地址。": "This platform only provides production URLs for custom domains.",
   "绑定后自动提供生产和 Preview 地址。": "Binding creates production and Preview addresses automatically.",
   "生产和 Preview": "Production and Preview",
   "仅 Preview": "Preview only",

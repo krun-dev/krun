@@ -10,7 +10,7 @@ import (
 func TestConsoleCSPRestrictsDirectTransfersToConfiguredOrigins(t *testing.T) {
 	s := &Server{Config: config.Config{Workers: &config.WorkersConfig{ObjectStorage: &config.WorkerObjectStorageConfig{
 		Stores: []config.WorkerObjectStore{
-			{Endpoint: "https://tos-s3-cn-beijing.volces.com", Bucket: "example-worker-data", AddressingStyle: "virtual"},
+			{Endpoint: "https://tos-s3-cn-beijing.ivolces.com", PresignEndpoint: "https://tos-s3-cn-beijing.volces.com", Bucket: "example-worker-data", AddressingStyle: "virtual"},
 			{Endpoint: "http://127.0.0.1:9000", Bucket: "example-worker-data", AddressingStyle: "path"},
 		},
 	}}}}

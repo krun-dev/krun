@@ -184,6 +184,8 @@ providers:
 # Workers 是控制服务的必需组件。配置运行池与 secrets_active_key / secrets_keys。
 # 本地开发可用 make dev 启动完整环境。
 workers:
+  # 自定义域名预览模式。subdomain 使用多级地址，flat 使用单层地址并保留双连字符，disabled 关闭。
+  custom_domain_preview_mode: subdomain
   # 普通 Worker HTTP 请求的网关超时；SSE / WebSocket 使用独立策略。
   gateway_request_timeout_seconds: 300
   # 每个控制面副本与 Runtime Pod 都有独立的有界缓存；所有副本共用 PostgreSQL 主库。
@@ -411,7 +413,9 @@ workers:
   #   request_timeout_seconds: 600
   #   stores:
   #     - id: primary
-  #       endpoint: https://tos-s3-cn-beijing.volces.com
+  #       endpoint: https://tos-s3-cn-beijing.ivolces.com
+  #       # 可选。客户端直传和下载使用同区域公网地址，省略时沿用 endpoint。
+  #       presign_endpoint: https://tos-s3-cn-beijing.volces.com
   #       region: cn-beijing
   #       bucket: example-worker-data
   #       root_prefix: worker-data/v1
@@ -429,8 +433,8 @@ workers:
   #         role_trn: ${KRUN_OBJECT_STORAGE_ROLE:-trn:iam::1000000000:role/example}
   #         sts_endpoint: https://sts.volcengineapi.com
   # static 模式只填 type/access_key_id/secret_access_key，不具备云端会话限权。
-  # 仓库构建会把代码 checkout 到这个目录。只读根文件系统时必须指向可写卷。
-  clone_directory: /workdir
+  # 仓库构建默认使用控制面进程的系统临时目录。若根文件系统只读，请挂载可写卷并指定绝对路径。
+  # clone_directory: /workdir
   repository_providers:
     - id: github
       type: github

@@ -82,6 +82,9 @@ func writeResources(ctx context.Context, tx ormTransaction, before, after map[st
 			if _, err := tx.Exec(ctx, `INSERT INTO krun_worker_cleanup(worker_id,org_id) VALUES($1,$2) ON CONFLICT(worker_id) DO NOTHING`, id, domain.WorkerNamespace(previous.Organization, previous.Workspace)); err != nil {
 				return err
 			}
+			if err := releaseWorkerAddress(ctx, tx, "flat-preview", id); err != nil {
+				return err
+			}
 			if err := releaseWorkerAddress(ctx, tx, "worker", id); err != nil {
 				return err
 			}

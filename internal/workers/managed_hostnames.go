@@ -28,13 +28,24 @@ type WorkerCustomDomainInput struct {
 	Label    string `json:"label"`
 }
 
+// Apply deployment policy to responses without rewriting the stored per-domain choice.
+func (s *Service) hostnameView(item domain.ManagedHostname) domain.ManagedHostname {
+	if item.Type == string(appconfig.WorkerDomainCustom) && !s.Config.Workers.CustomDomainPreviewsEnabled() {
+		item.Routes = slices.Clone(item.Routes)
+		for i := range item.Routes {
+			item.Routes[i].PreviewsEnabled = false
+		}
+	}
+	return item
+}
+
 func (s *Service) typedHostnames(items []domain.ManagedHostname, types ...appconfig.WorkerDomainType) []domain.ManagedHostname {
 	out := []domain.ManagedHostname{}
 	for _, item := range items {
 		suffix, ok := s.Config.Workers.Domain(item.SuffixID)
 		kind := appconfig.WorkerDomainType(item.Type)
 		if ok && suffix.Allows(kind) && slices.Contains(types, kind) {
-			out = append(out, item)
+			out = append(out, s.hostnameView(item))
 		}
 	}
 	return out
@@ -123,8 +134,9 @@ func (s *Service) WorkerManagedHostnames(ctx context.Context, st *domain.State, 
 		}
 	}
 	return map[string]any{
-		"items":    s.typedHostnames(bindings, appconfig.WorkerDomainCustom, appconfig.WorkerDomainApplication),
-		"suffixes": customSuffixes, "application_hosts": applicationHosts,
+		"items":                      s.typedHostnames(bindings, appconfig.WorkerDomainCustom, appconfig.WorkerDomainApplication),
+		"custom_domain_preview_mode": s.Config.Workers.PreviewMode(),
+		"suffixes":                   customSuffixes, "application_hosts": applicationHosts,
 		"can_manage": canManage, "can_read_catalog": decision.Allowed,
 	}, Read, nil
 }
@@ -323,7 +335,7 @@ func (s *Service) SaveWorkerCustomDomain(ctx context.Context, st *domain.State, 
 	rules[0].PreviewsEnabled = true
 	item.Routes = rules
 	out, err := s.saveHostname(ctx, st, p, item, item.Revision, "workers.custom-domains.attach")
-	return out, Created, err
+	return s.hostnameView(out), Created, err
 }
 
 func (s *Service) managedHostnameForChange(ctx context.Context, org, host string, in ManagedHostnameInput, kind appconfig.WorkerDomainType) (domain.ManagedHostname, error) {
@@ -358,6 +370,9 @@ func (s *Service) NewManagedHostname(org, suffixID, prefix string, kind appconfi
 	}
 	label := strings.ToLower(prefix)
 	host := label + "." + suffix.Domain
+	if s.Config.Workers.ReservedPreviewLabel(prefix) {
+		return domain.ManagedHostname{}, domain.Invalid("HOSTNAME_INVALID", "Double hyphens are reserved for flat previews")
+	}
 	if !managedLabel.MatchString(prefix) || len(host) > 253 {
 		return domain.ManagedHostname{}, domain.Invalid("HOSTNAME_INVALID", "Use a single DNS label of 1–63 ASCII letters, digits or hyphens")
 	}

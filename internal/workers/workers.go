@@ -158,7 +158,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 		return nil, Read, err
 	}
 	ws := s.WorkerView(st, t)
-	customDomains, err := s.CustomPreviewDomains(ctx, ws)
+	customDomains, err := s.CustomPreviewDomains(ctx, ws, nil)
 	if err != nil {
 		return nil, Read, err
 	}
@@ -175,7 +175,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 			continue
 		}
 		env := ws.Environments[name]
-		env.PreviewHosts = CustomPreviewHosts(customDomains, name, "")
+		env.PreviewHosts = customDomains.Hosts(name, "")
 		entry := WorkerOverviewEnvironment{Environment: env, History: []domain.WorkerHistory{}}
 		versionVisible[name] = versions
 		if versions {

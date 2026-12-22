@@ -24,6 +24,7 @@ type WorkerObjectStorageConfig struct {
 type WorkerObjectStore struct {
 	ID              string                        `json:"id"`
 	Endpoint        string                        `json:"endpoint"`
+	PresignEndpoint string                        `json:"presign_endpoint,omitempty"`
 	Region          string                        `json:"region"`
 	Bucket          string                        `json:"bucket"`
 	RootPrefix      string                        `json:"root_prefix"`
@@ -123,6 +124,14 @@ func (c *WorkerObjectStorageConfig) Validate() error {
 	return nil
 }
 
+// TransferEndpoint is used only when signing URLs for end-user clients.
+func (s WorkerObjectStore) TransferEndpoint() string {
+	if s.PresignEndpoint != "" {
+		return s.PresignEndpoint
+	}
+	return s.Endpoint
+}
+
 func (s *WorkerObjectStore) validate() error {
 	if err := s.Delivery.validate(); err != nil {
 		return err
@@ -148,6 +157,11 @@ func (s *WorkerObjectStore) validate() error {
 	creds := &s.Credentials
 	if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
 		return fmt.Errorf("object_storage credential keys are required")
+	}
+	if s.PresignEndpoint != "" && s.PresignEndpoint != s.Endpoint {
+		if creds.Type != "tos_assume_role" || s.PresignEndpoint != "https://tos-s3-"+s.Region+".volces.com" {
+			return fmt.Errorf("object_storage presign_endpoint must match the store endpoint or its regional public TOS HTTPS endpoint")
+		}
 	}
 	switch creds.Type {
 	case "static":

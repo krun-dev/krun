@@ -27,7 +27,8 @@ const RuntimeRouteHostMaxBytes = 253
 
 type RuntimeRouteBinding struct {
 	EdgeConfigRoute
-	Fixed bool `json:"fixed"`
+	Fixed            bool   `json:"fixed"`
+	FlatPreviewClaim string `json:"-"`
 }
 
 type RuntimeDeployment struct {

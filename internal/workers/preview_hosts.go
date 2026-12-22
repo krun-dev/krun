@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	appconfig "github.com/krun-dev/krun/internal/config"
@@ -18,10 +19,28 @@ type customPreviewDomain struct {
 // already present before custom Preview URLs were introduced.
 var previewDeploymentLabel = regexp.MustCompile(`^d-[0-9a-f]{20}-`)
 
-func customPreviewHost(base, name, deployment string) string {
+func customPreviewHost(cfg *appconfig.WorkersConfig, base, name, deployment string) string {
 	if name == appconfig.WorkerBaseline || name != strings.ToLower(name) ||
 		!managedLabel.MatchString(name) || previewDeploymentLabel.MatchString(name) {
 		return ""
+	}
+	if !cfg.CustomDomainPreviewsEnabled() {
+		return ""
+	}
+	if cfg.PreviewMode() == appconfig.PreviewFlat {
+		prefix, suffix, ok := strings.Cut(base, ".")
+		if !ok || cfg.ReservedPreviewLabel(name) || cfg.ReservedPreviewLabel(prefix) {
+			return ""
+		}
+		if deployment != "" {
+			name = DeploymentEnvironment(deployment) + "-" + name
+		}
+		label := name + "--" + prefix
+		host := label + "." + suffix
+		if !managedLabel.MatchString(label) || len(host) > domain.RuntimeRouteHostMaxBytes || cfg.ManagedHostReserved(host) {
+			return ""
+		}
+		return host
 	}
 	label := name
 	if deployment != "" {
@@ -35,7 +54,14 @@ func customPreviewHost(base, name, deployment string) string {
 	return host
 }
 
-func (s *Service) CustomPreviewDomains(ctx context.Context, worker domain.Worker) ([]string, error) {
+// CustomPreviews resolves a batch of environments or deployments with a single
+// conflict lookup. The publication transaction rechecks ownership.
+type CustomPreviews map[string][]string
+
+func (s *Service) CustomPreviewDomains(ctx context.Context, worker domain.Worker, deployments map[string]domain.WorkerDeployment) (CustomPreviews, error) {
+	if !s.Config.Workers.CustomDomainPreviewsEnabled() {
+		return nil, nil
+	}
 	account, err := s.Store.WorkerAccountID(ctx, worker.Worker)
 	if err != nil {
 		return nil, err
@@ -51,15 +77,57 @@ func (s *Service) CustomPreviewDomains(ctx context.Context, worker domain.Worker
 			hosts = append(hosts, item.Host)
 		}
 	}
-	return hosts, nil
-}
 
-func CustomPreviewHosts(bases []string, name, deployment string) []string {
-	var hosts []string
-	for _, base := range bases {
-		if host := customPreviewHost(base, name, deployment); host != "" {
-			hosts = append(hosts, host)
+	cfg := s.Config.Workers
+	out := CustomPreviews{}
+	candidates := map[string]string{}
+	add := func(name, id string) {
+		for _, base := range hosts {
+			h := customPreviewHost(cfg, base, name, id)
+			if h == "" {
+				continue
+			}
+			key := name + "/" + id
+			out[key] = append(out[key], h)
+			if cfg.PreviewMode() == appconfig.PreviewFlat {
+				candidates[h] = flatPreviewClaim(cfg, h)
+			}
 		}
 	}
-	return hosts
+	if deployments == nil {
+		for name := range worker.Environments {
+			add(name, "")
+		}
+	} else {
+		for _, d := range deployments {
+			if d.Worker == worker.Worker {
+				add(d.Environment, d.ID)
+			}
+		}
+	}
+	if len(candidates) > 0 {
+		blocked, err := s.Store.UnavailableFlatPreviews(ctx, worker.Worker, candidates)
+		if err != nil {
+			return nil, err
+		}
+		for k, urls := range out {
+			out[k] = slices.DeleteFunc(urls, func(h string) bool { return blocked[h] })
+		}
+	}
+	return out, nil
 }
+
+// Shared suffixes use the same label namespace as default Worker addresses.
+// An independent custom suffix only needs to reserve its own hostname.
+func flatPreviewClaim(cfg *appconfig.WorkersConfig, host string) string {
+	if cfg.PreviewMode() != appconfig.PreviewFlat {
+		return ""
+	}
+	if suffix, ok := cfg.DomainForHost(host); ok && suffix.Allows(appconfig.WorkerDomainDefault) {
+		label, _, _ := strings.Cut(host, ".")
+		return label
+	}
+	return host
+}
+
+func (c CustomPreviews) Hosts(name, deployment string) []string { return c[name+"/"+deployment] }

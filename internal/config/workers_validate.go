@@ -13,6 +13,11 @@ func (c *WorkersConfig) Validate() error {
 	if c == nil {
 		return nil
 	}
+	switch c.PreviewMode() {
+	case PreviewSubdomain, PreviewFlat, PreviewDisabled:
+	default:
+		return fmt.Errorf("workers.custom_domain_preview_mode must be subdomain, flat or disabled")
+	}
 	if err := c.WorkerLogReceiver.validate(); err != nil {
 		return err
 	}

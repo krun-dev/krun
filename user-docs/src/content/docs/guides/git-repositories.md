@@ -50,6 +50,13 @@ krun workspace create --org "$ORG_ID" --name my-project
 
 选库列表显示当前账号有权访问的仓库。绑定完成后，有该 Worker 构建权限的同事可以构建已绑定的仓库。授权人断开连接或失去仓库权限后，新的构建需要重新授权，或由有仓库权限的同事重新绑定。已有构建仍可发布或回滚。
 
+## 构建无法创建克隆目录
+
+如果构建日志出现 `Unable to prepare clone directory; set workers.clone_directory to a writable volume`，
+控制面尚未开始拉取仓库。请平台管理员检查控制面运行用户对临时目录的写入权限和可用空间。
+默认使用系统临时目录。若已指定 `workers.clone_directory`，应确认该绝对路径已存在且可写。
+修复后用原仓库和提交重新构建，确认构建状态变为 `succeeded`。
+
 ## 验证发布
 
 在目标环境确认新版本生效，并访问业务路由。[项目部署概览中的验证命令](/docs/guides/deploy-project.html#验证发布)

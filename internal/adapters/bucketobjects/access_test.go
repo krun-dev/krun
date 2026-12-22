@@ -78,3 +78,27 @@ func TestAccessScopeExpirationAndR2Metadata(t *testing.T) {
 		t.Fatal("nearly expired credentials issued a URL")
 	}
 }
+
+func TestAccessUsesSeparateTransferEndpoint(t *testing.T) {
+	source := &credentialFixture{grant: domain.StorageCredentials{AccessKeyID: "fixture-ak", SecretAccessKey: "fixture-sk", SessionToken: "fixture-token"}}
+	store := config.WorkerObjectStore{ID: "fixture", Endpoint: "https://tos-s3-cn-beijing.ivolces.com", PresignEndpoint: "https://tos-s3-cn-beijing.volces.com", Region: "cn-beijing", Bucket: "example-worker-data", RootPrefix: "data/v1", AddressingStyle: "virtual"}
+	client := New(&config.WorkerObjectStorageConfig{Stores: []config.WorkerObjectStore{store}}, source)
+	b := domain.WorkerBucket{ID: "bkt-one", Organization: "org-one", Store: "fixture", Enabled: true}
+	for _, op := range []string{"upload", "read", "download"} {
+		result, err := client.Access(context.Background(), b, domain.BucketObjectAccessInput{Key: "file.txt", Operation: op})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(result.URL)
+		if err != nil || u.Host != "example-worker-data.tos-s3-cn-beijing.volces.com" || u.Query().Get("X-Amz-Signature") == "" {
+			t.Fatalf("unexpected %s signing endpoint", op)
+		}
+	}
+	sdk, _, _, _, err := client.connect(context.Background(), b, domain.StorageList)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sdk.EndpointURL().Host != "tos-s3-cn-beijing.ivolces.com" {
+		t.Fatal("metadata endpoint changed")
+	}
+}

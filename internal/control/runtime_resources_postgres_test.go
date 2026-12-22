@@ -204,7 +204,7 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 	s := &Server{Store: store, Config: appconfig.Config{Workers: config}, workers: controller}
 	server := httptest.NewServer(http.HandlerFunc(s.workerRuntimeResourceWatch))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	headers := http.Header{"X-Runtime-Pool": []string{"default"}, "Authorization": []string{"Bearer " + config.RuntimePools[0].RuntimeToken}}
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: headers})
@@ -255,6 +255,19 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 			t.Fatalf("wire ACK did not confirm current membership: %+v", status)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	// Check the next persisted heartbeat, after the original proof has expired.
+	// The first heartbeat alone cannot catch an accidentally released watch.
+	until := time.Now().Add(7 * time.Second)
+	for time.Now().Before(until) {
+		frame := read()
+		if frame.Type == "status" && (!frame.Fresh || !frame.Applied) {
+			t.Fatalf("lost a live subscription after ACK: fresh=%v applied=%v", frame.Fresh, frame.Applied)
+		}
+	}
+	status, err := store.RuntimePropagation(ctx, "default", "site-000002", "production", []string{"pod-resource"}, true)
+	if err != nil || status.State != "current" || status.Applied != 1 {
+		t.Fatalf("membership no longer current after verification: %+v %v", status, err)
 	}
 	var ledgerRows int
 	if err := postgresTestPool(store).QueryRow(ctx, `SELECT count(*) FROM worker_runtime_resource_acks WHERE pod_uid='pod-resource'`).Scan(&ledgerRows); err != nil || ledgerRows != 1 {

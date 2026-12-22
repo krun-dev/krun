@@ -59,8 +59,18 @@ Worker 名称超过 40 个字符时无法生成固定部署地址，超过 54 �
 [![① 选择应用域名，② 填写匹配方式和请求路径，③ 保存](/docs/screenshots/workers-hostnames/worker-add-application-route.png)](/docs/screenshots/workers-hostnames/worker-add-application-route.png)
 
 在同一 Worker 页面，点击 **绑定自定义域名** ① 为 Worker 绑定整域。在弹窗中填写前缀、选择后缀 ②，然后点击 **绑定域名**。
-绑定后默认提供生产和 Preview 地址 ③，命名 Preview `pr-123` 会获得 `pr-123.orders.workers.example.com`。
-每次 Preview 部署也会显示一个固定的自定义地址。使用前让平台管理员为 `*.orders.workers.example.com` 配置 DNS 和证书。
+绑定后可在 Worker 的「路由与域名」中查看正式地址和预览状态 ③。平台管理员通过主配置中的 `workers.custom_domain_preview_mode` 选择预览地址格式。以 `orders.workers.example.com` 的 `pr-123` 预览为例。
+
+| 模式 | 自定义预览地址 | 所需 DNS 和证书 |
+| --- | --- | --- |
+| `subdomain`（默认） | `pr-123.orders.workers.example.com` | `*.orders.workers.example.com` |
+| `flat` | `pr-123--orders.workers.example.com` | 与正式域名共用 `*.workers.example.com` |
+| `disabled` | 不生成 | 仅需覆盖正式域名 |
+
+配置变更后重启全部控制面副本，等待网关和运行时路由同步。模式不改变各域名保存的预览偏好，也不改变平台默认预览地址的开关。
+
+`flat` 将 `--` 保留为分隔符。新建 Worker、预览、版本别名和托管域名前缀时，请用单个连字符分词。遇到 `HOSTNAME_UNAVAILABLE`、`HOSTNAME_INVALID` 或 `ENVIRONMENT_INVALID`，检查是否使用了双连字符或名称已被占用。已有名称保留。
+固定部署地址还会在预览名前添加 `d-<部署摘要>-`。若拼接后的标签超过 63 个字符、与已有地址冲突或命中保留名称，平台会跳过该自定义预览地址。可以使用已启用的默认预览地址，或改用更短且未占用的名称。
 
 [![① 绑定自定义域名入口，② 选择后缀，③ 绑定后自动提供生产和 Preview 地址](/docs/screenshots/workers-hostnames/worker-custom-domain.png)](/docs/screenshots/workers-hostnames/worker-custom-domain.png)
 
@@ -192,13 +202,16 @@ npx wrangler@4.173.1 triggers deploy --config wrangler.jsonc
   应用域名内，同一匹配方式和路径只能配置一个目标。两类后缀各自使用对应的 API。
   普通 Routes 始终匹配配置的 Worker。Custom Domain 默认打开 Preview，Wrangler 可显式设置
   `previews_enabled: false` 关闭，或设置 `enabled: false` 只开放 Preview。
+  若正式域名可用而 Preview 报 `curl: (60)`，检查证书是否覆盖多一级的主机名。
+  例如 `*.example.com` 可匹配 `app.example.com`，无法匹配 `check.app.example.com`。
+  为后者配置匹配的 DNS 和证书，或仅关闭该自定义域名的 Preview，使用平台默认预览地址。
 - 静态站点与 HTTP 服务使用 [Origin Rules](https://developers.cloudflare.com/rules/origin-rules/create-api/)
   的 `http_request_origin` 入口 API，也可在控制台或 `krun domains` 中编辑。表达式仅支持
   精确 Host 加精确路径或路径段前缀；按路径优先级选一个目标。停用的规则返回 410。
   不执行通用 Ruleset，也不会把同一次请求自动串联转发给多个目标。
   非 Worker 目标的域名最多 16 条路由；无根前缀时最多 15 条。
 - `workers_dev` 控制默认生产地址。显式设置 `preview_urls` 控制平台后缀上的命名 Preview、固定部署地址和 Version URL。
-  自定义域名上的 Preview 独立使用该域名的 `previews_enabled`。
+  平台允许自定义域名预览时，每个域名使用各自的 `previews_enabled`。
 - 在平台后缀的 Preview 地址已开启时，`npx wrangler@4.173.1 versions upload --config wrangler.jsonc`
   会在校验完成后返回 Version URL，可直接请求该版本，生产流量继续使用当前部署。平台保留该地址 30 天。
 

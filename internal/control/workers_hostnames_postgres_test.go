@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krun-dev/krun/internal/adapters/kubernetes"
 	kruncli "github.com/krun-dev/krun/internal/cli"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
@@ -283,6 +284,16 @@ func TestCLIManagedHostnameWorkflow(t *testing.T) {
 		t.Fatalf("detached custom domain still appears on Worker: %s", out)
 	}
 
+	server.Close()
+	s.Config.Workers.CustomDomainPreviewMode = appconfig.PreviewDisabled
+	server = httptest.NewServer(s)
+	defer server.Close()
+	t.Setenv("KRUN_ENDPOINT", server.URL)
+	raw = run("workers", "custom-domains", "attach", "--worker", "svc-a", "--suffix", customSuffix.ID, "--label", "plain")
+	var plain domain.ManagedHostname
+	if err := json.Unmarshal([]byte(raw), &plain); err != nil || len(plain.Routes) != 1 || !plain.Routes[0].Enabled || plain.Routes[0].PreviewsEnabled {
+		t.Fatalf("expected a production-only custom domain: %s", raw)
+	}
 }
 
 func TestCloudflareHostnameAPIsShareOrganizationRoutes(t *testing.T) {
@@ -510,5 +521,167 @@ func TestOfficialWranglerHostnameTriggers(t *testing.T) {
 	resp = request(s, "GET", worker+"/hostnames", "krun_cli_admin", "")
 	if resp.Code != 200 || !strings.Contains(resp.Body.String(), "/api-v2") || !strings.Contains(resp.Body.String(), "/console-route") {
 		t.Fatalf("Worker page API did not show routes from both sources: %d %s", resp.Code, resp.Body.String())
+	}
+
+	// Even explicit Wrangler flags cannot override the platform policy.
+	server.Close()
+	network.CustomDomainPreviewMode = appconfig.PreviewFlat
+	server = httptest.NewServer(s)
+	defer server.Close()
+	deployTriggers()
+	resp = request(s, "POST", previewAPI, "krun_cli_admin", `{"name":"pr-flat"}`)
+	result.Result.URLs = nil
+	if err := json.Unmarshal(resp.Body.Bytes(), &result); resp.Code != 200 || err != nil || len(result.Result.URLs) != 2 || !strings.HasSuffix(result.Result.URLs[0], "pr-flat--"+custom) || !strings.HasSuffix(result.Result.URLs[1], "pr-flat--"+previewOnly) {
+		t.Fatalf("flat Wrangler preview response: %d %s", resp.Code, resp.Body.String())
+	}
+	server.Close()
+	network.CustomDomainPreviewMode = appconfig.PreviewDisabled
+	server = httptest.NewServer(s)
+	defer server.Close()
+	deployTriggers()
+	resp = request(s, "GET", cfPrefix+"/accounts/"+workerTestWS+"/workers/domains", "krun_cli_admin", "")
+	if resp.Code != 200 || !strings.Contains(resp.Body.String(), previewOnly) || strings.Contains(resp.Body.String(), `"previews_enabled":true`) {
+		t.Fatalf("custom previews still advertised: %d %s", resp.Code, resp.Body.String())
+	}
+	for _, route := range workerapp.RuntimeBindingsFromState(state, network) {
+		if strings.HasSuffix(route.Host, "."+custom) || strings.HasSuffix(route.Host, "."+previewOnly) || route.Host == previewOnly {
+			t.Fatalf("custom preview route survived policy: %+v", route)
+		}
+	}
+}
+
+func TestCustomDomainPreviewPolicy(t *testing.T) {
+	s, store, base := workerTestServer(t)
+	cfg := s.Config.Workers
+	_, suffix := addTypedHostnameSuffixes(cfg)
+	admin := "krun_cli_admin"
+	host := "demo." + suffix.Domain
+	ctx := t.Context()
+	resp := request(s, "POST", base+"/hostnames", admin, `{"suffix_id":"custom","label":"demo"}`)
+	if resp.Code != 201 {
+		t.Fatalf("attach: %d %s", resp.Code, resp.Body.String())
+	}
+	controller := &workerapp.Controller{Config: cfg, Service: &workerapp.Service{Store: store}, Replica: "policy-test"}
+	// Toggle the policy without updating the hostname or publishing a new version.
+	for _, mode := range []string{appconfig.PreviewSubdomain, appconfig.PreviewFlat, appconfig.PreviewDisabled, appconfig.PreviewSubdomain} {
+		cfg.CustomDomainPreviewMode = mode
+		enabled := mode != appconfig.PreviewDisabled
+		if err := workerapp.EnsureWorkerConfigCatalogue(ctx, store, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := controller.PublishRuntimeResources(ctx); err != nil || n == 0 {
+			t.Fatalf("expected catalogue refresh: %d %v", n, err)
+		}
+		for _, prefix := range []string{"fix-demo.", "fix-demo--", ""} {
+			var present bool
+			want := prefix == "" || prefix == "fix-demo." && mode == appconfig.PreviewSubdomain || prefix == "fix-demo--" && mode == appconfig.PreviewFlat
+			if err := postgresTestPool(store).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM worker_runtime_bindings WHERE host=$1)`, prefix+host).Scan(&present); err != nil || present != want {
+				t.Fatalf("%s %s present=%v want=%v err=%v", mode, prefix+host, present, want, err)
+			}
+		}
+		resp = request(s, "GET", base+"/hostnames", admin, "")
+		var view struct {
+			Mode  string                   `json:"custom_domain_preview_mode"`
+			Items []domain.ManagedHostname `json:"items"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &view); err != nil || view.Mode != mode || len(view.Items) != 1 || len(view.Items[0].Routes) != 1 || view.Items[0].Routes[0].PreviewsEnabled != enabled || !view.Items[0].Routes[0].Enabled {
+			t.Fatalf("unexpected hostname view: %s", resp.Body.String())
+		}
+		resp = request(s, "GET", base+"/environments", admin, "")
+		if resp.Code != 200 || strings.Contains(resp.Body.String(), "fix-demo."+host) != (mode == appconfig.PreviewSubdomain) || strings.Contains(resp.Body.String(), "fix-demo--"+host) != (mode == appconfig.PreviewFlat) || !strings.Contains(resp.Body.String(), "fix-demo-svc-a.") {
+			t.Fatalf("unexpected preview hosts: %s", resp.Body.String())
+		}
+	}
+	// Removing the wildcard HTTPRoute must not remove the shared suffix route.
+	cfg.CustomDomainPreviewMode = appconfig.PreviewFlat
+	deleted := make(chan string, 4)
+	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/httproutes"):
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"workers-preview-old"}}]}`))
+		case r.Method == "POST":
+			var manifest struct{ Spec struct{ Hostnames []string } }
+			if err := json.NewDecoder(r.Body).Decode(&manifest); err != nil {
+				t.Error(err)
+			}
+			for _, name := range manifest.Spec.Hostnames {
+				if name == "*."+host {
+					t.Error("created nested wildcard")
+				}
+			}
+			w.WriteHeader(201)
+		case r.Method == "DELETE":
+			deleted <- filepath.Base(r.URL.Path)
+			w.WriteHeader(200)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer kube.Close()
+	controller.Kube = &kubernetes.Client{Base: kube.URL, Client: kube.Client(), Namespace: "test"}
+	if _, err := controller.ReconcileRoutes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case name := <-deleted:
+		if name != "workers-preview-old" {
+			t.Fatal(name)
+		}
+	default:
+		t.Fatal("stale preview route not removed")
+	}
+}
+
+func TestFlatPreviewKeepsExistingAddresses(t *testing.T) {
+	s, store, base := workerTestServer(t)
+	cfg := s.Config.Workers
+	suffix := &cfg.Domains[0]
+	if !suffix.Allows(appconfig.WorkerDomainCustom) {
+		suffix.Types = append(suffix.Types, appconfig.WorkerDomainCustom)
+	}
+	admin := "krun_cli_admin"
+	attach := func(label string, ok bool) {
+		t.Helper()
+		res := request(s, "POST", base+"/hostnames", admin, fmt.Sprintf(`{"suffix_id":%q,"label":%q}`, suffix.ID, label))
+		if ok && res.Code != 201 || !ok && res.Code != 422 {
+			t.Fatalf("attach %s: %d %s", label, res.Code, res.Body.String())
+		}
+	}
+	workers := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers"
+	if r := request(s, "POST", workers, admin, `{"name":"fix-demo--taken"}`); r.Code != 201 {
+		t.Fatalf("legacy worker: %d %s", r.Code, r.Body.String())
+	}
+	attach("fix-demo--legacy", true)
+	cfg.CustomDomainPreviewMode = appconfig.PreviewFlat
+	if r := request(s, "POST", workers, admin, `{"name":"bad--worker"}`); r.Code != 409 {
+		t.Fatalf("reserved worker name: %d %s", r.Code, r.Body.String())
+	}
+	attach("taken", true)
+	attach("legacy", true)
+	attach("safe", true)
+	attach("bad--name", false)
+	resp := request(s, "POST", cfPrefix+"/accounts/"+workerTestWS+"/workers/workers/svc-a/previews", admin, `{"name":"pr--x"}`)
+	if resp.Code != 422 {
+		t.Fatalf("reserved preview name: %d %s", resp.Code, resp.Body.String())
+	}
+	ctx := t.Context()
+	c := &workerapp.Controller{Config: cfg, Service: &workerapp.Service{Store: store}, Replica: "collision-test"}
+	if _, err := c.PublishRuntimeResources(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resp = request(s, "GET", base+"/environments", admin, "")
+	if resp.Code != 200 || strings.Contains(resp.Body.String(), "fix-demo--legacy.") || strings.Contains(resp.Body.String(), "fix-demo--taken.") || !strings.Contains(resp.Body.String(), "fix-demo--safe.") {
+		t.Fatalf("unexpected preview list: %s", resp.Body.String())
+	}
+	var stolen bool
+	if err := postgresTestPool(store).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM worker_runtime_bindings WHERE host=$1 AND worker_id='svc-a')`, "fix-demo--taken."+suffix.Domain).Scan(&stolen); err != nil || stolen {
+		t.Fatalf("existing Worker address taken: %v", err)
+	}
+	for label, want := range map[string]string{"fix-demo--legacy": "production", "fix-demo--safe": "fix-demo"} {
+		var env string
+		err := postgresTestPool(store).QueryRow(ctx, `SELECT env_name FROM worker_runtime_bindings WHERE host=$1`, label+"."+suffix.Domain).Scan(&env)
+		if err != nil || env != want {
+			t.Fatalf("%s: environment=%s err=%v", label, env, err)
+		}
 	}
 }

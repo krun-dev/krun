@@ -35,6 +35,9 @@ func (w *Controller) reconcileManagedHostnames(ctx context.Context, desired map[
 			continue
 		}
 		if item.Type == string(appconfig.WorkerDomainCustom) {
+			if w.Config.PreviewMode() != appconfig.PreviewSubdomain {
+				continue
+			}
 			pool, err := w.Config.DomainRuntimePool(suffix.ID)
 			if err != nil {
 				failures = append(failures, err)

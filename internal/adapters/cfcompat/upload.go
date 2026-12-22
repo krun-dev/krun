@@ -244,6 +244,10 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	previewAlias := meta.Annotations["workers/alias"]
+	if s.Config.Workers.ReservedPreviewLabel(previewAlias) {
+		s.WriteError(w, r, domain.Invalid("INVALID_REQUEST", "Double hyphens are reserved for flat previews"))
+		return
+	}
 	if previewAlias != "" && !workerapp.PreviewAliasValid(previewAlias) {
 		s.WriteError(w, r, domain.Invalid("INVALID_REQUEST", "Preview alias must be a lowercase DNS label"))
 		return

@@ -54,7 +54,7 @@ func (s *Service) WorkerDeployments(ctx context.Context, st *domain.State, p aut
 		return nil, Read, err
 	}
 	worker := s.WorkerView(st, authorization.Target{ID: ref.Worker, Organization: ref.Organization, Workspace: ref.Workspace})
-	customDomains, err := s.CustomPreviewDomains(ctx, worker)
+	customDomains, err := s.CustomPreviewDomains(ctx, worker, st.Workers.Deployments)
 	if err != nil {
 		return nil, Read, err
 	}
@@ -73,7 +73,7 @@ func (s *Service) WorkerDeployments(ctx context.Context, st *domain.State, p aut
 		hosts := []string{}
 		if d.Committed != nil && d.Expires.After(time.Now()) && d.Candidate == "" {
 			hosts = DeploymentHosts(s.Config.Workers, worker, d.ID)
-			hosts = append(hosts, CustomPreviewHosts(customDomains, d.Environment, d.ID)...)
+			hosts = append(hosts, customDomains.Hosts(d.Environment, d.ID)...)
 		}
 		view := DeploymentView{WorkerDeployment: d, State: state, Hosts: hosts}
 		if ref.Item != "" {

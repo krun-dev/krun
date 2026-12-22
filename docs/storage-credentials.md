@@ -51,7 +51,8 @@ workers:
     credential_timeout_seconds: 20
     stores:
       - id: primary
-        endpoint: https://tos-s3-cn-beijing.volces.com
+        endpoint: https://tos-s3-cn-beijing.ivolces.com
+        presign_endpoint: https://tos-s3-cn-beijing.volces.com
         region: cn-beijing
         bucket: example-worker-data
         root_prefix: worker-data/v1
@@ -64,6 +65,15 @@ workers:
           sts_endpoint: https://sts.volcengineapi.com
 ```
 
+控制面访问对象元数据、列举和删除时使用 `endpoint`，Worker 也通过这个地址读写。
+CLI 和控制台的上传、下载和读取链接使用 `presign_endpoint` 签名，省略时沿用 `endpoint`。
+只有 `tos_assume_role` 支持设置不同的签名地址，且必须是同区域 TOS 的公网 HTTPS S3 端点。
+两条路径使用同一私有桶、对象前缀和授权机制。此选项不改变 CDN 分发地址或构建制品配置。
+
+若列表正常但 CLI 报 `storage transfer failed`，检查客户端能否解析并通过 HTTPS 访问签名地址中的桶域名。
+不要替换已签名 URL 的主机名，也不要在日志中记录签名参数。浏览器直传还需核对桶的 CORS 配置。
+
+若 AssumeRole 成功但对象操作返回 `403 AccessDenied`，分别核对角色绑定的策略和会话策略。
 角色必须拥有目标 bucket 权限，调用者必须可以扮演该角色。
 对象读写、删除权限限制在 `bucket/prefix/*`；列举使用 bucket 资源和
 `tos:prefix` 条件。角色权限是上限，会话 Policy 进一步收窄。

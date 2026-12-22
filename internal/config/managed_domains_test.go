@@ -43,6 +43,21 @@ func TestManagedSuffixLoadsThroughMainConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const field = "  custom_domain_preview_mode: subdomain\n"
+	for _, tc := range []struct{ value, want string }{{"", PreviewSubdomain}, {field, PreviewSubdomain}, {"  custom_domain_preview_mode: flat\n", PreviewFlat}, {"  custom_domain_preview_mode: disabled\n", PreviewDisabled}} {
+		write(strings.Replace(base, field, tc.value, 1))
+		loaded, err := LoadConfig(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Workers.PreviewMode() != tc.want || loaded.Workers.WorkerNameReserved("dev--demo") != (tc.want == PreviewFlat) {
+			t.Fatalf("unexpected policy for %q", tc.value)
+		}
+	}
+	write(strings.Replace(base, field, "  custom_domain_preview_mode: invalid\n", 1))
+	if _, err := LoadConfig(file); err == nil || !strings.Contains(err.Error(), "custom_domain_preview_mode") {
+		t.Fatalf("unknown mode accepted: %v", err)
+	}
 	shared := cfg.Workers.Domains[0]
 	if !shared.Allows(WorkerDomainDefault) || !shared.Allows(WorkerDomainCustom) {
 		t.Fatal("shared suffix is missing a use")

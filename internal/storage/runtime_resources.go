@@ -377,7 +377,14 @@ func (s *Store) PublishRuntimeBindings(ctx context.Context, dirty DirtyWorker, b
 	if err != nil {
 		return false, err
 	}
+	granted, err := reserveFlatPreviews(ctx, tx, dirty.ID, bindings)
+	if err != nil {
+		return false, err
+	}
 	for _, r := range bindings {
+		if r.FlatPreviewClaim != "" && !granted[r.Host] {
+			continue
+		}
 		delete(old, r.Host+"\x00"+r.Key())
 		if _, err = tx.Exec(ctx, `INSERT INTO worker_runtime_bindings(host,route_key,pool,worker_id,env_name,match_type,path,enabled,public,script_name,fixed_version_id,expires_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)

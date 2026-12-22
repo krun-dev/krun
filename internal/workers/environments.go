@@ -31,7 +31,7 @@ func (s *Service) WorkerEnvironments(ctx context.Context, st *domain.State, p au
 		return nil, Read, e
 	}
 	ws := s.WorkerView(st, t)
-	customDomains, err := s.CustomPreviewDomains(ctx, ws)
+	customDomains, err := s.CustomPreviewDomains(ctx, ws, nil)
 	if err != nil {
 		return nil, Read, err
 	}
@@ -43,7 +43,7 @@ func (s *Service) WorkerEnvironments(ctx context.Context, st *domain.State, p au
 		}
 		if d.Allowed {
 			env := ws.Environments[name]
-			env.PreviewHosts = CustomPreviewHosts(customDomains, name, "")
+			env.PreviewHosts = customDomains.Hosts(name, "")
 			out = append(out, env)
 		}
 	}
@@ -60,6 +60,9 @@ func (s *Service) WorkerEnvironmentCreate(ctx context.Context, st *domain.State,
 		return nil, Read, e
 	}
 	ws := s.Worker(st, t)
+	if s.Config.Workers.ReservedPreviewLabel(in.Name) {
+		return nil, Read, domain.Invalid("ENVIRONMENT_INVALID", "Double hyphens are reserved for flat previews")
+	}
 	if s.Config.Workers.WorkerNameReserved(in.Name + "-" + ws.AddressName) {
 		return nil, Read, domain.Conflict("HOSTNAME_UNAVAILABLE", "Preview address is reserved")
 	}

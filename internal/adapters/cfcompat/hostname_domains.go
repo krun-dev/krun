@@ -37,7 +37,7 @@ func (s *Server) domainRecord(item domain.ManagedHostname, rule domain.ManagedHo
 	return cfDomainRecord{
 		ID: securetoken.Digest("domain\x00" + item.Host)[:32], Hostname: item.Host,
 		Service: rule.WorkerLocator, Environment: "production",
-		ZoneID: zoneID(item.Organization, item.SuffixID), ZoneName: suffix.Domain, Enabled: rule.Enabled, PreviewsEnabled: rule.PreviewsEnabled,
+		ZoneID: zoneID(item.Organization, item.SuffixID), ZoneName: suffix.Domain, Enabled: rule.Enabled, PreviewsEnabled: s.Config.Workers.CustomDomainPreviewsEnabled() && rule.PreviewsEnabled,
 	}
 }
 
