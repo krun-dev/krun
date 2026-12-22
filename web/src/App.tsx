@@ -1153,6 +1153,18 @@ export default function App() {
               canDelete={permissions?.actions["storage.object.delete"] === true}
               notify={notify}
             />
+          ) : !system && (section === "workers" || section === "buckets") ? (
+            <Empty
+              title={t("资源不存在或无权访问。")}
+              action={
+                <Button
+                  variant="outline"
+                  asChild
+                >
+                  <a href={workspaceHref(orgReference)}>{t("查看工作空间")}</a>
+                </Button>
+              }
+            />
           ) : section === "check" ? (
             <CheckPage
               scope={scope}
