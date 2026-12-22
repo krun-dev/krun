@@ -35,20 +35,6 @@ func (r EdgeConfigRoute) Key() string {
 	return r.Match + ":" + r.Path
 }
 
-func (r EdgeConfigRoute) VersionIDs() []string {
-	ids := make([]string, 0, 2+len(r.Retained))
-	if r.Version != "" {
-		ids = append(ids, r.Version)
-	}
-	if r.Candidate != "" {
-		ids = append(ids, r.Candidate)
-	}
-	for _, version := range r.Retained {
-		ids = append(ids, version.Version)
-	}
-	return ids
-}
-
 type EdgeConfigProjection struct {
 	Routes   []EdgeConfigRoute        `json:"routes"`
 	Versions map[string]WorkerVersion `json:"versions"`
