@@ -48,6 +48,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "krun 文档",
+      pagefind: false,
       defaultLocale: "root",
       locales: { root: { label: "简体中文", lang: "zh-CN" } },
       customCss: ["./src/styles/custom.css"],

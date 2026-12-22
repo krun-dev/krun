@@ -78,11 +78,9 @@ test("Starlight works with the control plane content security policy", async ({
   await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
   const content = await page.evaluate(() => navigator.clipboard.readText());
   expect(content).toContain(`${new URL(page.url()).origin}/docs/guides/component-workers.md.txt`);
-  await page.getByRole("button", { name: /搜索/ }).first().click();
-  const dialog = page.getByRole("dialog", { name: "搜索" });
-  await expect(dialog).toBeVisible();
-  await dialog.locator("input").fill("组织");
-  await expect(dialog.getByText("基础概念", { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /搜索/ })).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByRole("dialog", { name: "搜索" })).toHaveCount(0);
   expect(violations).toEqual([]);
 });
 
@@ -91,6 +89,7 @@ test("mobile navigation and markdown actions are available", async ({ browser })
   const page = await context.newPage();
   await page.goto("/docs/");
   await expect(page.getByRole("link", { name: "查看原文" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /搜索/ })).toHaveCount(0);
   await page.getByRole("button", { name: /菜单/ }).click();
   await expect(page.getByRole("navigation", { name: "主要" }).getByRole("link", { name: "基础概念", exact: true })).toBeVisible();
   await context.close();
