@@ -82,6 +82,28 @@ func (s *Store) Close() {
 
 func (s *Store) RuntimeDone() <-chan struct{} { return s.runtimeDone }
 
+// PoolStats reports current PostgreSQL connection pool counts without exposing
+// driver types outside internal/storage.
+type PoolStats struct {
+	TotalConns    int32
+	AcquiredConns int32
+	IdleConns     int32
+	MaxConns      int32
+}
+
+func (s *Store) PoolStats() PoolStats {
+	if s == nil || s.pool == nil {
+		return PoolStats{}
+	}
+	stat := s.pool.Stat()
+	return PoolStats{
+		TotalConns:    stat.TotalConns(),
+		AcquiredConns: stat.AcquiredConns(),
+		IdleConns:     stat.IdleConns(),
+		MaxConns:      stat.MaxConns(),
+	}
+}
+
 // Ping verifies that the store can serve a query without loading any control
 // plane tables.
 func (s *Store) Ping(ctx context.Context) error {

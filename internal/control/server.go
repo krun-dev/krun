@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/krun-dev/krun/internal/adapters/bucketobjects"
@@ -70,13 +71,24 @@ type Server struct {
 	redirectServer     *Server
 	runtimeHubOnce     sync.Once
 	runtimeHub         *runtimeconfig.ResourceHub
+	metrics            *controlMetrics
+	shuttingDown       atomic.Bool
+}
+
+func (s *Server) BeginShutdown() {
+	s.shuttingDown.Store(true)
 }
 
 func NewServer(ctx context.Context, c appconfig.Config, store *Store) (*Server, error) {
 	if e := c.Validate(); e != nil {
 		return nil, e
 	}
-	s := &Server{Config: c, Store: store, providers: map[string]*identityprovider.Provider{}}
+	s := &Server{
+		Config:    c,
+		Store:     store,
+		providers: map[string]*identityprovider.Provider{},
+		metrics:   newControlMetrics(),
+	}
 	for _, cidr := range c.TrustedProxyCIDRs {
 		_, network, _ := net.ParseCIDR(cidr) // Config.Validate already checked it.
 		s.trustedProxies = append(s.trustedProxies, network)
@@ -163,13 +175,23 @@ func (s *Server) routes() {
 	m := newRecordingMux()
 	s.mux = m.ServeMux
 	m.useScope(scopeNone)
-	m.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, r *http.Request) {
+	liveHandler := func(w http.ResponseWriter, _ *http.Request) {
+		s.json(w, 200, map[string]string{"status": "ok"})
+	}
+	readyHandler := func(w http.ResponseWriter, r *http.Request) {
+		if s.shuttingDown.Load() {
+			s.writeError(w, r, problem(503, "CONTROL_SHUTTING_DOWN", "Control service is shutting down"))
+			return
+		}
 		if e := s.Store.Ping(r.Context()); e != nil {
 			s.writeError(w, r, e)
 			return
 		}
 		s.json(w, 200, map[string]string{"status": "ok"})
-	})
+	}
+	m.HandleFunc("GET /api/healthz", readyHandler)
+	m.HandleFunc("GET /api/livez", liveHandler)
+	m.HandleFunc("GET /api/readyz", readyHandler)
 	m.HandleFunc("GET /api/auth/providers", s.providersHandler)
 	m.HandleFunc("POST /api/auth/csrf", s.csrfHandler)
 	m.HandleFunc("POST /api/auth/{provider}/login", s.loginHandler)
@@ -187,15 +209,14 @@ func (s *Server) routes() {
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, notFound()) })
 	s.routeScopes = m.scopes
 	s.internalMux = http.NewServeMux()
-	internalHealth := func(w http.ResponseWriter, r *http.Request) {
-		if e := s.Store.Ping(r.Context()); e != nil {
-			s.writeError(w, r, e)
-			return
-		}
-		s.json(w, 200, map[string]string{"status": "ok"})
-	}
-	s.internalMux.HandleFunc("GET /healthz", internalHealth)
-	s.internalMux.HandleFunc("GET /api/internal/healthz", internalHealth)
+	s.internalMux.HandleFunc("GET /healthz", readyHandler)
+	s.internalMux.HandleFunc("GET /api/internal/healthz", readyHandler)
+	s.internalMux.HandleFunc("GET /livez", liveHandler)
+	s.internalMux.HandleFunc("GET /api/internal/livez", liveHandler)
+	s.internalMux.HandleFunc("GET /readyz", readyHandler)
+	s.internalMux.HandleFunc("GET /api/internal/readyz", readyHandler)
+	s.internalMux.HandleFunc("GET /metrics", s.metricsHandler)
+	s.internalMux.HandleFunc("GET /api/internal/metrics", s.metricsHandler)
 	if s.Config.Workers != nil {
 		s.internalMux.HandleFunc("GET /api/internal/workers/config/watch", s.workerRuntimeResourceWatch)
 		s.internalMux.HandleFunc("POST /api/internal/workers/static-assets/{prefix}/{organization}/{worker}/{digest}/credentials", s.workerRuntimeStaticAssetCredentials)
@@ -269,14 +290,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	s.mux.ServeHTTP(w, r)
+	s.metrics.observe("public", w, func(rw http.ResponseWriter) {
+		s.mux.ServeHTTP(rw, r)
+	})
 }
 
 // serveInternal fronts the runtime-only listener: /api/internal/* only, never static files.
 func (s *Server) serveInternal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	s.internalMux.ServeHTTP(w, r)
+	s.metrics.observe("internal", w, func(rw http.ResponseWriter) {
+		s.internalMux.ServeHTTP(rw, r)
+	})
 }
 
 func (s *Server) json(w http.ResponseWriter, status int, v any) {
@@ -791,6 +816,10 @@ func ServeWithRole(ctx context.Context, c appconfig.Config, role ServerRole) err
 	} else {
 		fmt.Print(localize.Format(localize.Language(ctx), "krun control server: %s/\n", c.PublicURL))
 	}
+	go func() {
+		<-runCtx.Done()
+		handler.BeginShutdown()
+	}()
 	err := serveHTTPServers(runCtx, servers)
 	// Stop every background user of the Store before its deferred Close runs.
 	// A listener bind failure follows the same order as a normal shutdown.
