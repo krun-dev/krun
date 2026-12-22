@@ -278,8 +278,14 @@ func SanitizeGitError(err error) string {
 		return ""
 	}
 	msg := err.Error()
-	if idx := strings.Index(msg, "https://"); idx >= 0 {
-		msg = msg[:idx] + "repository"
+	earliest := -1
+	for _, scheme := range []string{"https://", "http://", "krun-github://"} {
+		if idx := strings.Index(msg, scheme); idx >= 0 && (earliest == -1 || idx < earliest) {
+			earliest = idx
+		}
+	}
+	if earliest >= 0 {
+		msg = msg[:earliest] + "repository"
 	}
 	if len(msg) > 300 {
 		msg = msg[:300]
