@@ -30,6 +30,30 @@ func TestTOSPrivateEndpoint(t *testing.T) {
 	}
 }
 
+func TestPresignEndpoint(t *testing.T) {
+	c := objectStorageExample()
+	s := &c.Stores[0]
+	s.Endpoint = "https://tos-s3-cn-beijing.ivolces.com"
+	if s.TransferEndpoint() != s.Endpoint {
+		t.Fatal("default endpoint changed")
+	}
+	for _, target := range []string{"https://tos-s3-cn-shanghai.volces.com", "http://tos-s3-cn-beijing.volces.com", "https://other.example.com", "https://tos-s3-cn-beijing.volces.com/path"} {
+		s.PresignEndpoint = target
+		if err := c.Validate(); err == nil {
+			t.Errorf("allowed %s", target)
+		}
+	}
+	s.PresignEndpoint = "https://tos-s3-cn-beijing.volces.com"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	s.Credentials.Type = "static"
+	s.Credentials.RoleTrn, s.Credentials.STSEndpoint = "", ""
+	if err := c.Validate(); err == nil {
+		t.Fatal("allowed a different signing host for static credentials")
+	}
+}
+
 func TestObjectStorageValidation(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -131,7 +155,11 @@ func TestObjectStorageExamplesLoadThroughMainConfig(t *testing.T) {
 			if loaded.Workers.ObjectStorage == nil || len(loaded.Workers.ObjectStorage.Stores) != 1 {
 				t.Fatal("object_storage not loaded")
 			}
-			delivery := loaded.Workers.ObjectStorage.Stores[0].Delivery
+			store := loaded.Workers.ObjectStorage.Stores[0]
+			if store.Endpoint != "https://tos-s3-cn-beijing.ivolces.com" || store.TransferEndpoint() != "https://tos-s3-cn-beijing.volces.com" {
+				t.Fatal("object storage endpoints not loaded separately")
+			}
+			delivery := store.Delivery
 			if delivery == nil || delivery.Type != "volc_cdn_a" || delivery.TTLSeconds != 300 {
 				t.Fatal("object delivery not loaded through main configuration")
 			}

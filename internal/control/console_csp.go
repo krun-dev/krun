@@ -13,7 +13,7 @@ func (s *Server) consoleContentSecurityPolicy() string {
 	seen := map[string]bool{}
 	if s.Config.Workers != nil && s.Config.Workers.ObjectStorage != nil {
 		for _, store := range s.Config.Workers.ObjectStorage.Stores {
-			u, err := url.Parse(store.Endpoint)
+			u, err := url.Parse(store.TransferEndpoint())
 			if err != nil {
 				continue
 			}

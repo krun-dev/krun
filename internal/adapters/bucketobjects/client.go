@@ -51,6 +51,10 @@ func (t requestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (c *Client) connect(ctx context.Context, b domain.WorkerBucket, access domain.StorageAccess) (*minio.Core, config.WorkerObjectStore, string, time.Time, error) {
+	return c.connectAt(ctx, b, access, c.stores[b.Store].Endpoint)
+}
+
+func (c *Client) connectAt(ctx context.Context, b domain.WorkerBucket, access domain.StorageAccess, endpoint string) (*minio.Core, config.WorkerObjectStore, string, time.Time, error) {
 	store, ok := c.stores[b.Store]
 	if !ok || !b.Enabled || b.ID == "" || b.Organization == "" || c.source == nil {
 		return nil, store, "", time.Time{}, domain.NotFound()
@@ -68,7 +72,7 @@ func (c *Client) connect(ctx context.Context, b domain.WorkerBucket, access doma
 	if err != nil {
 		return nil, store, "", time.Time{}, unavailable()
 	}
-	u, err := url.Parse(store.Endpoint)
+	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, store, "", time.Time{}, unavailable()
 	}

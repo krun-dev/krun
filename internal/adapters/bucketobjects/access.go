@@ -113,7 +113,7 @@ func (c *Client) Access(ctx context.Context, b domain.WorkerBucket, input domain
 	default:
 		return result, invalid("Unknown object access operation")
 	}
-	sdk, store, prefix, expires, err := c.connect(ctx, b, access)
+	sdk, store, prefix, expires, err := c.connectAt(ctx, b, access, c.stores[b.Store].TransferEndpoint())
 	if err != nil {
 		return result, err
 	}

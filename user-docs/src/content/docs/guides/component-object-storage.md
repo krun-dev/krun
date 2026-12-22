@@ -54,6 +54,18 @@ export default {
 
 分片编号为 1–10000；除最后一片外，各片必须等大且至少 5 MiB，单片最多 5 GiB。`uploadId` 是 krun 的 opaque token，不能与原生 S3 multipart upload ID 混用。对象需通过 krun R2 binding 写入；直接通过 S3 写入且缺少平台元数据的对象不能作为兼容对象读取。
 
+## 区分存储授权和直传故障
+
+若 Worker 读写和控制台列举同时失败，先核对绑定的桶是否已启用。若存储服务返回 `403 AccessDenied`，请管理员检查角色对桶和对象前缀的权限。
+若列表可用，只有 CLI 上传或下载出现 `storage transfer failed`，请检查客户端能否访问签名链接中的域名。平台可通过 `workers.object_storage.stores[].presign_endpoint` 单独设置直传地址。
+
+在已登录的 CLI 中，将 `BUCKET` 和 `KEY` 替换为当前工作空间的桶名及已有对象键。以下命令只读，成功时第二条命令将对象内容写到本地新文件。
+
+```sh
+krun r2 object head BUCKET/KEY
+krun r2 object get BUCKET/KEY --file krun-download.bin
+```
+
 ## 官方使用参考
 
 **以下官方文档用于理解绑定关系和代码写法，krun 仅支持本页明确列出的 API、参数及用法。** 不要将 Cloudflare 的完整 R2 能力或部署流程直接套用到 krun。

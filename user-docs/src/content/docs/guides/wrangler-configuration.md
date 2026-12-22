@@ -66,6 +66,11 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | `route`、`routes`、`custom_domain`、`zone_name`、`zone_id` | 在 Worker 详情绑定自定义域名，或在组织的应用域名页配置路径 | 使用平台开放的 Zone，见 [应用域名与 Worker 自定义域名](/docs/guides/workers-hostnames.html) |
 | `workers_dev`、`preview_urls` | 不由 krun 构建处理 | 分别控制默认生产地址和平台后缀上的 Preview、Version URL。自定义域名 Preview 单独由 `previews_enabled` 控制 |
 
+带 `services` 发布时若返回 HTTP 403（兼容 API 错误码 `10000`），请检查发布身份是否对目标 Worker 有 `worker.invoke`。
+工作空间 API Key 目前不支持此动作，直接加入策略会返回 `POLICY_INVALID`。
+可由具备目标调用权限和源 Worker 更新权限的成员使用登录会话，通过 krun 原生 API 配置绑定。
+发布后请求源 Worker，确认能收到目标 Worker 的响应。
+
 Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置或源码。仓库构建会拒绝 `.dev.vars`、`.env` 等本地凭据文件，它们不能作为生产 Secret 的来源。
 
 ## 不支持的配置能力

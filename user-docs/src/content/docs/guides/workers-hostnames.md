@@ -192,6 +192,9 @@ npx wrangler@4.173.1 triggers deploy --config wrangler.jsonc
   应用域名内，同一匹配方式和路径只能配置一个目标。两类后缀各自使用对应的 API。
   普通 Routes 始终匹配配置的 Worker。Custom Domain 默认打开 Preview，Wrangler 可显式设置
   `previews_enabled: false` 关闭，或设置 `enabled: false` 只开放 Preview。
+  若正式域名可用而 Preview 报 `curl: (60)`，检查证书是否覆盖多一级的主机名。
+  例如 `*.example.com` 可匹配 `app.example.com`，无法匹配 `check.app.example.com`。
+  为后者配置匹配的 DNS 和证书，或仅关闭该自定义域名的 Preview，使用平台默认预览地址。
 - 静态站点与 HTTP 服务使用 [Origin Rules](https://developers.cloudflare.com/rules/origin-rules/create-api/)
   的 `http_request_origin` 入口 API，也可在控制台或 `krun domains` 中编辑。表达式仅支持
   精确 Host 加精确路径或路径段前缀；按路径优先级选一个目标。停用的规则返回 410。
