@@ -149,7 +149,9 @@ func (w *Controller) RemoveWorkerObjects(ctx context.Context, prefix string, rem
 		w.objectGCAfter = map[string]string{}
 	}
 	count := 0
-	for object := range w.S3.ListObjects(ctx, w.Config.ArtifactStorage.Bucket, objectstore.ListObjectsOptions{Prefix: prefix, Recursive: true, StartAfter: w.objectGCAfter[prefix], MaxKeys: 500}) {
+	listCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for object := range w.S3.ListObjects(listCtx, w.Config.ArtifactStorage.Bucket, objectstore.ListObjectsOptions{Prefix: prefix, Recursive: true, StartAfter: w.objectGCAfter[prefix], MaxKeys: 500}) {
 		if object.Err != nil {
 			return fmt.Errorf("list artifact objects under %q: %w", prefix, object.Err)
 		}
