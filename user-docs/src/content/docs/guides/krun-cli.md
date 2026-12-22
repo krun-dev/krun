@@ -130,6 +130,8 @@ krun workers list
 printf '%s\n' "$KRUN_TOKEN" | krun login --endpoint {{KRUN_ORIGIN}} --token-stdin
 ```
 
+保存后运行 `krun whoami` 验证身份。工作空间 Key 代表机器身份，返回 `credential_kind: api_key`、`scope_kind: workspace`、`workspace_id` 和 `key_id`，不返回签发人的用户信息。
+
 个人 Key 的权限受策略和用户当前权限双重约束。工作空间 Key 的权限取决于工作空间策略和准入设置。需要用该 Key 驱动 Wrangler 部署时，策略写法见 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html#创建可部署的-api-key)。
 
 ## 管理组织和邀请

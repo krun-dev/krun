@@ -456,7 +456,9 @@ func (s *Server) protectedPrincipal(st *State, c authCredentials, r *http.Reques
 	}
 	if principal.Key != nil && principal.Key.ScopeKind == "workspace" {
 		path := r.URL.Path
-		discovery := r.Method == http.MethodGet && (path == "/api/v1/me/workspaces" || path == cfPrefix+"/accounts" || path == cfPrefix+"/user/tokens/verify")
+		discovery := r.Method == http.MethodGet && (path == "/api/auth/me" ||
+			path == "/api/v1/me/workspaces" || path == cfPrefix+"/accounts" ||
+			path == cfPrefix+"/user/tokens/verify")
 		// Zone routes resolve their synthetic Zone ID by looking up the
 		// hostname permissions of each visible account.
 		zoneRoute := path == cfPrefix+"/zones" || strings.HasPrefix(path, cfPrefix+"/zones/")
@@ -680,6 +682,15 @@ func (s *Server) forwardedClientIP(values []string) net.IP {
 // cleanup is gone from the request path: expired sessions, browsers and login
 // transactions are deleted by the background retention loop in retention.go.
 func (s *Server) me(st *State, p Principal, r *http.Request) (any, int, error) {
+	// A workspace key represents a machine, not the user who issued it.
+	if key := p.Key; key != nil && key.ScopeKind == "workspace" {
+		return map[string]string{
+			"credential_kind": p.Kind,
+			"scope_kind":      key.ScopeKind,
+			"workspace_id":    key.Workspace,
+			"key_id":          key.ID,
+		}, http.StatusOK, nil
+	}
 	return map[string]any{"user": p.User, "credential_kind": p.Kind, "system_admin": isAdmin(st, p.User, ""), "revision": st.Revision, "workers_configured": s.Config.Workers != nil, "hyperdrive_configured": s.Config.Workers != nil && s.Config.Workers.SecretsActiveKey != ""}, 200, nil
 }
 
