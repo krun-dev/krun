@@ -188,6 +188,10 @@ export function compileRules(config) {
 export function applyHeaders(response, request, rules) {
   const url = new URL(request.url);
   const path = normalizePath(url.pathname);
+  if (path === null) {
+    return response;
+  }
+
   const values = new Headers();
   const unset = new Set();
 
@@ -207,7 +211,17 @@ export function applyHeaders(response, request, rules) {
     }
   }
 
+  let replacedSetCookie = false;
   for (const [name, value] of values) {
+    if (name.toLowerCase() === "set-cookie") {
+      if (!replacedSetCookie) {
+        response.headers.delete("set-cookie");
+        replacedSetCookie = true;
+      }
+      response.headers.append("set-cookie", value);
+      continue;
+    }
+
     response.headers.set(name, value);
   }
 
@@ -372,7 +386,18 @@ export function assetDecision(request, config, files, rules, binding = false) {
       return { redirect: destination, status: rule.status };
     }
 
-    target = normalizePath(new URL(destination, url).pathname);
+    let rewritten;
+    try {
+      rewritten = normalizePath(new URL(destination, url).pathname);
+    } catch {
+      continue;
+    }
+
+    if (rewritten === null) {
+      continue;
+    }
+
+    target = rewritten;
     rewrite = true;
     break;
   }

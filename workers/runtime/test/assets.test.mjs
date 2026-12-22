@@ -144,6 +144,19 @@ assert.equal(
   decide("/blog/", { base_path: "/blog", html_handling: "drop-trailing-slash" }).redirect,
   "/blog",
 );
+assert.deepEqual(decide("/bad-rewrite", { _redirects: "/bad-rewrite /bad%ZZ 200" }), {});
+const malformedHeaderResponse = applyHeaders(
+  new Response("ok"),
+  request("/bad%ZZ"),
+  compileRules({ _headers: "/*\n X-Test: 1" }),
+);
+assert.equal(malformedHeaderResponse.headers.get("x-test"), null);
+const multiCookie = applyHeaders(
+  new Response("ok"),
+  request("/file"),
+  compileRules({ _headers: "/*\n Set-Cookie: a=1; Path=/\n Set-Cookie: b=2; Path=/" }),
+);
+assert.deepEqual(multiCookie.headers.getSetCookie(), ["a=1; Path=/", "b=2; Path=/"]);
 console.log(
   "Static asset policies: HTML modes, mounts, headers, redirects, rewrites, fallbacks and bindings passed",
 );
