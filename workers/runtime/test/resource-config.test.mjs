@@ -24,7 +24,7 @@ try {
     worker_id: "site",
     environment: "production",
     version: "fixed-version",
-    enabled: true,
+    enabled: false,
     fixed: true,
   };
   const bundle = {
@@ -53,7 +53,34 @@ try {
       },
     },
   };
-  entry.applyAgentHead(head);
+  // A serving slot receives state over authenticated Rust probes. No long-lived
+  // request or extra coordinator fetch is needed, even while the slot is idle.
+  env.POOL_SLOT = "ordinary-0";
+  const ctx = {
+    waitUntil() {
+      assert.fail("config sync must not outlive the initiating request");
+    },
+  };
+  const management = new entry.Management(env, ctx);
+  const serving = new entry.Private(env, ctx);
+  const probe = (body, token = env.MANAGEMENT_TOKEN) =>
+    management.fetch(
+      new Request("http://management/ready", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token },
+        body: JSON.stringify(body),
+      }),
+    );
+  const ready = () => management.fetch(new Request("http://management/ready"));
+  assert.equal((await probe({ ...head, sequence: 1 }, "wrong")).status, 403);
+  assert.equal((await probe({ unavailable: true, sequence: 1 })).status, 503);
+  for (let sequence = 2; sequence <= 902; sequence++) {
+    const response = await probe({ ...head, sequence, confirmed_unix_millis: Date.now() });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).config_fresh, true);
+  }
+  assert.equal((await ready()).status, 200);
+  assert.equal(calls, 0);
   const request = new Request("http://site.test/", {
     headers: { "x-krun-config-handle": handle },
   });
@@ -63,13 +90,33 @@ try {
   for (let i = 0; i < 1000; i++) {
     assert.equal(await entry.resolveRoute(env, "site.test", new URL(request.url), request), first);
   }
+  // Exercise the full private dispatch through the disabled route guard,
+  // before loading a user bundle or starting any unrelated background tasks.
+  for (let i = 0; i < 100; i++) {
+    const response = await serving.fetch(request);
+    assert.equal(response.status, 410);
+    assert.deepEqual(await response.json(), { error: "environment disabled" });
+  }
   assert.equal(calls, 1, "hot handles must avoid additional local RPCs");
   assert.ok(entry.configMetricSamples().includes("krun_runtime_config_converged 1"));
-  entry.applyAgentHead({ ...head, config_sync_healthy: false, config_fresh: false });
+  assert.equal((await probe({ unavailable: true, sequence: 903 })).status, 200);
+  assert.equal((await (await ready()).json()).config_fresh, false);
+  assert.equal((await probe({ ...head, sequence: 902 })).status, 200);
+  assert.equal((await (await ready()).json()).config_fresh, false);
   assert.ok(entry.configMetricSamples().includes("krun_runtime_config_converged 0"));
   assert.equal(await entry.resolveRoute(env, "site.test", new URL(request.url), request), first);
   // A new epoch clears handles; the old bundle cannot silently re-enter it.
-  entry.applyAgentHead({ ...head, config_epoch: "c".repeat(32) });
+  const nextEpoch = "c".repeat(32);
+  const recovered = await probe({
+    ...head,
+    sequence: 904,
+    config_epoch: nextEpoch,
+    confirmed_unix_millis: Date.now(),
+  });
+  assert.equal((await recovered.json()).config_fresh, true);
+  entry.applyAgentHead({ ...head, sequence: 902 });
+  assert.equal((await (await ready()).json()).config_epoch, nextEpoch);
+  assert.equal(calls, 1);
   env.POOL_COORDINATOR.fetch = async (url) =>
     Response.json(
       new URL(url).pathname === "/config/head" ? { ...head, config_epoch: "c".repeat(32) } : bundle,

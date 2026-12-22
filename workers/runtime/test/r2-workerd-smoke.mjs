@@ -1217,8 +1217,18 @@ try {
       });
       assert.equal(probe.status, 200, await probe.clone().text());
       assert.equal((await probe.json()).version_id, descriptor.id);
+      const readyState = async () => {
+        const response = await fetch(`http://127.0.0.1:${managementPort}/ready`);
+        assert.equal(response.status, 200, output);
+        return response.json();
+      };
+      assert.equal((await readyState()).config_fresh, true);
       resourceStream.disconnect();
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Observe a real Rust update before the five-second freshness TTL expires.
+      for (let attempt = 0; attempt < 30 && (await readyState()).config_fresh; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.equal((await readyState()).config_fresh, false, output);
       assert.equal((await requestWorker("/validation-state")).status, 200);
       console.log("RESOURCE AGENT SERVING PROBE AND OFFLINE HOT SERVICE PASSED");
     }

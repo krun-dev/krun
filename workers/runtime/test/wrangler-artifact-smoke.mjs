@@ -514,9 +514,6 @@ const Date = class extends globalThis.Date {
 ${entrySource}
 export class SmokeManagement extends Management {
   fetch(request) {
-    if (new URL(request.url).pathname === "/test-config-sync") {
-      return Response.json({ healthy: configSyncHealthy });
-    }
     const now = request.headers.get("x-test-now");
     if (now !== null) {
       testNow = Number(now);
@@ -725,19 +722,11 @@ const config :W.Config = (
   assert.match(output, /compatibility flag experimental is experimental/);
 
   controlAvailable = false;
-  await eventually(
-    async () => {
-      const sync = await fetch(`http://127.0.0.1:${managementPort}/test-config-sync`).then((r) =>
-        r.json(),
-      );
-      return failedControlPolls > 0 && sync.healthy === false;
-    },
-    () => "workerd did not observe the control-plane outage",
-  );
   const downloadsBeforeOutage = artifactDownloads;
   const afterIdleDeadline = Date.now() + 2 * idleMs;
   const disconnected = await ready(afterIdleDeadline);
   assert.equal(disconnected.config_fresh, false);
+  assert.ok(failedControlPolls > 0, "the standalone readiness probe observed the outage");
   await delay(100);
   const warmDuringOutage = await requestWorker("/run", { host: activeHost });
   assert.equal(warmDuringOutage.status, 200, warmDuringOutage.body + "\n" + output);
