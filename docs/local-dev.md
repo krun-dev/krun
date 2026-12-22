@@ -148,7 +148,7 @@ MinIO 由开发者在本机独立启动，凭据只放 `.data/dev.yaml`；`dev-u
 不会导入旧数据。重新登录后，对该本地用户重新执行一次 bootstrap。
 
 新库初始化时生成新配置代次。复用原来的制品存储 prefix 时，可以保留不可变制品和业务对象。若从备份还原已有库，
-按[备份恢复步骤](../deploy/production/README.md#失败回滚与备份恢复)在启动前轮换恢复库的代次。
+按[备份恢复步骤](../deploy/production/README.md#更新与恢复)在启动前轮换恢复库的代次。
 确认 serving 管理端 `/ready` 返回 200，并核对 `config_epoch`。
 
 ## Runtime 镜像与集群配置
@@ -205,7 +205,7 @@ nginx 保留完整 Host，分别转发到域名绑定的 Gateway。
 
 - 域名本身就是路由 host，nginx 不再改写 Host，只把它转发到该域名绑定的网关实例。
 - 服务在「路由与域名」里选择用哪些域名；每个环境在选中的每个域名下各有一个地址。
-- **隔离边界**：内网和公网入口必须使用[互不重叠的通配域名](workers-domains.md#路由与隔离)。这样把一个入口的 Host 发到另一个 Gateway 才会返回 404。
+- **隔离边界**：内网和公网入口必须使用[互不重叠的通配域名](workers-domains.md#默认地址和共享入口)。这样把一个入口的 Host 发到另一个 Gateway 才会返回 404。
 
 在 kind 宿主机上验证（NodePort 32284 = 公网，30739 = 内网）。将
 `EXTERNAL_WORKER_HOST` 和 `INTERNAL_WORKER_HOST` 设为已发布 Worker 的公网和内网主机名，
