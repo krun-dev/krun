@@ -574,7 +574,7 @@ for (const protocol of ["events", "otlp"]) {
         capture({ timestamp, event: { type: "log", level, message: [`probe-${level}`] } });
       }
       capture({
-        timestamp,
+        timestamp: -1,
         event: { type: "exception", name: "Error", message: "background", stack: "worker.js:8" },
       });
       capture({ timestamp, event: { type: "outcome", cpuTime: 1, outcome: "ok" } });

@@ -45,6 +45,14 @@ try {
   ]) {
     assert.equal(retirement.canRetireWorker({ ...idleWorker, ...active }, retireAt), false);
   }
+  const staleWorker = {
+    ...idleWorker,
+    inFlight: 1,
+    inFlightStreams: new Set([{ startedAt: lastAccessedAt }]),
+  };
+  assert.equal(retirement.canRetireWorker(staleWorker, lastAccessedAt + 14 * 60 * 1000), false);
+  assert.equal(retirement.canRetireWorker(staleWorker, lastAccessedAt + 15 * 60 * 1000), true);
+  assert.equal(staleWorker.inFlight, 0);
   console.log("PASS five-minute retirement boundary and active-work guards");
 
   const assets = await fresh();
