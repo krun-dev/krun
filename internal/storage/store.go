@@ -3,8 +3,12 @@ package storage
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/uptrace/bun"
@@ -62,9 +66,11 @@ func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL db connection string")
 	}
-	// Detect connections invalidated by a quick database restart before beginning
-	// a transaction; never retry an already-running state mutation.
-	config.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return true }
+	// Detect connections invalidated by a database restart after sitting idle,
+	// without adding an extra Ping round trip to every hot-path query.
+	config.ShouldPing = func(_ context.Context, params pgxpool.ShouldPingParams) bool {
+		return params.IdleDuration > 30*time.Second
+	}
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
@@ -111,16 +117,74 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.QueryRow(ctx, `SELECT 1`).Scan(&one)
 }
 
-// load reads one partition into a fresh State.
-func (s *Store) load(ctx context.Context, partition StatePartition) (*domain.State, error) {
-	st := domain.NewState()
-	if partition&PartitionIAM != 0 {
-		if err := s.loadIAM(ctx, st); err != nil {
-			return nil, err
+type batchReader func(pgx.BatchResults, *domain.State) error
+
+func (s *Store) runStateBatch(ctx context.Context, st *domain.State, batch *pgx.Batch, readers []batchReader) error {
+	if batch.Len() == 0 {
+		return nil
+	}
+	results := s.pool.SendBatch(ctx, batch)
+	defer results.Close()
+	for _, read := range readers {
+		if err := read(results, st); err != nil {
+			return err
 		}
 	}
-	if partition&PartitionWorkers != 0 {
-		if err := s.loadWorkers(ctx, st); err != nil {
+	return nil
+}
+
+func isRetryableReadConnErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if pgconn.SafeToRetry(err) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "57P01", "57P02", "57P03":
+			return true
+		}
+	}
+	return false
+}
+
+// load reads one or both partitions into a fresh State in a single round trip
+// whenever both partitions use batched reads. If a pooled connection was
+// terminated by the server before the read completed, it retries once on a
+// fresh connection before any mutation callback runs.
+func (s *Store) load(ctx context.Context, partition StatePartition) (*domain.State, error) {
+	st, err := s.loadOnce(ctx, partition)
+	if err != nil && ctx.Err() == nil && isRetryableReadConnErr(err) {
+		return s.loadOnce(ctx, partition)
+	}
+	return st, err
+}
+
+func (s *Store) loadOnce(ctx context.Context, partition StatePartition) (*domain.State, error) {
+	st := domain.NewState()
+	wantIAM := partition&PartitionIAM != 0
+	wantWorkers := partition&PartitionWorkers != 0
+	if wantWorkers {
+		st.Workers = domain.NewWorkerState()
+	}
+	scope, hasScope := ctx.Value(ReadScopeKey{}).(ReadScope)
+	workerActivityOnly := wantWorkers && hasScope && scope.WorkerActivityOnly
+
+	batch := &pgx.Batch{}
+	readers := make([]batchReader, 0, 32)
+	if wantIAM {
+		queueIAMReads(ctx, batch, &readers)
+	}
+	if wantWorkers && !workerActivityOnly {
+		queueWorkerReads(ctx, batch, &readers)
+	}
+	if err := s.runStateBatch(ctx, st, batch, readers); err != nil {
+		return nil, err
+	}
+	if workerActivityOnly {
+		if err := s.loadWorkerActivity(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker); err != nil {
 			return nil, err
 		}
 	}

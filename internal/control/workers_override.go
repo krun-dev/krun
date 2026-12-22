@@ -71,11 +71,15 @@ func (s *Server) workerRuntimeAuthorizeOverride(w http.ResponseWriter, r *http.R
 
 	owner := credentials.session.User
 	if credentials.isKey {
-		var found bool
-		owner, found, err = s.Store.APIKeyOwner(r.Context(), credentials.keyID)
-		if err != nil || !found {
-			s.writeError(w, r, forbidden())
-			return
+		if credentials.hasKeyOwner {
+			owner = credentials.keyOwner
+		} else {
+			var found bool
+			owner, found, err = s.Store.APIKeyOwner(r.Context(), credentials.keyID)
+			if err != nil || !found {
+				s.writeError(w, r, forbidden())
+				return
+			}
 		}
 	}
 	ctx := withStateScope(r.Context(), stateReadScope{

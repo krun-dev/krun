@@ -28,22 +28,26 @@ func WithReadScope(ctx context.Context, scope ReadScope) context.Context {
 }
 
 // queueStateRead preserves the shared row decoders while moving filtering into
-// indexed SQL. The table is passed explicitly so a new query cannot silently
-// fall back to an empty predicate because its FROM text was not recognized.
-func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) {
-	if queueInvitationRead(ctx, b, table, query) {
-		return
+// indexed SQL. It returns false and skips queuing when the scope statically
+// guarantees an empty result set.
+func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) bool {
+	if handled, queued := queueInvitationRead(ctx, b, table, query); handled {
+		return queued
 	}
-	if queueLoginRead(ctx, b, table, query) {
-		return
+	if handled, queued := queueLoginRead(ctx, b, table, query); handled {
+		return queued
 	}
 	scope, ok := ctx.Value(ReadScopeKey{}).(ReadScope)
 	if !ok {
 		b.Queue(query)
-		return
+		return true
+	}
+	pred := scopePredicate(table, scope)
+	if pred == "false" {
+		return false
 	}
 	split := strings.SplitN(query, " ORDER BY ", 2)
-	query = split[0] + " WHERE " + scopePredicate(table, scope)
+	query = split[0] + " WHERE " + pred
 	if len(split) > 1 {
 		query += " ORDER BY " + split[1]
 	}
@@ -51,6 +55,7 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) {
 	// argument contract explicit, including for deliberately empty tables.
 	query = `WITH scope_args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::int,$8::text,$9::text) ` + query
 	b.Queue(query, scope.User, scope.Organization, scope.Worker, scope.Key, scope.Kind, scope.After, scope.Limit, scope.Search, scope.Workspace)
+	return true
 }
 
 func scopePredicate(table string, scope ReadScope) string {
@@ -146,16 +151,35 @@ func scopePredicate(table string, scope ReadScope) string {
 	if table == "krun_api_keys" && scope.Workspace == "" && !scope.WorkspaceDiscovery {
 		return `key_id=$4 OR owner_user_id=$1 AND scope_kind='personal'`
 	}
+	crossOrg := scope.AllOrganizations || scope.WorkspaceDiscovery
 	switch table {
 	case "krun_resources":
-		pred = `resource_id IN(` + actorResources + `)`
-		if scope.Organization != "" {
-			pred += ` AND org_id=$2`
+		switch {
+		case scope.Organization != "":
+			pred = `resource_id IN(` + actorResources + `) AND org_id=$2`
+		case crossOrg:
+			pred = `resource_id IN(` + actorResources + `)`
+		default:
+			pred = `false`
 		}
 	case "krun_assignments":
 		pred = actor
+		if !crossOrg {
+			if scope.Organization == "" {
+				pred += ` AND scope_kind='system'`
+			} else {
+				pred += ` AND (scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_id IN (SELECT resource_id FROM krun_resources WHERE org_id=$2))`
+			}
+		}
 	case "krun_groups":
 		pred = `group_id IN(SELECT group_id FROM krun_group_members WHERE user_id=$1)`
+		if !crossOrg {
+			if scope.Organization == "" {
+				pred += ` AND scope_kind='system'`
+			} else {
+				pred += ` AND (scope_kind='system' OR scope_id=$2)`
+			}
+		}
 	case "krun_members":
 		pred = `user_id=$1`
 		if !scope.AllOrganizations {
@@ -207,10 +231,10 @@ type LoginScope struct {
 
 type LoginScopeKey struct{}
 
-func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool {
+func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) (bool, bool) {
 	scope, ok := ctx.Value(LoginScopeKey{}).(LoginScope)
 	if !ok {
-		return false
+		return false, false
 	}
 	if scope.Directory != "" {
 		if predicate := directoryLoginPredicate(table); predicate != "" {
@@ -221,7 +245,7 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 				base += " ORDER BY " + parts[1]
 			}
 			b.Queue(base, scope.Source, scope.Subject, scope.Directory, scope.OrganizationID, scope.WorkspaceID)
-			return true
+			return true, true
 		}
 	}
 	parts := strings.SplitN(query, " ORDER BY ", 2)
@@ -233,8 +257,10 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 			base += " ORDER BY " + parts[1]
 		}
 		b.Queue(base, scope.Source, scope.Subject)
+		return true, true
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		b.Queue(query)
+		return true, true
 	case "krun_members":
 		if scope.PersonalOrganization {
 			base += " WHERE user_id IN (SELECT user_id FROM krun_users WHERE source=$1 AND subject=$2)"
@@ -242,17 +268,12 @@ func queueLoginRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 				base += " ORDER BY " + parts[1]
 			}
 			b.Queue(base, scope.Source, scope.Subject)
-			return true
+			return true, true
 		}
-		fallthrough
+		return true, false
 	default:
-		base += " WHERE false"
-		if len(parts) > 1 {
-			base += " ORDER BY " + parts[1]
-		}
-		b.Queue(base)
+		return true, false
 	}
-	return true
 }
 
 func directoryLoginPredicate(table string) string {

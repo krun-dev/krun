@@ -13,84 +13,36 @@ import (
 // rather than a sequence of queries.
 func (s *Store) loadIAM(ctx context.Context, st *domain.State) error {
 	batch := &pgx.Batch{}
-	queueStateRead(ctx, batch, "krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`)
-	queueStateRead(ctx, batch, "krun_organizations", `SELECT org_id, short_name, name, sources, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`)
-	queueStateRead(ctx, batch, "krun_members", `SELECT org_id, user_id FROM krun_members`)
-	queueStateRead(ctx, batch, "krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`)
-	queueStateRead(ctx, batch, "krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`)
-	queueStateRead(ctx, batch, "krun_workspace_invitations", `SELECT invitation_id, workspace_id, user_id, inviter_user_id, role, expires_at FROM krun_workspace_invitations`)
-	queueStateRead(ctx, batch, "krun_directory_mappings", `SELECT namespace,kind,external_id,target_id,active,revision FROM krun_directory_mappings`)
-	queueStateRead(ctx, batch, "krun_directory_grants", `SELECT namespace,kind,target_id,user_id,role,expires_at FROM krun_directory_grants`)
-	queueStateRead(ctx, batch, "krun_access_blocks", `SELECT kind,target_id,user_id FROM krun_access_blocks`)
-	queueStateRead(ctx, batch, "krun_workspace_transfers", `SELECT transfer_id,workspace_id,source_org_id,target_org_id,workspace_revision,source_revision,target_revision,source_approver,target_approver,status,revision,digest,expires_at FROM krun_workspace_transfers`)
-	queueStateRead(ctx, batch, "krun_groups", `SELECT group_id, scope_kind, scope_id, name, revision FROM krun_groups`)
-	queueStateRead(ctx, batch, "krun_group_members", `SELECT group_id, user_id FROM krun_group_members`)
-	queueStateRead(ctx, batch, "krun_assignments", `SELECT assignment_id, subject_kind, subject_id, role, scope_kind, scope_id, conditions, revision FROM krun_assignments`)
-	queueStateRead(ctx, batch, "krun_resources", `SELECT resource_id, kind, org_id, COALESCE(workspace_id, ''), locator, name, revision, created_at FROM krun_resources`)
-	queueStateRead(ctx, batch, "krun_api_keys", `SELECT key_id, owner_user_id, workspace_id, created_by, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision FROM krun_api_keys`)
-	queueStateRead(ctx, batch, "krun_invitations", `SELECT source, subject, expires_at FROM krun_invitations`)
-	queueStateRead(ctx, batch, "krun_identity_sources", `SELECT source, fingerprint FROM krun_identity_sources`)
-	queueStateRead(ctx, batch, "krun_identity_providers", `SELECT provider_id, source, namespace FROM krun_identity_providers`)
-	queueStateRead(ctx, batch, "krun_meta", `SELECT key, value FROM krun_meta`)
+	readers := make([]batchReader, 0, 19)
+	queueIAMReads(ctx, batch, &readers)
+	return s.runStateBatch(ctx, st, batch, readers)
+}
 
-	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
-
-	if err := readUsers(results, st); err != nil {
-		return err
+func queueIAMReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader) {
+	add := func(table, query string, reader batchReader) {
+		if queueStateRead(ctx, batch, table, query) {
+			*readers = append(*readers, reader)
+		}
 	}
-	if err := readOrganizations(results, st); err != nil {
-		return err
-	}
-	if err := readMembers(results, st); err != nil {
-		return err
-	}
-	if err := readWorkspaces(results, st); err != nil {
-		return err
-	}
-	if err := readWorkspaceMembers(results, st); err != nil {
-		return err
-	}
-	if err := readWorkspaceInvitations(results, st); err != nil {
-		return err
-	}
-	if err := readDirectoryMappings(results, st); err != nil {
-		return err
-	}
-	if err := readDirectoryGrants(results, st); err != nil {
-		return err
-	}
-	if err := readAccessBlocks(results, st); err != nil {
-		return err
-	}
-	if err := readWorkspaceTransfers(results, st); err != nil {
-		return err
-	}
-	if err := readGroups(results, st); err != nil {
-		return err
-	}
-	if err := readGroupMembers(results, st); err != nil {
-		return err
-	}
-	if err := readAssignments(results, st); err != nil {
-		return err
-	}
-	if err := readResources(results, st); err != nil {
-		return err
-	}
-	if err := readAPIKeys(results, st); err != nil {
-		return err
-	}
-	if err := readInvitations(results, st); err != nil {
-		return err
-	}
-	if err := readIdentitySources(results, st); err != nil {
-		return err
-	}
-	if err := readIdentityProviders(results, st); err != nil {
-		return err
-	}
-	return readMeta(results, st)
+	add("krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`, readUsers)
+	add("krun_organizations", `SELECT org_id, short_name, name, sources, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`, readOrganizations)
+	add("krun_members", `SELECT org_id, user_id FROM krun_members`, readMembers)
+	add("krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`, readWorkspaces)
+	add("krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`, readWorkspaceMembers)
+	add("krun_workspace_invitations", `SELECT invitation_id, workspace_id, user_id, inviter_user_id, role, expires_at FROM krun_workspace_invitations`, readWorkspaceInvitations)
+	add("krun_directory_mappings", `SELECT namespace,kind,external_id,target_id,active,revision FROM krun_directory_mappings`, readDirectoryMappings)
+	add("krun_directory_grants", `SELECT namespace,kind,target_id,user_id,role,expires_at FROM krun_directory_grants`, readDirectoryGrants)
+	add("krun_access_blocks", `SELECT kind,target_id,user_id FROM krun_access_blocks`, readAccessBlocks)
+	add("krun_workspace_transfers", `SELECT transfer_id,workspace_id,source_org_id,target_org_id,workspace_revision,source_revision,target_revision,source_approver,target_approver,status,revision,digest,expires_at FROM krun_workspace_transfers`, readWorkspaceTransfers)
+	add("krun_groups", `SELECT group_id, scope_kind, scope_id, name, revision FROM krun_groups`, readGroups)
+	add("krun_group_members", `SELECT group_id, user_id FROM krun_group_members`, readGroupMembers)
+	add("krun_assignments", `SELECT assignment_id, subject_kind, subject_id, role, scope_kind, scope_id, conditions, revision FROM krun_assignments`, readAssignments)
+	add("krun_resources", `SELECT resource_id, kind, org_id, COALESCE(workspace_id, ''), locator, name, revision, created_at FROM krun_resources`, readResources)
+	add("krun_api_keys", `SELECT key_id, owner_user_id, workspace_id, created_by, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision FROM krun_api_keys`, readAPIKeys)
+	add("krun_invitations", `SELECT source, subject, expires_at FROM krun_invitations`, readInvitations)
+	add("krun_identity_sources", `SELECT source, fingerprint FROM krun_identity_sources`, readIdentitySources)
+	add("krun_identity_providers", `SELECT provider_id, source, namespace FROM krun_identity_providers`, readIdentityProviders)
+	add("krun_meta", `SELECT key, value FROM krun_meta`, readMeta)
 }
 
 func readUsers(results pgx.BatchResults, st *domain.State) error {
@@ -179,7 +131,10 @@ func readGroupMembers(results pgx.BatchResults, st *domain.State) error {
 		if err = rows.Scan(&gid, &uid); err != nil {
 			return err
 		}
-		g := st.Groups[gid]
+		g, ok := st.Groups[gid]
+		if !ok {
+			continue
+		}
 		g.Members = append(g.Members, uid)
 		st.Groups[gid] = g
 	}

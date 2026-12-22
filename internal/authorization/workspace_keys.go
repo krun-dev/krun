@@ -6,18 +6,18 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-func authorizeWorkspaceKey(st *domain.State, p Principal, action string, t Target, d Decision) (Decision, error) {
+func authorizeWorkspaceKey(st *domain.State, p Principal, cache *requestCache, action string, t Target, d Decision) (Decision, error) {
 	key := p.Key
 	w, ok := st.Workspaces[t.Workspace]
 	if !ok || !key.Active() || key.Owner != "" || key.Workspace != w.ID ||
 		w.Organization != t.Organization || WorkspaceAdmission(st, t.Organization, t.Workspace).DisableMachineKeys || st.Organizations[w.Organization].ID == "" || !workspaceTokenAction(action) {
 		return d, nil
 	}
-	ps, err := compileKey(*key)
+	ps, err := cachedCompileKey(cache, *key)
 	if err != nil {
 		return d, err
 	}
-	if d.KeyAllowed, err = evaluate(ps, "ApiKey", key.ID, action, t); err != nil {
+	if d.KeyAllowed, err = evaluateCached(cache, ps, "ApiKey", key.ID, action, t); err != nil {
 		return d, err
 	}
 	d.Allowed = d.KeyAllowed

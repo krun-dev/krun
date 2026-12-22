@@ -12,36 +12,40 @@ import (
 
 const seenThrottle = 30 * time.Second
 
+// SessionTouchThrottle is the minimum interval between session seen_at updates.
+const SessionTouchThrottle = seenThrottle
+
 // apiKeyIDByHash resolves only the presented credential. Key hashes are never
 // loaded into the general IAM snapshot, which keeps every authenticated read
 // from materializing all long-lived secrets in the process.
 func (s *Store) APIKeyIDByHash(ctx context.Context, hash string) (string, bool, error) {
-	id, _, ok, err := s.APIKeyCredential(ctx, hash)
+	id, _, _, ok, err := s.APIKeyCredential(ctx, hash)
 	return id, ok, err
 }
 
 // The revision binds the resolved hash to the policy seen by Authenticate.
 // A request authenticated with a superseded secret must not acquire a policy
 // that was committed after the credential lookup.
-func (s *Store) APIKeyCredential(ctx context.Context, hash string) (string, int, bool, error) {
+func (s *Store) APIKeyCredential(ctx context.Context, hash string) (string, string, int, bool, error) {
 	if hash == "" {
-		return "", 0, false, nil
+		return "", "", 0, false, nil
 	}
 	var id string
+	var owner string
 	var revision int
 	err := s.orm.NewSelect().
 		TableExpr("krun_api_key_credentials AS c").
 		Join("JOIN krun_api_keys AS k USING (key_id)").
-		ColumnExpr("k.key_id, k.revision").
+		ColumnExpr("k.key_id, k.owner_user_id, k.revision").
 		Where("c.hash = ?", hash).
 		Where("(c.expires_at IS NULL OR c.expires_at > now())").
 		OrderExpr("c.expires_at NULLS FIRST, c.key_id").
 		Limit(1).
-		Scan(ctx, &id, &revision)
+		Scan(ctx, &id, &owner, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", 0, false, nil
+		return "", "", 0, false, nil
 	}
-	return id, revision, err == nil, err
+	return id, owner, revision, err == nil, err
 }
 
 func (s *Store) SessionByHash(ctx context.Context, hash string) (domain.Session, bool, error) {

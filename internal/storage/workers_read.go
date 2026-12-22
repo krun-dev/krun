@@ -20,38 +20,30 @@ func (s *Store) loadWorkers(ctx context.Context, st *domain.State) error {
 		return s.loadWorkerActivity(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker)
 	}
 	batch := &pgx.Batch{}
-	queueStateRead(ctx, batch, "krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`)
-	queueStateRead(ctx, batch, "krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`)
-	queueStateRead(ctx, batch, "krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`)
-	queueStateRead(ctx, batch, "krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`)
-	queueStateRead(ctx, batch, "krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`)
-	queueStateRead(ctx, batch, "krun_worker_builds", `SELECT `+workerBuildColumns+` FROM krun_worker_builds`)
-	queueStateRead(ctx, batch, "krun_worker_artifacts", `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts`)
-	queueStateRead(ctx, batch, "krun_worker_versions", `SELECT `+workerVersionColumns+` FROM krun_worker_versions`)
-	queueStateRead(ctx, batch, "krun_worker_deployments", `SELECT deployment_id,org_id,worker_id,env_name,version_id,operation_id,created_at,expires_at,committed_at,candidate_version_id,candidate_weight,message FROM krun_worker_deployments`)
-	queueStateRead(ctx, batch, "krun_worker_operations", `SELECT `+workerOperationColumns+` FROM krun_worker_operations`)
-	queueStateRead(ctx, batch, "krun_worker_history", `SELECT worker_id, env_name, revision, version_id, operation_id, kind, created_at FROM krun_worker_history ORDER BY created_at DESC`)
-	queueStateRead(ctx, batch, "krun_worker_idempotency", `SELECT idem_key, digest, target_id FROM krun_worker_idempotency`)
+	readers := make([]batchReader, 0, 13)
+	queueWorkerReads(ctx, batch, &readers)
+	return s.runStateBatch(ctx, st, batch, readers)
+}
 
-	queueStateRead(ctx, batch, "krun_worker_configurations", `SELECT configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings,secret_bindings,r2_bindings FROM krun_worker_configurations`)
-
-	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
-
-	for _, read := range []func(pgx.BatchResults, *domain.State) error{
-		readWorkerBuckets,
-		readWorkers, readWorkerPlacements, readWorkerEnvironments,
-		readWorkerSecretVersions,
-		readWorkerBuilds, readWorkerArtifacts,
-		readWorkerVersions, readWorkerDeployments, readWorkerOperations, readWorkerHistory,
-		readWorkerIdempotency,
-		readWorkerConfigurations,
-	} {
-		if err := read(results, st); err != nil {
-			return err
+func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader) {
+	add := func(table, query string, reader batchReader) {
+		if queueStateRead(ctx, batch, table, query) {
+			*readers = append(*readers, reader)
 		}
 	}
-	return nil
+	add("krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`, readWorkerBuckets)
+	add("krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`, readWorkers)
+	add("krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`, readWorkerPlacements)
+	add("krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`, readWorkerEnvironments)
+	add("krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`, readWorkerSecretVersions)
+	add("krun_worker_builds", `SELECT `+workerBuildColumns+` FROM krun_worker_builds`, readWorkerBuilds)
+	add("krun_worker_artifacts", `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts`, readWorkerArtifacts)
+	add("krun_worker_versions", `SELECT `+workerVersionColumns+` FROM krun_worker_versions`, readWorkerVersions)
+	add("krun_worker_deployments", `SELECT deployment_id,org_id,worker_id,env_name,version_id,operation_id,created_at,expires_at,committed_at,candidate_version_id,candidate_weight,message FROM krun_worker_deployments`, readWorkerDeployments)
+	add("krun_worker_operations", `SELECT `+workerOperationColumns+` FROM krun_worker_operations`, readWorkerOperations)
+	add("krun_worker_history", `SELECT worker_id, env_name, revision, version_id, operation_id, kind, created_at FROM krun_worker_history ORDER BY created_at DESC`, readWorkerHistory)
+	add("krun_worker_idempotency", `SELECT idem_key, digest, target_id FROM krun_worker_idempotency`, readWorkerIdempotency)
+	add("krun_worker_configurations", `SELECT configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings,secret_bindings,r2_bindings FROM krun_worker_configurations`, readWorkerConfigurations)
 }
 
 func readWorkers(results pgx.BatchResults, st *domain.State) error {

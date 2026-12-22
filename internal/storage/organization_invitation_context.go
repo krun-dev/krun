@@ -26,10 +26,10 @@ func (s *Store) OrganizationInvitationContext(ctx context.Context, organization 
 	return st, nil
 }
 
-func queueInvitationRead(ctx context.Context, batch *pgx.Batch, table, query string) bool {
+func queueInvitationRead(ctx context.Context, batch *pgx.Batch, table, query string) (bool, bool) {
 	scope, ok := ctx.Value(invitationReadScopeKey{}).(invitationReadScope)
 	if !ok {
-		return false
+		return false, false
 	}
 	parts := strings.SplitN(query, " ORDER BY ", 2)
 	base := parts[0]
@@ -54,10 +54,13 @@ func queueInvitationRead(ctx context.Context, batch *pgx.Batch, table, query str
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		predicate = "true"
 	}
+	if predicate == "false" {
+		return true, false
+	}
 	base = `WITH invitation_scope AS (SELECT $1::text, $2::text[]) ` + base + " WHERE " + predicate
 	if len(parts) > 1 {
 		base += " ORDER BY " + parts[1]
 	}
 	batch.Queue(base, scope.organization, scope.users)
-	return true
+	return true, true
 }
