@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
+import {classifyInternalPath} from '../proxy.mjs';
 
 function tarFile(name, bytes) {
   const header = Buffer.alloc(512);
@@ -92,6 +93,12 @@ try {
   await rejected('stream-overflow', /Source bundle download is too large/);
   await rejected('no-node-compat', /Node\.js builtin imports require the nodejs_compat compatibility flag/);
   assert.equal(uploads, 0, 'rejected sources must not reach artifact upload');
+  assert.equal(classifyInternalPath('/internal/workers/foo'), true);
+  assert.equal(classifyInternalPath('//internal/workers/foo'), true);
+  assert.equal(classifyInternalPath('/a/../internal/workers/foo'), true);
+  assert.equal(classifyInternalPath('/%69nternal/workers/foo'), true);
+  assert.equal(classifyInternalPath('/api/v1/workers'), false);
+  assert.equal(classifyInternalPath('/%ZZ'), null);
   console.log('ALL BUILDER SECURITY CHECKS PASSED');
 } finally {
   server.close();

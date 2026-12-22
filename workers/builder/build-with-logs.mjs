@@ -67,14 +67,16 @@ function collect(input, output, stream) {
 collect(child.stdout, process.stdout, "stdout");
 collect(child.stderr, process.stderr, "stderr");
 
+function sanitizeMessage(message) {
+  return (/x-(?:amz|tos|goog)-/i.test(message) ? "[signed URL redacted]" : message).toWellFormed();
+}
+
 function victoriaRows(batch) {
   return (
     batch
       .map((line) => {
         const sequence = String(line.sequence).padStart(16, "0");
-        const message = (
-          /x-(?:amz|tos|goog)-/i.test(line.message) ? "[signed URL redacted]" : line.message
-        ).toWellFormed();
+        const message = sanitizeMessage(line.message);
         const signed = [line.timestamp, sequence, line.stream, message].join("\n");
         return JSON.stringify({
           component: "worker-build",
@@ -106,7 +108,11 @@ function send(milliseconds = 400) {
               "VL-Stream-Fields": "component,organization,worker",
             }
           : { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: direct ? victoriaRows(batch) : JSON.stringify(batch),
+        body: direct
+          ? victoriaRows(batch)
+          : JSON.stringify(
+              batch.map((line) => ({ ...line, message: sanitizeMessage(line.message) })),
+            ),
         signal: AbortSignal.timeout(milliseconds),
         redirect: "error",
       });
@@ -127,11 +133,12 @@ timer.unref();
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => child.kill(signal));
 }
-child.on("error", (err) => {
-  record("stderr", err.message);
-  console.error(err.message);
-});
 const { code, signal } = await new Promise((resolve) => {
+  child.once("error", (err) => {
+    record("stderr", err.message);
+    console.error(err.message);
+    resolve({ code: 1, signal: null });
+  });
   child.once("close", (code, signal) => resolve({ code, signal }));
 });
 closing = true;
