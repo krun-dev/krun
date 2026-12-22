@@ -2,11 +2,14 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/krun-dev/krun/internal/storage/models"
+	"github.com/uptrace/bun"
 )
 
 const workerClaimLease = "60 seconds"
@@ -22,18 +25,19 @@ type OperationClaim struct {
 // attempt belonged to the same replica. Generation zero predates this lease.
 func (s *Store) ClaimOperation(ctx context.Context, id, replica string) (OperationClaim, bool, error) {
 	claim := OperationClaim{id: id, replica: replica}
-	err := s.pool.QueryRow(ctx, `UPDATE krun_worker_operations
-		SET state='validating', claimed_by=$2, claimed_at=clock_timestamp(),
-		    claim_generation=claim_generation+1, started_at=COALESCE(started_at,now()),
-		    reconcile_after=now()+interval '2 seconds'
-		WHERE operation_id=$1 AND reconcile_after<=now() AND (
-			state='queued' OR (state='validating' AND (
-				claim_generation=0 OR claimed_by=$2 OR claimed_at IS NULL
-				OR claimed_at<=clock_timestamp()-$3::interval
-			))
-		)
-		RETURNING claim_generation, started_at`, id, replica, workerClaimLease).Scan(&claim.generation, &claim.StartedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.orm.NewUpdate().Model((*models.Operation)(nil)).
+		Set("state = 'validating'").
+		Set("claimed_by = ?", replica).
+		Set("claimed_at = clock_timestamp()").
+		Set("claim_generation = claim_generation + 1").
+		Set("started_at = COALESCE(started_at, now())").
+		Set("reconcile_after = now() + interval '2 seconds'").
+		Where("operation_id = ?", id).
+		Where("reconcile_after <= now()").
+		Where("(state = 'queued' OR (state = 'validating' AND (claim_generation = 0 OR claimed_by = ? OR claimed_at IS NULL OR claimed_at <= clock_timestamp() - ?::interval)))", replica, workerClaimLease).
+		Returning("claim_generation, started_at").
+		Scan(ctx, &claim.generation, &claim.StartedAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return OperationClaim{}, false, nil
 	}
 	return claim, err == nil, err
@@ -42,13 +46,25 @@ func (s *Store) ClaimOperation(ctx context.Context, id, replica string) (Operati
 const activeOperationClaim = `operation_id=$1 AND state='validating' AND claimed_by=$2
 	AND claim_generation=$3 AND claimed_at>clock_timestamp()-$4::interval`
 
+func whereActiveOperationClaim(q *bun.UpdateQuery, claim OperationClaim) *bun.UpdateQuery {
+	return q.
+		Where("operation_id = ?", claim.id).
+		Where("state = 'validating'").
+		Where("claimed_by = ?", claim.replica).
+		Where("claim_generation = ?", claim.generation).
+		Where("claimed_at > clock_timestamp() - ?::interval", workerClaimLease)
+}
+
 func (s *Store) RenewOperationClaim(ctx context.Context, claim OperationClaim) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations SET claimed_at=clock_timestamp()
-		WHERE `+activeOperationClaim, claim.id, claim.replica, claim.generation, workerClaimLease)
+	result, err := whereActiveOperationClaim(
+		s.orm.NewUpdate().Model((*models.Operation)(nil)).Set("claimed_at = clock_timestamp()"),
+		claim,
+	).Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 // commitOperation publishes a validated version. The environment row must still
@@ -219,12 +235,17 @@ const activeOperationPool = `EXISTS (
 )`
 
 func (s *Store) ScheduleCommittedOperation(ctx context.Context, id string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations SET reconcile_after=now()+interval '2 seconds'
-		WHERE operation_id=$1 AND state='committed' AND reconcile_after<=now()`, id)
+	result, err := s.orm.NewUpdate().Model((*models.Operation)(nil)).
+		Set("reconcile_after = now() + interval '2 seconds'").
+		Where("operation_id = ?", id).
+		Where("state = 'committed'").
+		Where("reconcile_after <= now()").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func supersedeEnvironmentOperations(ctx context.Context, tx pgx.Tx, worker, environment, message string) error {
@@ -234,8 +255,10 @@ func supersedeEnvironmentOperations(ctx context.Context, tx pgx.Tx, worker, envi
 }
 
 func (s *Store) NoteClaimedOperation(ctx context.Context, claim OperationClaim, message string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE krun_worker_operations SET error=$5
-		WHERE `+activeOperationClaim, claim.id, claim.replica, claim.generation, workerClaimLease, message)
+	_, err := whereActiveOperationClaim(
+		s.orm.NewUpdate().Model((*models.Operation)(nil)).Set("error = ?", message),
+		claim,
+	).Exec(ctx)
 	return err
 }
 

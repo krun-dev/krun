@@ -2,10 +2,11 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 const rateLimitRetention = 24 * time.Hour
@@ -17,16 +18,20 @@ func (s *Store) RateLimitExceeded(ctx context.Context, scope, key string, window
 	if scope == "" || key == "" || window <= 0 || limit <= 0 {
 		return false, errors.New("invalid rate limit")
 	}
-	windowStart := now().UTC().Truncate(window)
-	keyHash := digest(key)
+	row := models.RateLimit{
+		Scope:       scope,
+		KeyHash:     digest(key),
+		WindowStart: now().UTC().Truncate(window),
+		Count:       1,
+	}
 	var count int
-	err := s.pool.QueryRow(ctx, `INSERT INTO krun_rate_limits (scope, key_hash, window_start, count)
-			VALUES ($1,$2,$3,1)
-			ON CONFLICT (scope, key_hash, window_start)
-			DO UPDATE SET count=krun_rate_limits.count+1
-			WHERE krun_rate_limits.count <= $4
-			RETURNING count`, scope, keyHash, windowStart, limit).Scan(&count)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.orm.NewInsert().Model(&row).
+		On("CONFLICT (scope, key_hash, window_start) DO UPDATE").
+		Set("count = krun_rate_limits.count + 1").
+		Where("krun_rate_limits.count <= ?", limit).
+		Returning("count").
+		Scan(ctx, &count)
+	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
 	return count > limit, err

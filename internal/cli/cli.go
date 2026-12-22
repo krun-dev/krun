@@ -105,7 +105,7 @@ func (c *Client) requestOnce(ctx context.Context, method, path string, input any
 	}
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("API redirects refused") }}
+		client = newRefuseRedirectClient(20*time.Second, "API redirects refused")
 	}
 	if payload.timeout > client.Timeout && client.Timeout > 0 {
 		uploadClient := *client

@@ -31,10 +31,7 @@ func transfer(ctx context.Context, method, target string, headers map[string]str
 		// Object metadata can specify gzip. Preserve the stored bytes.
 		req.Header.Set("Accept-Encoding", "identity")
 	}
-	client := &http.Client{
-		Timeout:       30 * time.Minute,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := newNoRedirectClient(30 * time.Minute)
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

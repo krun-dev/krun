@@ -56,3 +56,17 @@ func NewTransport(policy Policy) *http.Transport {
 }
 
 func RejectRedirect(*http.Request, []*http.Request) error { return ErrRedirect }
+
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func NewClient(timeout time.Duration, transport http.RoundTripper, checkRedirect func(*http.Request, []*http.Request) error) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		Transport:     transport,
+		CheckRedirect: checkRedirect,
+	}
+}
+
+func NewNoRedirectClient(timeout time.Duration) *http.Client {
+	return NewClient(timeout, nil, NoRedirect)
+}

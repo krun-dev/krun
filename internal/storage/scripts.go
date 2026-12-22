@@ -4,24 +4,34 @@ import (
 	"context"
 
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 // WorkerScripts projects the same Worker identities used by native resource
 // routes into the Cloudflare list, with no independent name registry.
 func (s *Store) WorkerScripts(ctx context.Context, org, workspace string) ([]domain.Resource, error) {
-	out := []domain.Resource{}
-
-	rows, err := s.pool.Query(ctx, `SELECT resource_id, locator FROM krun_resources WHERE org_id=$1 AND COALESCE(workspace_id, '')=$2 AND kind='worker' AND locator<>'' ORDER BY locator LIMIT 200`, org, workspace)
+	var rows []models.Resource
+	err := s.orm.NewSelect().Model(&rows).
+		Column("resource_id", "locator").
+		Where("org_id = ?", org).
+		Where("COALESCE(workspace_id, '') = ?", workspace).
+		Where("kind = 'worker'").
+		Where("locator <> ''").
+		Order("locator ASC").
+		Limit(200).
+		Scan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		resource := domain.Resource{Organization: org, Workspace: workspace, Kind: "worker"}
-		if err := rows.Scan(&resource.ID, &resource.Locator); err != nil {
-			return nil, err
-		}
-		out = append(out, resource)
+	out := make([]domain.Resource, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, domain.Resource{
+			ID:           row.ResourceID,
+			Organization: org,
+			Workspace:    workspace,
+			Kind:         "worker",
+			Locator:      row.Locator,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
