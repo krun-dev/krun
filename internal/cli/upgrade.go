@@ -124,13 +124,7 @@ func (c *Client) downloadCLI(ctx context.Context, name string) (*http.Response, 
 		return nil, err
 	}
 	request.Header.Set("Cache-Control", "no-cache")
-	client := http.Client{Timeout: 2 * time.Minute}
-	if c.HTTP != nil {
-		client.Transport = c.HTTP.Transport
-	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return errors.New("CLI download redirects refused")
-	}
+	client := c.downloadHTTPClient(2*time.Minute, "CLI download redirects refused")
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err

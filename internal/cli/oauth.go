@@ -44,13 +44,8 @@ func (c *Client) oauthForm(ctx context.Context, path string, values url.Values, 
 	}
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Accept-Language", "en")
-	client := c.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
-	copy := *client
-	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("OAuth redirects refused") }
-	response, err := copy.Do(r)
+	client := c.apiHTTPClient(20*time.Second, "OAuth redirects refused")
+	response, err := client.Do(r)
 	if err != nil {
 		return err
 	}

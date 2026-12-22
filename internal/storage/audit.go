@@ -74,26 +74,38 @@ func (s *Store) ReadAudits(ctx context.Context, cutoff time.Time, organization s
 // ReadAuditSnapshot applies the time window before limiting the result so newer
 // records cannot displace rows from a previous snapshot.
 func (s *Store) ReadAuditSnapshot(ctx context.Context, cutoff, asOf time.Time, organization string, limit int) ([]domain.Audit, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, time, actor, credential, key_id, action, resource, organization_id, allowed, request_id, revision FROM krun_audits WHERE time BETWEEN $1 AND $2
-			  AND ($3 = '' OR organization_id = $3)
-			ORDER BY time DESC, id DESC LIMIT $4`, cutoff, asOf, organization, limit)
-	if err != nil {
+	var rows []models.Audit
+	query := s.orm.NewSelect().Model(&rows).
+		Where("time BETWEEN ? AND ?", cutoff, asOf).
+		OrderExpr("time DESC, id DESC").
+		Limit(int64(limit))
+	if organization != "" {
+		query = query.Where("organization_id = ?", organization)
+	}
+	if err := query.Scan(ctx); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []domain.Audit{}
-	for rows.Next() {
-		var a domain.Audit
-		if err = rows.Scan(&a.ID, &a.Time, &a.Actor, &a.Credential, &a.KeyID, &a.Action, &a.Resource, &a.Organization, &a.Allowed, &a.RequestID, &a.Revision); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
+	out := make([]domain.Audit, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, domain.Audit{
+			ID:           r.ID,
+			Time:         r.Time,
+			Actor:        r.Actor,
+			Credential:   r.Credential,
+			KeyID:        r.KeyID,
+			Action:       r.Action,
+			Resource:     r.Resource,
+			Organization: r.OrganizationID,
+			Allowed:      r.Allowed,
+			RequestID:    r.RequestID,
+			Revision:     r.Revision,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // deleteAuditsBefore drops entries older than the retention window.
 func (s *Store) DeleteAuditsBefore(ctx context.Context, cutoff time.Time) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM krun_audits WHERE time < $1`, cutoff)
+	_, err := s.orm.NewDelete().Model((*models.Audit)(nil)).Where("time < ?", cutoff).Exec(ctx)
 	return err
 }

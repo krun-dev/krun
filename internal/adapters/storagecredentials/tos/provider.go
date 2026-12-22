@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/krun-dev/krun/internal/adapters/storagecredentials/provider"
+	"github.com/krun-dev/krun/internal/adapters/upstream"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/securetoken"
 )
@@ -49,7 +50,7 @@ func New(options Options) (*Provider, error) {
 	}
 	return &Provider{
 		options: options,
-		client:  &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client:  upstream.NewNoRedirectClient(20 * time.Second),
 		now:     time.Now,
 	}, nil
 }

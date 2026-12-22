@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/krun-dev/krun/internal/adapters/upstream"
 	appconfig "github.com/krun-dev/krun/internal/config"
 )
 
@@ -16,7 +17,7 @@ type Doer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-func New() Doer { return &http.Client{Timeout: 8 * time.Second} }
+func New() Doer { return upstream.NewClient(8*time.Second, nil, nil) }
 
 func Call(ctx context.Context, client Doer, pool appconfig.WorkerRuntimePool, podIP, baseOverride, path string, payload any) (map[string]any, int, error) {
 	return call(ctx, client, pool, podIP, baseOverride, path, payload, "")

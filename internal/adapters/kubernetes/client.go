@@ -3,8 +3,6 @@ package kubernetes
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,8 @@ import (
 	"time"
 
 	appconfig "github.com/krun-dev/krun/internal/config"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/rest"
 )
 
 type Client struct {
@@ -51,20 +51,40 @@ func New(config *appconfig.WorkersConfig) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
-	ca, e := os.ReadFile(config.KubernetesCAFile)
-	if e != nil {
-		return nil, e
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("invalid Kubernetes CA")
-	}
 	if strings.TrimSpace(string(token)) == "" {
 		return nil, errors.New("empty Kubernetes bearer token")
 	}
+	settings := &rest.Config{
+		Host:            config.KubernetesAPI,
+		BearerTokenFile: config.KubernetesTokenFile,
+		TLSClientConfig: rest.TLSClientConfig{
+			CAFile: config.KubernetesCAFile,
+		},
+		Timeout: 10 * time.Second,
+	}
+	return newClientFromRESTConfig(config, settings)
+}
+
+func newClientFromRESTConfig(config *appconfig.WorkersConfig, settings *rest.Config) (*Client, error) {
+	tokenFile := settings.BearerTokenFile
+	// Clear BearerTokenFile on the client-go transport config when present so we
+	// re-read the projected ServiceAccount token per request instead of pinning a
+	// cached token for 60s across atomic kubelet rotations.
+	transportConfig := rest.CopyConfig(settings)
+	if tokenFile != "" {
+		transportConfig.BearerTokenFile = ""
+	}
+	if transportConfig.Timeout == 0 {
+		transportConfig.Timeout = 10 * time.Second
+	}
+	httpClient, err := rest.HTTPClientFor(transportConfig)
+	if err != nil {
+		return nil, err
+	}
 	return &Client{
-		Base:                  config.KubernetesAPI,
-		TokenFile:             config.KubernetesTokenFile,
+		Base:                  strings.TrimSuffix(settings.Host, "/"),
+		TokenFile:             tokenFile,
+		Client:                httpClient,
 		Namespace:             config.Namespace,
 		NpmRegistry:           config.NPMRegistry,
 		runtimeClass:          config.BuilderRuntimeClass,
@@ -76,12 +96,6 @@ func New(config *appconfig.WorkersConfig) (*Client, error) {
 		builderTolerations:    config.BuilderTolerations,
 		builderInputMode:      config.BuilderInputMode,
 		builderLogs:           config.BuilderLogs,
-		Client: &http.Client{
-			Timeout: 10 * time.Second,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-			},
-		},
 	}, nil
 }
 
@@ -98,9 +112,6 @@ func (k *Client) Call(ctx context.Context, method, route string, in, out any) er
 	if e != nil {
 		return e
 	}
-	// Projected service-account tokens rotate. Re-reading this tiny local file
-	// per API call follows the rotation atomically performed by kubelet and
-	// avoids pinning a token that will expire during a long-running controller.
 	if k.TokenFile != "" {
 		token, readErr := os.ReadFile(k.TokenFile)
 		if readErr != nil {
@@ -138,13 +149,19 @@ func (k *Client) Call(ctx context.Context, method, route string, in, out any) er
 }
 
 func KubeMissing(e error) bool {
+	if apierrors.IsNotFound(e) {
+		return true
+	}
 	var target *WorkerKubeError
-	return errors.As(e, &target) && target.status == 404
+	return errors.As(e, &target) && target.status == http.StatusNotFound
 }
 
 func KubeConflict(e error) bool {
+	if apierrors.IsConflict(e) {
+		return true
+	}
 	var target *WorkerKubeError
-	return errors.As(e, &target) && target.status == 409
+	return errors.As(e, &target) && target.status == http.StatusConflict
 }
 
 func (k *Client) Core(kind string) string {

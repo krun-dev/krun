@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 const workerSourceGCLease = "10 minutes"
@@ -21,9 +22,17 @@ type SourceUpload struct {
 // returned. Builds only accept keys present here, so an old arbitrary object
 // cannot be introduced while object GC is deciding whether to delete it.
 func (s *Store) IssueWorkerSourceUpload(ctx context.Context, key, organization string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO krun_worker_source_uploads
-		(object_key, org_id, state, created_at) VALUES ($1,$2,'issued',now())
-		ON CONFLICT (object_key) DO NOTHING`, key, organization)
+	row := models.SourceUpload{
+		ObjectKey: key,
+		OrgID:     organization,
+		State:     "issued",
+		CreatedAt: now(),
+	}
+	_, err := s.orm.NewInsert().Model(&row).
+		Column("object_key", "org_id", "state", "created_at").
+		On("CONFLICT (object_key) DO NOTHING").
+		Returning("NULL").
+		Exec(ctx)
 	return err
 }
 
@@ -87,45 +96,48 @@ func registerGeneratedBuildSourceTx(ctx context.Context, tx pgx.Tx, build, organ
 }
 
 func (s *Store) GarbageWorkerSourceUploads(ctx context.Context, cutoff time.Time, limit int) ([]SourceUpload, error) {
-	rows, err := s.pool.Query(ctx, `SELECT object_key, org_id, use_revision
-		FROM krun_worker_source_uploads u
-		WHERE u.created_at <= $1
-		  AND (u.state IN ('issued','reserved') OR
-		       (u.state='deleting' AND (u.gc_claimed_at IS NULL OR u.gc_claimed_at < now() - $3::interval)))
-		  AND NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key=u.object_key)
-		ORDER BY u.created_at, u.object_key LIMIT $2`, cutoff, limit, workerSourceGCLease)
+	var rows []models.SourceUpload
+	err := s.orm.NewSelect().Model(&rows).
+		Column("object_key", "org_id", "use_revision").
+		Where("created_at <= ?", cutoff).
+		Where("(state IN ('issued','reserved') OR (state = 'deleting' AND (gc_claimed_at IS NULL OR gc_claimed_at < now() - ?::interval)))", workerSourceGCLease).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key = krun_worker_source_uploads.object_key)").
+		OrderExpr("created_at, object_key").
+		Limit(int64(limit)).
+		Scan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []SourceUpload{}
-	for rows.Next() {
-		var item SourceUpload
-		if err = rows.Scan(&item.Key, &item.Organization, &item.UseRevision); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
+	out := make([]SourceUpload, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SourceUpload{Key: r.ObjectKey, Organization: r.OrgID, UseRevision: r.UseRevision})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) ClaimGarbageWorkerSourceUpload(ctx context.Context, key, replica string, expectedRevision int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE krun_worker_source_uploads u
-		SET state='deleting', gc_claimed_by=$2, gc_claimed_at=now()
-		WHERE object_key=$1 AND use_revision=$3
-		  AND (state IN ('issued','reserved') OR
-		       (state='deleting' AND (gc_claimed_at IS NULL OR gc_claimed_at < now() - $4::interval)))
-		  AND NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key=u.object_key)`,
-		key, replica, expectedRevision, workerSourceGCLease)
+	result, err := s.orm.NewUpdate().Model((*models.SourceUpload)(nil)).
+		Set("state = 'deleting'").
+		Set("gc_claimed_by = ?", replica).
+		Set("gc_claimed_at = now()").
+		Where("object_key = ?", key).
+		Where("use_revision = ?", expectedRevision).
+		Where("(state IN ('issued','reserved') OR (state = 'deleting' AND (gc_claimed_at IS NULL OR gc_claimed_at < now() - ?::interval)))", workerSourceGCLease).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key = krun_worker_source_uploads.object_key)").
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() == 1, nil
+	count, err := result.RowsAffected()
+	return count == 1, err
 }
 
 func (s *Store) DeleteGarbageWorkerSourceUpload(ctx context.Context, key, replica string) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_source_uploads u
-		WHERE object_key=$1 AND state='deleting' AND gc_claimed_by=$2
-		  AND NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key=u.object_key)`, key, replica)
+	_, err := s.orm.NewDelete().Model((*models.SourceUpload)(nil)).
+		Where("object_key = ?", key).
+		Where("state = 'deleting'").
+		Where("gc_claimed_by = ?", replica).
+		Where("NOT EXISTS (SELECT 1 FROM krun_worker_build_private p WHERE p.source_key = krun_worker_source_uploads.object_key)").
+		Exec(ctx)
 	return err
 }

@@ -93,8 +93,7 @@ func (w *Controller) ProcessBuild(ctx context.Context, b domain.WorkerBuild, pri
 	if w.Config.BuilderMode == "local" {
 		return w.ProcessLocalBuild(ctx, b, private)
 	}
-	var job kubernetes.WorkerJob
-	e = w.Kube.Call(ctx, "GET", w.Kube.Jobs()+"/"+b.Job, nil, &job)
+	job, e := w.Kube.GetBuildJob(ctx, b.Job)
 	if kubernetes.KubeMissing(e) {
 		if e = w.EnsureBucket(ctx); e != nil {
 			return e

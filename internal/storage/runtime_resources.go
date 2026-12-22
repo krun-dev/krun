@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/storage/models"
 )
 
 type runtimeQueryer interface {
@@ -18,7 +19,10 @@ type runtimeQueryer interface {
 
 func (s *Store) RuntimeEpoch(ctx context.Context) (string, error) {
 	var epoch string
-	err := s.pool.QueryRow(ctx, `SELECT value FROM krun_meta WHERE key='worker_config_epoch'`).Scan(&epoch)
+	err := s.orm.NewSelect().Model((*models.Meta)(nil)).
+		Column("value").
+		Where("key = 'worker_config_epoch'").
+		Scan(ctx, &epoch)
 	return epoch, err
 }
 
