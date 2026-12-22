@@ -106,7 +106,7 @@ async function installDependencies(root,workDir,plan,registry){
  const {stdout,stderr}=result;
  if(stdout.trim())console.log(stdout.trim());if(stderr.trim())console.warn(stderr.trim());
  const footprint=await dependencyFootprint(path.join(root,'node_modules'));
- console.log('Package manager: npm 11.21.1');console.log('Dependencies:',plan.packages+' packages,',footprint.files+' files,',footprint.total+' bytes');
+ console.log('Package manager: npm 11.21.3');console.log('Dependencies:',plan.packages+' packages,',footprint.files+' files,',footprint.total+' bytes');
 }
 async function responseBuffer(response,limit,label){
  const declared=response.headers.get('content-length');

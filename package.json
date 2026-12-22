@@ -39,7 +39,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "astro": "^7.4.7",
-    "parse5": "^7.3.0",
+    "parse5": "^8.1.1",
     "prettier": "3.8.0",
     "starlight-llms-txt": "^0.12.0",
     "starlight-page-actions": "^0.7.1",
@@ -51,7 +51,9 @@
   "overrides": {
     "astro": {
       "vite": "^8.3.7"
-    }
+    },
+    "parse5": "$parse5",
+    "css-what": "8.1.0"
   },
   "engines": {
     "node": "^22.23.4 || >=24.0.0"

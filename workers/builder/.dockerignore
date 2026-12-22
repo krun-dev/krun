@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !package.json
+!harden-npm.mjs
 !package-lock.json
 !build-worker.mjs
 !build-with-logs.mjs

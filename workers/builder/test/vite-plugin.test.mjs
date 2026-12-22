@@ -52,7 +52,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const port=serv
 try{
  const buildPath=path.join(inputDir,'build.json'),packPath=path.join(inputDir,'pack.json');
  writeFileSync(buildPath,JSON.stringify({build_mode:'wrangler',config_path:'wrangler.jsonc',source_url:`http://127.0.0.1:${port}/source`,compatibility_date:'2026-09-28',compatibility_flags:[]}));
- const built=await runBuilder(builderRoot,buildPath,work,'build');assert.equal(built.code,0,built.output);assert.match(built.output,/Package manager: npm 11\.21\.1/);assert.match(built.output,/Wrangler build complete: 4\.173\.1/);
+ const built=await runBuilder(builderRoot,buildPath,work,'build');assert.equal(built.code,0,built.output);assert.match(built.output,/Package manager: npm 11\.21\.3/);assert.match(built.output,/Wrangler build complete: 4\.173\.1/);
  const buildResult=JSON.parse(readFileSync(path.join(work,'build-result.json'),'utf8'));assert.match(buildResult.config_path,/^dist\/.+\/wrangler\.json$/);assert.equal(uploaded,null);
  writeFileSync(packPath,JSON.stringify({build_mode:'wrangler',config_path:'wrangler.jsonc',upload_url:`http://127.0.0.1:${port}/upload`,compatibility_date:'2026-09-28',compatibility_flags:[]}));
  const packed=await runBuilder(builderRoot,packPath,work,'pack');assert.equal(packed.code,0,packed.output);assert(uploaded);

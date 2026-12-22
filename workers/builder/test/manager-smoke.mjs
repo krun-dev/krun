@@ -36,7 +36,7 @@ try{
  await mkdir(dependency,{recursive:true});
  await writeFile(path.join(dependency,'package.json'),JSON.stringify({name:'fixture-dependency',version:'1.0.0'}));
  for(const fixture of [
-  {label:'npm',manager:{name:'npm',version:'11.21.1'}},
+  {label:'npm',manager:{name:'npm',version:'11.21.3'}},
   {label:'pnpm',manager:{name:'pnpm',version:'12.16.1'}},
   {label:'yarn-classic',manager:{name:'yarn',flavor:'classic',version:'1.22.22'}},
   {label:'yarn-berry',manager:{name:'yarn',flavor:'berry',version:'4.18.1'}},
