@@ -28,14 +28,14 @@ func TestWorkerMetricsDashboard(t *testing.T) {
 	}
 	dashboard, err := url.Parse(body.DashboardURL)
 	if err != nil || dashboard.Host != "charts.example.com" || dashboard.Path != "/grafana/d/custom-dashboard" ||
-		dashboard.Query().Get("var-organization") != "org-a" || dashboard.Query().Get("var-worker") != "svc-a" {
+		dashboard.Query().Get("var-organization") != workerTestWS || dashboard.Query().Get("var-worker") != "svc-a" {
 		t.Fatalf("unexpected dashboard: %q (%v)", body.DashboardURL, err)
 	}
 	if !strings.Contains(s.consoleContentSecurityPolicy(), "frame-src 'self' https://charts.example.com;") {
 		t.Fatal(s.consoleContentSecurityPolicy())
 	}
 
-	r = request(s, http.MethodGet, "/api/v1/orgs/org-b/workers/svc-b/metrics", "krun_cli_viewer", "")
+	r = request(s, http.MethodGet, strings.Replace(base, "/org-a/", "/org-b/", 1)+"/metrics", "krun_cli_viewer", "")
 	if r.Code != http.StatusForbidden && r.Code != http.StatusNotFound {
 		t.Fatalf("cross-organization request: %d %s", r.Code, r.Body.String())
 	}
@@ -62,14 +62,23 @@ func TestWorkerLogsDashboard(t *testing.T) {
 	}
 	dashboard, err := url.Parse(body.DashboardURL)
 	if err != nil || dashboard.Host != "logs.example.com" || dashboard.Path != "/grafana/d/worker-logs" ||
-		dashboard.Query().Get("var-organization") != "org-a" || dashboard.Query().Get("var-worker") != "svc-a" {
+		dashboard.Query().Get("var-organization") != workerTestWS || dashboard.Query().Get("var-worker") != "svc-a" {
 		t.Fatalf("unexpected logs dashboard: %q (%v)", body.DashboardURL, err)
 	}
 	if !strings.Contains(s.consoleContentSecurityPolicy(), "frame-src 'self' https://metrics.example.com https://logs.example.com;") {
 		t.Fatal(s.consoleContentSecurityPolicy())
 	}
-	r = request(s, http.MethodGet, "/api/v1/orgs/org-b/workers/svc-b/logs", "krun_cli_viewer", "")
+	r = request(s, http.MethodGet, strings.Replace(base, "/org-a/", "/org-b/", 1)+"/logs", "krun_cli_viewer", "")
 	if r.Code != http.StatusForbidden && r.Code != http.StatusNotFound {
 		t.Fatalf("cross-organization request: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestWorkerDashboardRejectsWrongWorkspace(t *testing.T) {
+	s, _, base := workerTestServer(t)
+	other := newWorkerWorkspace(t, s, "org-a")
+	wrong := strings.Replace(base, workerTestWS, other, 1)
+	for _, path := range []string{"/metrics", "/logs"} {
+		mustWorkspaceRequest(t, s, http.MethodGet, wrong+path, "krun_cli_admin", "", http.StatusNotFound, nil)
 	}
 }

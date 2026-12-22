@@ -7,6 +7,13 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
+func bucketResourcePath(st *State, bucket domain.WorkerBucket) string {
+	if ws, ok := st.Workspaces[bucket.Organization]; ok {
+		return workspaceResourcePath(ws.Organization, ws.ID, "buckets", bucket.ID)
+	}
+	return resourcePath(st, bucket.Organization, "buckets", bucket.Name)
+}
+
 func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any, int, error) {
 	query, err := workerListOptions(r)
 	if err != nil {
@@ -17,7 +24,7 @@ func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any,
 		return nil, 0, err
 	}
 	for i := range buckets {
-		buckets[i].ResourcePath = resourcePath(st, buckets[i].Organization, "buckets", buckets[i].Name)
+		buckets[i].ResourcePath = bucketResourcePath(st, buckets[i])
 	}
 	// Native clients can read the complete name-ordered collection. Only
 	// console list requests opt into pagination; CF uses its own handler.
@@ -42,7 +49,7 @@ func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any,
 
 func (s *Server) workerBucketGet(st *State, p Principal, r *http.Request) (any, int, error) {
 	out, err := s.workerApplication(r).BucketGet(st, p, requestAccountID(r), r.PathValue("bucket"))
-	out.ResourcePath = resourcePath(st, out.Organization, "buckets", out.Name)
+	out.ResourcePath = bucketResourcePath(st, out)
 	return out, 200, err
 }
 
@@ -58,6 +65,6 @@ func (s *Server) workerBucketUpdate(st *State, p Principal, r *http.Request) (an
 		return nil, 0, problem(422, "INVALID_REQUEST", "enabled is required")
 	}
 	out, err := s.workerApplication(r).BucketSetEnabled(st, p, requestAccountID(r), r.PathValue("bucket"), *input.Enabled, input.Revision)
-	out.ResourcePath = resourcePath(st, out.Organization, "buckets", out.Name)
+	out.ResourcePath = bucketResourcePath(st, out)
 	return out, 200, err
 }

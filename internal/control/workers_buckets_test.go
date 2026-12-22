@@ -52,6 +52,24 @@ func TestBucketAPIAndCloudflareBindings(t *testing.T) {
 	if err := json.Unmarshal(detail.Body.Bytes(), &bucket); err != nil || detail.Code != 200 || bucket.ID == "" {
 		t.Fatalf("read created bucket: %d %s", detail.Code, detail.Body)
 	}
+	collection := "org-a/workspaces/" + workerTestWS + "/buckets"
+	wantPath := collection + "/" + bucket.ID
+	if bucket.ResourcePath != wantPath {
+		t.Fatalf("bucket path = %q, want %q", bucket.ResourcePath, wantPath)
+	}
+	var page struct {
+		Items []domain.WorkerBucket `json:"items"`
+	}
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/orgs/"+collection, "krun_cli_admin", "", 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ResourcePath != wantPath {
+		t.Fatalf("bucket list paths: %+v", page.Items)
+	}
+	var updated domain.WorkerBucket
+	mustWorkspaceRequest(t, s, "PATCH", "/api/v1/orgs/"+bucket.ResourcePath, "krun_cli_admin",
+		`{"enabled":true,"revision":1}`, 200, &updated)
+	if updated.ResourcePath != wantPath || updated.Revision != bucket.Revision+1 {
+		t.Fatalf("update via bucket path: %+v", updated)
+	}
 	if out := request(s, "POST", base, "krun_cli_admin", `{"name":"images"}`); out.Code != 409 {
 		t.Fatal("duplicate bucket name accepted")
 	}
@@ -160,5 +178,16 @@ func TestStorageCredentialAuthorizationAndDisable(t *testing.T) {
 	}
 	if out := call(path, pool.RuntimeToken, pool.ID); out.Code != 404 {
 		t.Fatal("disabled bucket reused cached credentials", out.Code)
+	}
+}
+
+func TestOrganizationBucketResourcePath(t *testing.T) {
+	st, _, _ := fixture()
+	org := st.Organizations["org-a"]
+	org.ShortName = "acme"
+	st.Organizations[org.ID] = org
+	bucket := domain.WorkerBucket{Organization: org.ID, ID: "bkt-example", Name: "images"}
+	if path := bucketResourcePath(st, bucket); path != "acme/buckets/images" {
+		t.Fatalf("organization bucket path: %q", path)
 	}
 }

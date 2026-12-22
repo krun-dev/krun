@@ -12,7 +12,7 @@ VictoriaMetrics 单节点版同时提供写入、存储和查询，集群版的 
 延迟量到拿到响应，包含调用期间发生的冷加载。冷加载指标量到制品下载、校验和准备完成。
 容器 CPU 和内存覆盖 serving runtime 和 validator，多个 Worker 共用该容器的资源。
 
-**krun Worker Metrics** 看板按组织和 Worker 查询请求数、HTTP 5xx 比例以及 P50、P95、P99
+**krun Worker Metrics** 看板按工作空间和 Worker 查询请求数、HTTP 5xx 比例以及 P50、P95、P99
 响应延迟。环境和版本均可多选，每组环境和版本分别画线。版本取实际执行请求的版本。数据从
 升级 serving runtime 后开始积累，制品或域名变化不影响 Worker ID。资源池看板仍使用原有聚合指标。
 
@@ -44,11 +44,12 @@ Grafana 预置两条独立的告警。已发现的 Runtime Pod 持续 2 分钟�
 ### 配置业务 HTTPS 探测
 
 准备一个专用 Worker，选择代表待测客户端网络的网络配置和域名。需要已配置并有该 Worker 发布权限的
-krun CLI 会话。把 `ORG_ID`、`WORKER_ID` 和 `WORKER_INGRESS_URL` 换成目标组织、Worker ID
-和已绑定域名下的 HTTPS 路径。将 Worker 的响应声明为 `no-store`，使探测经过实际入口。
+krun CLI 会话。把 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID` 和 `WORKER_INGRESS_URL` 分别换成组织 ID、
+工作空间 ID、Worker ID 和已绑定域名下的 HTTPS 路径。将 Worker 的响应声明为 `no-store`，使探测经过实际入口。
 
 ```sh
 ORG_ID='replace-with-organization-id'
+WORKSPACE_ID='replace-with-workspace-id'
 WORKER_ID='replace-with-worker-id'
 WORKER_INGRESS_URL='https://canary.workers.example.com/health'
 CANARY_DIR="$(mktemp -d)"
@@ -67,7 +68,7 @@ export default {
   },
 };
 JS
-krun deploy --org "$ORG_ID" --worker "$WORKER_ID" --env production --path "$CANARY_DIR"
+krun deploy --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production --path "$CANARY_DIR"
 curl -fsS -D - "$WORKER_INGRESS_URL"
 ```
 
@@ -134,6 +135,10 @@ kubectl --context "$CONTEXT" -n krun-observability rollout status deployment/gra
 是展示筛选条件。内置 VictoriaMetrics 数据源可查看整个采集范围，只向有权查看该范围的人
 授予 Grafana 数据源访问权限。按组织或 Worker 开放时，需为 Grafana 配置相应隔离的数据源。
 
+如果看板显示 `No data`，先核对链接里的 `var-organization`。指标和日志看板都用这个参数传递
+Worker 所属的工作空间 ID。它对应指标的 `organization_id` 标签和业务日志的 `organization` 字段。
+如果旧链接带的是父组织 ID，从控制台重新打开看板并更新书签。
+
 ## 执行池容量
 
 Runtime 的 8084 端口聚合容器内 workerd。业务请求、P99、制品加载和执行水位可按
@@ -161,7 +166,7 @@ SSE 与 WebSocket 的进程占用，用 `krun_execution_stream_ingress_in_flight
   `metrics` 的 8084 端口，并允许 `krun-observability` 中的 vmagent Pod 访问该端口。
 
 Linux AMD64 上支持 CPU 计量的 workerd 会通过该接口提供
-`krun_worker_version_cpu_seconds_total`，按组织、Worker、环境和版本区分。它是进程内的
+`krun_worker_version_cpu_seconds_total`，按工作空间、Worker、环境和版本区分。它是进程内的
 尽力计数，重启或采集丢失会导致少记，仅供监控。CPU 时间只包括请求执行线程，不包含
 I/O 等待、启动和其他线程。要检查单个 serving Pod 的原始指标，先将 `NAMESPACE` 换成
 runtime 所在的命名空间，执行以下命令并从输出选择一个 Pod 名称：
