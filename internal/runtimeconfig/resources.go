@@ -35,7 +35,7 @@ type ResourceHub struct {
 	lru              *list.List
 	cache            map[string]*list.Element
 	index            map[string]map[string]bool
-	watchers         map[string]map[chan struct{}]bool
+	watchers         map[string]map[chan struct{}]int
 	bytes            int64
 	token            uint64
 	flights          singleflight.Group
@@ -52,7 +52,7 @@ type ResourceHub struct {
 
 func NewResourceHub(store ResourceStore, limits config.WorkerRuntimeConfig) *ResourceHub {
 	_ = limits.Validate()
-	return &ResourceHub{store: store, config: limits, lru: list.New(), cache: map[string]*list.Element{}, index: map[string]map[string]bool{}, watchers: map[string]map[chan struct{}]bool{}, reads: make(chan struct{}, limits.ReadConcurrency), now: time.Now}
+	return &ResourceHub{store: store, config: limits, lru: list.New(), cache: map[string]*list.Element{}, index: map[string]map[string]bool{}, watchers: map[string]map[chan struct{}]int{}, reads: make(chan struct{}, limits.ReadConcurrency), now: time.Now}
 }
 
 func resourceCacheKey(pool string, ref domain.ResourceRef) string { return pool + "/" + ref.Key() }
@@ -105,21 +105,28 @@ func (h *ResourceHub) Watch(pool string, refs []domain.ResourceRef, wake chan st
 		key := resourceCacheKey(pool, ref)
 		keys = append(keys, key)
 		if h.watchers[key] == nil {
-			h.watchers[key] = map[chan struct{}]bool{}
+			h.watchers[key] = map[chan struct{}]int{}
 		}
-		h.watchers[key][wake] = true
+		h.watchers[key][wake]++
 	}
 	h.mu.Unlock()
-	return func() {
+	// The same stream may hold a temporary proof watch and both the old and
+	// replacement graph at once. Release only this registration's references.
+	return sync.OnceFunc(func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for _, key := range keys {
-			delete(h.watchers[key], wake)
-			if len(h.watchers[key]) == 0 {
+			counts := h.watchers[key]
+			if counts[wake] > 1 {
+				counts[wake]--
+				continue
+			}
+			delete(counts, wake)
+			if len(counts) == 0 {
 				delete(h.watchers, key)
 			}
 		}
-	}
+	})
 }
 
 func (h *ResourceHub) graphLocked(pool string, refs []domain.ResourceRef) (string, []domain.RuntimeResource, bool) {

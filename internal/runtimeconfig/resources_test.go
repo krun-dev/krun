@@ -260,3 +260,47 @@ func TestColdHostsLeaveReplacementHeadroom(t *testing.T) {
 		t.Fatalf("existing host could not update: %+v %v", resources, err)
 	}
 }
+
+func TestOverlappingWatchesKeepVerificationAndWakeups(t *testing.T) {
+	h, _, refs := resourceHubFixture()
+	now := time.Now()
+	h.now = func() time.Time { return now }
+	ctx := context.Background()
+	_, resources, err := h.Resources(ctx, "pool", refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := resources[0].ResourceRef
+	wake := make(chan struct{}, 1)
+	// The stream registers the expanded graph before releasing its old watches.
+	stopOld := h.Watch("pool", refs, wake)
+	stopProof := h.Watch("pool", []domain.ResourceRef{version}, wake)
+	stopNew := h.Watch("pool", []domain.ResourceRef{version}, wake)
+	defer stopNew()
+	stopOld()
+	stopProof()
+	stopProof()
+
+	interval := time.Duration(h.config.VerifyMillis) * time.Millisecond
+	now = now.Add(interval * 3 / 4)
+	if err := h.Verify(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(interval / 2)
+	if _, fresh := h.Confirmed("pool", []domain.ResourceRef{version}); !fresh {
+		t.Error("replacing the watch stopped version verification")
+	}
+	h.Invalidate(version)
+	select {
+	case <-wake:
+	default:
+		t.Error("replacement watch missed invalidation")
+	}
+	stopNew()
+	h.Invalidate(version)
+	select {
+	case <-wake:
+		t.Error("released watch received invalidation")
+	default:
+	}
+}
