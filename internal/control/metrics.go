@@ -86,6 +86,10 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 }
 
 func (m *controlMetrics) observe(listener string, w http.ResponseWriter, next func(http.ResponseWriter)) {
+	if m == nil {
+		next(w)
+		return
+	}
 	bucket := &m.public
 	if listener == "internal" {
 		bucket = &m.internal
@@ -107,11 +111,15 @@ func (m *controlMetrics) observe(listener string, w http.ResponseWriter, next fu
 func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	metrics := s.metrics
+	if metrics == nil {
+		metrics = newControlMetrics()
+	}
 	ready := 1
 	if s.shuttingDown.Load() {
 		ready = 0
 	}
-	uptime := time.Since(s.metrics.startedAt).Seconds()
+	uptime := time.Since(metrics.startedAt).Seconds()
 	pool := s.Store.PoolStats()
 
 	_, _ = fmt.Fprintf(w, "# HELP krun_control_ready Control plane readiness state (1=ready, 0=shutting_down).\n")
@@ -135,8 +143,8 @@ func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
 
 	_, _ = fmt.Fprintf(w, "# HELP krun_control_http_requests_in_flight Currently executing HTTP requests.\n")
 	_, _ = fmt.Fprintf(w, "# TYPE krun_control_http_requests_in_flight gauge\n")
-	_, _ = fmt.Fprintf(w, "krun_control_http_requests_in_flight{listener=\"public\"} %d\n", s.metrics.public.inFlight.Load())
-	_, _ = fmt.Fprintf(w, "krun_control_http_requests_in_flight{listener=\"internal\"} %d\n", s.metrics.internal.inFlight.Load())
+	_, _ = fmt.Fprintf(w, "krun_control_http_requests_in_flight{listener=\"public\"} %d\n", metrics.public.inFlight.Load())
+	_, _ = fmt.Fprintf(w, "krun_control_http_requests_in_flight{listener=\"internal\"} %d\n", metrics.internal.inFlight.Load())
 
 	_, _ = fmt.Fprintf(w, "# HELP krun_control_http_requests_total Total handled HTTP requests by listener and status class.\n")
 	_, _ = fmt.Fprintf(w, "# TYPE krun_control_http_requests_total counter\n")
@@ -144,8 +152,8 @@ func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
 		name string
 		m    *listenerMetrics
 	}{
-		{"public", &s.metrics.public},
-		{"internal", &s.metrics.internal},
+		{"public", &metrics.public},
+		{"internal", &metrics.internal},
 	} {
 		_, _ = fmt.Fprintf(w, "krun_control_http_requests_total{listener=%q,status_class=\"2xx\"} %d\n", entry.name, entry.m.status2xx.Load())
 		_, _ = fmt.Fprintf(w, "krun_control_http_requests_total{listener=%q,status_class=\"3xx\"} %d\n", entry.name, entry.m.status3xx.Load())
@@ -155,11 +163,11 @@ func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
 
 	_, _ = fmt.Fprintf(w, "# HELP krun_control_http_request_duration_seconds_sum Total HTTP request duration in seconds.\n")
 	_, _ = fmt.Fprintf(w, "# TYPE krun_control_http_request_duration_seconds_sum counter\n")
-	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_sum{listener=\"public\"} %.6f\n", float64(s.metrics.public.durationMicros.Load())/1e6)
-	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_sum{listener=\"internal\"} %.6f\n", float64(s.metrics.internal.durationMicros.Load())/1e6)
+	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_sum{listener=\"public\"} %.6f\n", float64(metrics.public.durationMicros.Load())/1e6)
+	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_sum{listener=\"internal\"} %.6f\n", float64(metrics.internal.durationMicros.Load())/1e6)
 
 	_, _ = fmt.Fprintf(w, "# HELP krun_control_http_request_duration_seconds_count Total timed HTTP requests.\n")
 	_, _ = fmt.Fprintf(w, "# TYPE krun_control_http_request_duration_seconds_count counter\n")
-	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_count{listener=\"public\"} %d\n", s.metrics.public.durationCount.Load())
-	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_count{listener=\"internal\"} %d\n", s.metrics.internal.durationCount.Load())
+	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_count{listener=\"public\"} %d\n", metrics.public.durationCount.Load())
+	_, _ = fmt.Fprintf(w, "krun_control_http_request_duration_seconds_count{listener=\"internal\"} %d\n", metrics.internal.durationCount.Load())
 }
