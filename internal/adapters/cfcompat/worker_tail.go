@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,13 @@ const (
 	maxActiveTail = 32
 )
 
+type tailFilter struct {
+	SamplingRate *float64 `json:"sampling_rate,omitempty"`
+	Outcome      []string `json:"outcome,omitempty"`
+	Method       []string `json:"method,omitempty"`
+	Query        string   `json:"query,omitempty"`
+}
+
 type tailTicket struct {
 	ID           string
 	Actor        domain.WorkerActor
@@ -41,12 +50,14 @@ type tailTicket struct {
 	Workspace    string
 	Worker       string
 	Script       string
+	Filters      []tailFilter `json:"filters,omitempty"`
 	Expires      int64
 }
 
 type workerTail struct {
-	ticket tailTicket
-	cancel context.CancelFunc
+	ticket    tailTicket
+	expiresAt time.Time
+	cancel    context.CancelFunc
 }
 
 type activeWorkerTails struct {
@@ -54,7 +65,7 @@ type activeWorkerTails struct {
 	sessions map[string]workerTail
 }
 
-func (t *activeWorkerTails) open(ticket tailTicket, cancel context.CancelFunc) bool {
+func (t *activeWorkerTails) open(ticket tailTicket, expiresAt time.Time, cancel context.CancelFunc) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if _, exists := t.sessions[ticket.ID]; exists || len(t.sessions) >= maxActiveTail {
@@ -63,8 +74,24 @@ func (t *activeWorkerTails) open(ticket tailTicket, cancel context.CancelFunc) b
 	if t.sessions == nil {
 		t.sessions = make(map[string]workerTail)
 	}
-	t.sessions[ticket.ID] = workerTail{ticket, cancel}
+	t.sessions[ticket.ID] = workerTail{ticket: ticket, expiresAt: expiresAt, cancel: cancel}
 	return true
+}
+
+func (t *activeWorkerTails) list(target authorization.Target, user string) []map[string]any {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := []map[string]any{}
+	for _, tail := range t.sessions {
+		if tail.ticket.Actor.User == user &&
+			tail.ticket.Worker == target.ID && tail.ticket.Organization == target.Organization {
+			out = append(out, map[string]any{
+				"id":         tail.ticket.ID,
+				"expires_at": tail.expiresAt,
+			})
+		}
+	}
+	return out
 }
 
 func (t *activeWorkerTails) release(id string) {
@@ -108,8 +135,9 @@ func (s *Server) createWorkerTail(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, err)
 		return
 	}
-	if len(in.Filters) != 0 {
-		s.WriteError(w, r, domain.Invalid("TAIL_FILTER_UNSUPPORTED", "Use wrangler tail without server-side filters"))
+	filters, err := parseTailFilters(in.Filters)
+	if err != nil {
+		s.WriteError(w, r, err)
 		return
 	}
 
@@ -125,6 +153,7 @@ func (s *Server) createWorkerTail(w http.ResponseWriter, r *http.Request) {
 		ticket = tailTicket{
 			ID: securetoken.UUID(), Actor: workerapp.WorkerActor(p),
 			Organization: target.Organization, Workspace: target.Workspace, Worker: target.ID, Script: r.PathValue("script"),
+			Filters: filters,
 			Expires: time.Now().Add(tailOpenTime).Unix(),
 		}
 		return nil
@@ -154,6 +183,31 @@ func (s *Server) createWorkerTail(w http.ResponseWriter, r *http.Request) {
 	s.JSON(w, http.StatusOK, Result(map[string]any{
 		"id": ticket.ID, "url": link.String(), "expires_at": time.Now().UTC().Add(tailLifetime),
 	}))
+}
+
+func (s *Server) listWorkerTails(w http.ResponseWriter, r *http.Request) {
+	r, err := s.cfRequest(r)
+	if err != nil {
+		s.WriteError(w, r, err)
+		return
+	}
+	var out []map[string]any
+	err = s.cfCall(r, false, func(st *domain.State, p authorization.Principal) error {
+		target, err := s.WorkerTarget(st, r, config.WorkerBaseline, "worker.read", p)
+		if err != nil {
+			return err
+		}
+		if _, exists := st.Workers.Workers[target.ID].Environments[target.Environment]; !exists {
+			return domain.NotFound()
+		}
+		out = s.tails.list(target, p.User.ID)
+		return nil
+	})
+	if err != nil {
+		s.WriteError(w, r, err)
+		return
+	}
+	s.JSON(w, http.StatusOK, Result(out))
 }
 
 func (s *Server) deleteWorkerTail(w http.ResponseWriter, r *http.Request) {
@@ -236,9 +290,10 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	expiresAt := time.Now().UTC().Add(tailLifetime)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), tailLifetime)
 	defer cancel()
-	if !s.tails.open(ticket, cancel) {
+	if !s.tails.open(ticket, expiresAt, cancel) {
 		s.WriteError(w, r, domain.Problem(429, "RATE_LIMITED", "Tail connection limit reached"))
 		return
 	}
@@ -262,6 +317,9 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 
 	query := workerlog.Query{Organization: domain.WorkerNamespace(ticket.Organization, ticket.Workspace), Worker: ticket.Worker, Environment: config.WorkerBaseline}
 	err = workerlog.Follow(ctx, base, query, func(entry workerlog.TailEntry) error {
+		if !matchesTailFilters(ticket.Filters, entry) {
+			return nil
+		}
 		writeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 		defer stop()
 		if ticket.Workspace != "" {
@@ -339,4 +397,67 @@ func (c *tailInput) Read(p []byte) (int, error) {
 		}
 	}
 	return c.reader.Read(p)
+}
+
+func parseTailFilters(raw []json.RawMessage) ([]tailFilter, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > 16 {
+		return nil, domain.Invalid("TAIL_FILTER_INVALID", "At most 16 tail filters are supported")
+	}
+	out := make([]tailFilter, 0, len(raw))
+	for _, item := range raw {
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(item, &keys); err != nil || len(keys) == 0 {
+			return nil, domain.Invalid("TAIL_FILTER_INVALID", "Invalid tail filter object")
+		}
+		for key := range keys {
+			switch key {
+			case "sampling_rate", "outcome", "method", "query":
+			default:
+				return nil, domain.Invalid("TAIL_FILTER_UNSUPPORTED", "Unsupported tail filter: "+key)
+			}
+		}
+		var f tailFilter
+		if err := json.Unmarshal(item, &f); err != nil {
+			return nil, domain.Invalid("TAIL_FILTER_INVALID", "Invalid tail filter value")
+		}
+		if f.SamplingRate != nil && (*f.SamplingRate < 0 || *f.SamplingRate > 1) {
+			return nil, domain.Invalid("TAIL_FILTER_INVALID", "sampling_rate must be between 0 and 1")
+		}
+		if len(f.Outcome) > 16 || len(f.Method) > 16 || len(f.Query) > 256 {
+			return nil, domain.Invalid("TAIL_FILTER_INVALID", "Tail filter value exceeds limit")
+		}
+		for i, method := range f.Method {
+			f.Method[i] = strings.ToUpper(strings.TrimSpace(method))
+		}
+		for i, outcome := range f.Outcome {
+			f.Outcome[i] = strings.TrimSpace(outcome)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func matchesTailFilters(filters []tailFilter, entry workerlog.TailEntry) bool {
+	for _, f := range filters {
+		if f.SamplingRate != nil && rand.Float64() >= *f.SamplingRate {
+			return false
+		}
+		if len(f.Outcome) > 0 && !slices.Contains(f.Outcome, entry.Outcome) {
+			return false
+		}
+		if len(f.Method) > 0 && !slices.Contains(f.Method, strings.ToUpper(entry.Method)) {
+			return false
+		}
+		if f.Query != "" {
+			if !strings.Contains(entry.Message, f.Query) &&
+				!strings.Contains(entry.Stack, f.Query) &&
+				!strings.Contains(entry.URL, f.Query) {
+				return false
+			}
+		}
+	}
+	return true
 }

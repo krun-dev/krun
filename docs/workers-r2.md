@@ -95,11 +95,11 @@ KRUN_UI_ORIGIN=https://console.example.com npx playwright test tests/ui/r2.spec.
 | `get(key, options)` | `R2ObjectBody`、条件不满足时无 body 的元数据、或不存在时 `null` |
 | `put(key, value, options)` | string、ArrayBuffer、view、Blob、null、ReadableStream；写后 HEAD 确认本次 version |
 | `delete(key / keys[])` | 最多 1000 项，每批最多 8 个请求；部分失败抛错，不承诺原子性 |
-| `list(options)` | prefix、`/` delimiter、limit、include、认证的 opaque cursor；每页最多 64 项 |
-| 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端 Last-Modified 转 Date、元数据、Standard 存储类型 |
+| `list(options)` | prefix、`/` delimiter、`startAfter`（不可与 `cursor` 同时使用）、limit、include、认证的 opaque cursor；每页最多 64 项 |
+| 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端 Last-Modified 转 Date、元数据、非流式写入的 `checksums`、Standard 存储类型 |
 | body 方法 | ReadableStream、bodyUsed、arrayBuffer、text、json、blob、writeHttpMetadata |
 | Range | offset/length、suffix，或单个 HTTP bytes range |
-| 条件 GET | 单个 ETag 条件，或秒精度日期条件；支持条件 Headers |
+| 条件 GET | ETag 条件与秒精度日期条件（支持组合条件）；支持条件 Headers |
 | 条件 PUT | If-Match，或 If-None-Match `*`；412 返回 `null`，409 等保留为错误 |
 | multipart | createMultipartUpload、同步 resumeMultipartUpload、uploadPart、complete、abort |
 
@@ -182,12 +182,11 @@ metadata，不跨请求保留 Request、Response、reader 或进行中的 Promis
 ## 当前不支持的能力
 
 本实现是常用 API 子集，不是完整 R2 替代品。以下调用会明确报错：SSE-C、
-PUT checksum 参数、InfrequentAccess、组合条件、任意 ETag-not-equals 写、日期条件写、
-非空且非 `/` 的 delimiter、startAfter，以及点段或反斜线 key。物理 key 总长不得超过 1024 UTF-8
+流式（`ReadableStream`）PUT checksum 参数、InfrequentAccess、写操作组合条件、任意 ETag-not-equals 写、日期条件写、
+非空且非 `/` 的 delimiter，以及点段或反斜线 key。物理 key 总长不得超过 1024 UTF-8
 字节，因此逻辑 key 的可用长度还需减去平台前缀。
 
-`checksums.toJSON()` 可用，但当前未提供默认 MD5，也不将任意 32 位 ETag 假装成 MD5。
-依赖 `checksums.md5` 或上传 checksum 校验的业务需要调整，不能按完全兼容处理。
+非流式 `put()` 支持校验 `md5`、`sha1`、`sha256`、`sha384`、`sha512` 并在 `object.checksums` 与 `checksums.toJSON()` 返回默认 `md5` 及已校验摘要；流式 `put()` 与历史对象不提供默认 MD5。
 LIST 遵循旧 compatibility date 与 `r2_list_honor_include` 的默认 metadata 行为。
 
 直接通过原生 S3 API 写入、缺少平台 envelope 的已有对象会返回元数据错误；此版本没有

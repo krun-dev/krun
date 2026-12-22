@@ -40,9 +40,30 @@ await assert.rejects(
   prepareStorageRequest(grant, "put", "key", { onlyIf: { etagDoesNotMatch: "arbitrary" } }),
   TypeError,
 );
+const combinedGet = await prepareStorageRequest(grant, "get", "key", {
+  onlyIf: { etagMatches: "a", uploadedAfter: new Date("2026-01-01T00:00:00Z") },
+});
+assert.equal(combinedGet.headers["if-match"], '"a"');
+assert.equal(combinedGet.headers["if-modified-since"], "Thu, 01 Jan 2026 00:00:00 GMT");
 await assert.rejects(
-  prepareStorageRequest(grant, "get", "key", {
-    onlyIf: { etagMatches: "a", etagDoesNotMatch: "b" },
+  prepareStorageRequest(grant, "put", "key", {
+    onlyIf: { etagMatches: "a", etagDoesNotMatch: "*" },
+  }),
+  TypeError,
+);
+const startAfterList = await prepareStorageRequest(grant, "list", "", {
+  prefix: "folder/",
+  startAfter: "folder/item-1",
+});
+assert.equal(
+  new URL(startAfterList.url).searchParams.get("start-after"),
+  grant.prefix + "folder/item-1",
+);
+await assert.rejects(
+  prepareStorageRequest(grant, "list", "", {
+    prefix: "folder/",
+    startAfter: "folder/item-1",
+    cursor: "some-cursor",
   }),
   TypeError,
 );
@@ -171,6 +192,60 @@ const forbidden = createR2Bucket(
   { fetch: () => new Response("AccessDenied", { status: 403 }) },
 );
 await assert.rejects(forbidden.get("key"), /403/);
+
+let storedEnvelopeHeaders = null;
+const checksumBucket = createR2Bucket(
+  { sign: (operation, key, opts) => prepareStorageRequest(grant, operation, key, opts) },
+  {
+    fetch: (target, init) => {
+      if (init.method === "PUT") {
+        storedEnvelopeHeaders = init.headers;
+        return new Response(null, { status: 200 });
+      }
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "x-amz-meta-krun-v1": storedEnvelopeHeaders["x-amz-meta-krun-v1"],
+          "content-length": "5",
+          "last-modified": "Wed, 04 Nov 2026 01:00:00 GMT",
+          etag: '"checksum-etag"',
+        },
+      });
+    },
+  },
+);
+const helloMD5 = "5d41402abc4b2a76b9719d911017c592";
+const helloSHA256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+const putResult = await checksumBucket.put("hello.txt", "hello", {
+  md5: helloMD5,
+  sha256: helloSHA256,
+});
+assert.equal(putResult.checksums.toJSON().md5, helloMD5);
+assert.equal(putResult.checksums.toJSON().sha256, helloSHA256);
+assert.ok(putResult.checksums.md5 instanceof ArrayBuffer);
+assert.equal(putResult.checksums.md5.byteLength, 16);
+assert.ok(putResult.checksums.sha256 instanceof ArrayBuffer);
+assert.equal(putResult.checksums.sha256.byteLength, 32);
+await assert.rejects(
+  checksumBucket.put("hello.txt", "hello", { md5: "0".repeat(32) }),
+  /checksum mismatch/,
+);
+await assert.rejects(
+  checksumBucket.put("hello.txt", "hello", { sha256: "0".repeat(64) }),
+  /checksum mismatch/,
+);
+await assert.rejects(
+  checksumBucket.put(
+    "stream.txt",
+    new ReadableStream({
+      start(c) {
+        c.close();
+      },
+    }),
+    { md5: helloMD5 },
+  ),
+  TypeError,
+);
 console.log(
-  "R2 scope, metadata, cursor authentication, conditions and authorization errors passed",
+  "R2 scope, metadata, cursor authentication, conditions, startAfter, checksums and authorization errors passed",
 );

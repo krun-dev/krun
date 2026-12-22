@@ -8,6 +8,51 @@ export const httpFields = {
   cacheControl: "cache-control",
   cacheExpiry: "expires",
 };
+export const checksumHexLengths = {
+  md5: 32,
+  sha1: 40,
+  sha256: 64,
+  sha384: 96,
+  sha512: 128,
+};
+function hexToArrayBuffer(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes.buffer;
+}
+function validateChecksumsMap(checksums) {
+  if (!checksums || typeof checksums !== "object" || Array.isArray(checksums)) {
+    throw new TypeError("Invalid checksums metadata");
+  }
+  const normalized = {};
+  for (const [name, value] of Object.entries(checksums)) {
+    const expected = checksumHexLengths[name];
+    if (
+      !expected ||
+      typeof value !== "string" ||
+      value.length !== expected ||
+      !/^[0-9a-f]+$/.test(value)
+    ) {
+      throw new TypeError("Invalid checksum value for " + name);
+    }
+    normalized[name] = value;
+  }
+  return normalized;
+}
+function buildChecksumsObject(stored) {
+  const hexMap = stored ? validateChecksumsMap(stored) : {};
+  const result = {
+    toJSON() {
+      return { ...hexMap };
+    },
+  };
+  for (const [name, hex] of Object.entries(hexMap)) {
+    result[name] = hexToArrayBuffer(hex);
+  }
+  return result;
+}
 export function encodeMetadata(version, options = {}) {
   const customMetadata = options.customMetadata ?? {};
   if (
@@ -57,7 +102,14 @@ export function encodeMetadata(version, options = {}) {
       }
     }
   }
-  const serialized = JSON.stringify({ version, customMetadata, httpMetadata });
+  const payload = { version, customMetadata, httpMetadata };
+  if (options.checksums !== undefined) {
+    const checksums = validateChecksumsMap(options.checksums);
+    if (Object.keys(checksums).length > 0) {
+      payload.checksums = checksums;
+    }
+  }
+  const serialized = JSON.stringify(payload);
   if (serialized.length > 1350) {
     throw new TypeError("Metadata exceeds the storage profile budget");
   }
@@ -131,6 +183,12 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
       throw new Error("Invalid object metadata");
     }
   }
+  let checksums;
+  try {
+    checksums = buildChecksumsObject(stored.checksums);
+  } catch {
+    throw new Error("Invalid object metadata");
+  }
   const object = {
     key,
     version: stored.version,
@@ -140,11 +198,7 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
     uploaded,
     httpMetadata,
     customMetadata: stored.customMetadata,
-    checksums: {
-      toJSON() {
-        return {};
-      },
-    },
+    checksums,
     storageClass: "Standard",
     writeHttpMetadata(headers) {
       for (const [name, value] of Object.entries(httpMetadata)) {

@@ -190,7 +190,7 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 		}
 		r.SetPathValue("resource", id)
 	}
-	if name == "" && strings.HasSuffix(r.URL.Path, "/workers/scripts") {
+	if name == "" && (strings.HasSuffix(r.URL.Path, "/workers/scripts") || strings.HasSuffix(r.URL.Path, "/workers/workers")) {
 		scripts, err := s.Store.WorkerScripts(r.Context(), org, r.PathValue("workspace"))
 		if err != nil {
 			return r, err
@@ -363,6 +363,7 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("GET "+base+"/builds/builds/{build}/logs", s.cfProtected(s.cfBuildLogs), false)
 	scripts := base + "/workers/scripts"
 	tails := scripts + "/{script}/tails"
+	add("GET "+tails, s.cfTransport(s.listWorkerTails), false)
 	add("POST "+tails, s.cfTransport(s.createWorkerTail), false)
 	add("DELETE "+tails+"/{tailID}", s.cfTransport(s.deleteWorkerTail), false)
 	add("GET "+Prefix+"/tails/{tailID}/connect", s.connectWorkerTail, true)
@@ -406,6 +407,7 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("DELETE "+scripts+"/{script}/secrets/{secret}", s.cfTransport(s.cfSecretChange), false)
 	add("PATCH "+scripts+"/{script}/secrets-bulk", s.cfTransport(s.cfSecretChange), false)
 	workers := base + "/workers/workers"
+	add("GET "+workers, s.cfProtected(s.cfWorkersList), false)
 	add("GET "+workers+"/{script}/versions", s.cfProtected(s.cfWorkerVersions), false)
 	add("GET "+workers+"/{script}/versions/{version}", s.cfProtected(s.cfWorkerVersions), false)
 	add("POST "+workers, s.cfTransport(s.cfCreateWorker), false)

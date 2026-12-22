@@ -137,6 +137,10 @@ func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, e
 			in.KeepServiceBindings = true
 		} else if kind == "hyperdrive" {
 			in.KeepHyperdrive = true
+		} else if kind == "version_metadata" {
+			in.KeepVersionMetadata = true
+		} else if kind == "assets" {
+			in.KeepAssetsBinding = true
 		} else if kind != "secret_key" {
 			return in, domain.Problem(422, "UNSUPPORTED_BINDING", "Unsupported keep_bindings type")
 		}
@@ -239,8 +243,9 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, err)
 		return
 	}
-	if meta.Annotations["workers/alias"] != "" {
-		s.WriteError(w, r, domain.Invalid("UNSUPPORTED_METADATA", "Version URL aliases are not supported"))
+	previewAlias := meta.Annotations["workers/alias"]
+	if previewAlias != "" && !workerapp.PreviewAliasValid(previewAlias) {
+		s.WriteError(w, r, domain.Invalid("INVALID_REQUEST", "Preview alias must be a lowercase DNS label"))
 		return
 	}
 	input, err := BindingInput(meta, r.PathValue("preview") != "")
@@ -291,6 +296,10 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, err)
 		return
 	}
+	deployedFrom := "api"
+	if strings.Contains(strings.ToLower(r.Header.Get("User-Agent")), "wrangler") {
+		deployedFrom = "wrangler"
+	}
 	var version domain.WorkerVersion
 	var op domain.WorkerOperation
 	deploy := !strings.HasSuffix(r.URL.Path, "/versions")
@@ -300,7 +309,14 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		if e := app.StageBindings(r.Context(), st, p, ref, input); e != nil {
 			return e
 		}
-		out, _, e := app.WorkerVersionUpload(r.Context(), st, p, ref, workerapp.WorkerVersionUploadInput{Build: build.ID, Key: securetoken.UUID(), Tag: meta.Annotations["workers/tag"], Message: meta.Annotations["workers/message"]})
+		out, _, e := app.WorkerVersionUpload(r.Context(), st, p, ref, workerapp.WorkerVersionUploadInput{
+			Build:        build.ID,
+			Key:          securetoken.UUID(),
+			Tag:          meta.Annotations["workers/tag"],
+			Message:      meta.Annotations["workers/message"],
+			PreviewAlias: previewAlias,
+			DeployedFrom: deployedFrom,
+		})
 		if e != nil {
 			return e
 		}

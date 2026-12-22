@@ -128,7 +128,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	}
 	rows.Close()
 
-	rows, err = tx.Query(ctx, `SELECT rel.version_id, rel.org_id, rel.worker_id, rel.env_name, rel.created_at, rel.version_url
+	rows, err = tx.Query(ctx, `SELECT rel.version_id, rel.org_id, rel.worker_id, rel.env_name, rel.created_at, rel.version_url, rel.preview_alias
 		FROM krun_worker_versions rel
 		JOIN krun_worker_environments e ON e.worker_id=rel.worker_id AND e.env_name=rel.env_name
 		JOIN krun_worker_placements p ON p.worker_id=rel.worker_id AND p.org_id=rel.org_id AND p.role='primary' AND p.state='active'
@@ -143,7 +143,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	}
 	for rows.Next() {
 		var version domain.WorkerVersion
-		if err := rows.Scan(&version.ID, &version.Organization, &version.Worker, &version.Environment, &version.Created, &version.VersionURL); err != nil {
+		if err := rows.Scan(&version.ID, &version.Organization, &version.Worker, &version.Environment, &version.Created, &version.VersionURL, &version.PreviewAlias); err != nil {
 			rows.Close()
 			return nil, err
 		}

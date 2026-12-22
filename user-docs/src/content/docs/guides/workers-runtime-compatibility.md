@@ -26,9 +26,9 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 | 学习桶绑定和读写时 | [Cloudflare Use R2 from Workers](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/) | `binding`、`bucket_name` 与代码访问方式；建桶、环境绑定和发布按 krun 流程操作 |
 | 查询 R2 方法时 | [Cloudflare R2 Workers API reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) | 仅查询 krun 对象存储文档明确支持的方法和参数 |
 
-**krun 只兼容组件文档明确列出的 API、参数及用法。官方参考中的同名 API 不代表所有选项和行为都受支持。** Cloudflare 专属扩展（例如 `request.cf`）、其他产品和网络能力不构成 krun 的支持承诺。
+**krun 只兼容组件文档明确列出的 API、参数及用法。官方参考中的同名 API 不代表所有选项和行为都受支持。** `request.cf` 仅提供最小基础字段（`colo`、`httpProtocol`、`tlsVersion`、`clientTcpRtt`），不包含 GeoIP/ASN 等 Cloudflare 边缘网络扩展。
 
-- **R2**：支持 `head`、`get`、`put`、`delete`、`list`、`createMultipartUpload`、`resumeMultipartUpload`，以及上传对象的 `uploadPart`、`complete`、`abort`。`list` 每页最多 64 项，批量 `delete` 最多 1000 项；不支持 `startAfter`、SSE-C、PUT checksum 或组合条件。其他参数及返回值限制见 [对象存储](/docs/guides/component-object-storage.html)。
+- **R2**：支持 `head`、`get`、`put`、`delete`、`list`（含 `startAfter`）、`createMultipartUpload`、`resumeMultipartUpload`，以及上传对象的 `uploadPart`、`complete`、`abort`。`list` 每页最多 64 项，批量 `delete` 最多 1000 项；支持读组合条件及非流式 `put` 校验和（`md5`/`sha1`/`sha256`/`sha384`/`sha512`），不支持 SSE-C、流式 PUT 校验和或写组合/日期条件。其他参数及返回值限制见 [对象存储](/docs/guides/component-object-storage.html)。
 - **Hyperdrive**：支持 PostgreSQL。Worker 把 `env.<绑定名>.connectionString` 交给 PostgreSQL 驱动。配置与绑定见 [PostgreSQL 托管接入](/docs/guides/workers-hyperdrive.html)。
 - **Cache**：支持 `caches.default`、`caches.open` 和 cache 的 `put`、`match`、`delete`。缓存只在单个 runtime 进程内生效；不支持 `ignoreSearch`、`ignoreVary`、SWR 或 Cloudflare CDN 缓存语义，详见 [Workers](/docs/guides/component-workers.html)。
 - **绑定与发布**：绑定名称需与代码中的 `env` 属性一致，桶名是实际资源名称。控制台仓库构建需要在目标环境手动配置桶绑定，保存后发布；仓库配置不会自动创建桶或修改环境绑定。
@@ -67,9 +67,9 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 - 先检查项目实际配置的 binding 名称、compatibility date 和 flags；不要自行升级兼容日期或添加未经验证的 flags。
 - 业务 Worker 没有默认的公网出站权限，不要依赖全局 fetch(url) 访问外部服务；它与接收请求的 fetch handler 不同。
 - 服务绑定使用 `env.SERVICE.fetch(request)`，调用同一组织内目标 Worker 的默认 HTTP 入口。只使用项目已配置的绑定。
-- 不要假设支持 request.cf、KV、D1、Durable Objects、Queues 或定时触发器。
+- 不要假设支持 GeoIP/ASN 等完整 request.cf 字段、KV、D1、Durable Objects、Queues 或定时触发器。
 - R2 列表处理分页，对象读取处理 null 和无 body；Cache miss 必须有回退，不能依赖跨实例共享或持久化缓存。
-- R2 list 每页最多 64 项，批量 delete 最多 1000 项；不使用 startAfter、SSE-C、PUT checksum 或组合条件，不因官方文档列出某个参数就假设 krun 支持。
+- R2 list 每页最多 64 项，批量 delete 最多 1000 项；支持 `startAfter`、读组合条件及非流式 PUT checksum，不支持 SSE-C、流式 PUT checksum 或写组合/日期条件，不因官方文档列出某个参数就假设 krun 支持。
 - binding 名称与 env 属性一致，区分大小写；bucket_name 是实际桶名。控制台仓库构建需要在目标环境手动配置绑定并发布，不能只修改仓库中的 wrangler.jsonc。
 - 不要假设完整 Node.js 环境或任意 npm 包可用；兼容性取决于平台固定的运行时、项目 date/flags 及实际使用的 API。
 - 需要文档未列出的能力时先说明需求，不要假设平台支持。完成后在 krun 目标环境验证，构建成功不代表运行能力全部可用。

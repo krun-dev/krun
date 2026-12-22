@@ -47,8 +47,8 @@ function conditions(value, write = false) {
     "uploadedAfter",
     "secondsGranularity",
   ]);
-  if (Object.keys(value).filter((key) => key !== "secondsGranularity").length > 1) {
-    throw new TypeError("Combined conditions are not supported by this profile");
+  if (write && Object.keys(value).filter((key) => key !== "secondsGranularity").length > 1) {
+    throw new TypeError("Combined conditions are not supported on writes");
   }
   if (value.secondsGranularity !== undefined && typeof value.secondsGranularity !== "boolean") {
     throw new TypeError("Invalid secondsGranularity");
@@ -123,7 +123,10 @@ function listingOptions(options) {
     throw new TypeError("Only slash delimiters are supported");
   }
   if (options.startAfter !== undefined) {
-    throw new TypeError("startAfter is not supported by this profile");
+    logicalKey(options.startAfter, true);
+    if (options.cursor !== undefined) {
+      throw new TypeError("startAfter cannot be combined with cursor");
+    }
   }
   if (
     options.limit !== undefined &&
@@ -289,6 +292,11 @@ export async function prepareStorageRequest(grant, operation, key, options = {})
     }
     if (options.cursor) {
       query["continuation-token"] = await openCursor(grant, options.cursor, params);
+    } else if (options.startAfter) {
+      if (encoder.encode(grant.prefix + options.startAfter).length > 1024) {
+        throw new TypeError("Physical object key exceeds storage profile limit");
+      }
+      query["start-after"] = grant.prefix + options.startAfter;
     }
   } else if (operation === "head" || operation === "get") {
     record(options, ["onlyIf", "range"]);
@@ -306,7 +314,7 @@ export async function prepareStorageRequest(grant, operation, key, options = {})
     record(
       options,
       operation === "put"
-        ? ["onlyIf", "httpMetadata", "customMetadata", "storageClass"]
+        ? ["onlyIf", "httpMetadata", "customMetadata", "storageClass", "checksums"]
         : ["httpMetadata", "customMetadata", "storageClass"],
     );
     if (options.storageClass !== undefined && options.storageClass !== "Standard") {

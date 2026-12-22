@@ -113,8 +113,9 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `GET/PUT /accounts/{account}/workers/domains`、`GET/DELETE .../domains/{id}` | 查询、绑定、解除生产 Worker Custom Domain |
 | `POST .../scripts/{script}/domains/changeset`、`PUT .../scripts/{script}/domains/records` | Wrangler 预览和提交 Custom Domains |
 | `GET/PUT /zones/{zone}/rulesets/phases/http_request_origin/entrypoint` | 用 Origin Rules 配置已登记静态站点和 HTTP 服务 |
-| `POST /accounts/{account}/workers/workers` | 创建 Worker 身份 |
+| `GET/POST /accounts/{account}/workers/workers` | 分页列出 Worker、创建 Worker 身份 |
 | `DELETE /accounts/{account}/workers/workers/{worker_id}` | 删除 Worker，沿用 `worker.delete` 权限检查 |
+| `GET/POST/DELETE .../scripts/{script}/tails[/{tailID}]` | 列出、创建和停止 `wrangler tail` 会话，支持 `sampling_rate`、`outcome`、`method`、`query` 服务端过滤 |
 | `GET .../workers/workers/{worker_id}/versions`、`GET .../versions/{version_id}` | cf 1.1.0 的生产环境版本分页和详情。默认每页 10 条，支持 `latest` 和至少 8 字符的唯一 UUID 前缀，不提供模块下载 |
 | `GET/PATCH .../workers/{script}`、`GET .../services/{script}` | Worker 元数据、Previews Base 绑定 |
 | `GET/POST .../workers/{script}/previews` | 列出、创建 Preview |
@@ -171,7 +172,7 @@ Service Worker 格式仍超出兼容范围。资产路由支持 `run_worker_firs
 
 - `CLOUDFLARE_API_BASE_URL` 只配置控制面。Void 默认向 `workers.dev` 发送 `/__void/ready` 请求。自托管时还需确保就绪请求到达对应的 krun 网关。测试中使用本地转发，没有做公网 DNS 或 TLS 验证。
 - Void 只接受 HTTPS Preview URL。开发模式返回 HTTP 地址时，即使部署成功，CLI 仍会报错。具名 Preview 使用独立的环境和部署记录，不等同于生产版本的 Preview Alias。
-- 同一站点再次发布时，krun 的 `workers/services` 返回 `last_deployed_from=api`。Void 的严格校验会在上传前停止，原版本继续承流。当前尚不支持 Void 的完整分阶段更新。使用 Wrangler 更新现有 Worker 时，仍可分别上传版本、切流和回滚。
+- 同一站点再次发布时，经 Wrangler 上传的版本会记录 `last_deployed_from=wrangler`，其他 API 上传保持 `last_deployed_from=api`。使用 Wrangler 更新现有 Worker 时，仍可分别上传版本、切流和回滚。
 
 ## 域名与路由
 
@@ -184,7 +185,7 @@ Zone Routes、Worker 的路由与域名页及组织的应用域名页使用同�
 和 `enabled: false`。
 `workers_dev` 控制默认生产地址，`preview_urls` 控制平台后缀上的 Preview 地址。
 Version URL 在 `wrangler versions upload` 的版本校验完成后生成，且不会改变生产发布。
-上传时指定 Version URL 别名会返回 HTTP 422 `UNSUPPORTED_METADATA`，去掉 `--preview-alias` 后可使用固定版本地址。
+上传时可通过 `--preview-alias`（`annotations["workers/alias"]`）指定小写 DNS 标签别名，生成 `<alias>-<worker>.<suffix>` 地址并在同别名再次上传时原子切换至最新版本。
 平台可以为同一个后缀启用多种用途，每个完整主机名只能用于一种。Wrangler 字段沿用 Cloudflare 格式。
 Wrangler 的路由配置和示例见
 [域名使用指南](../user-docs/src/content/docs/guides/workers-hostnames.md)。
