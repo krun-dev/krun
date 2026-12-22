@@ -32,6 +32,18 @@ func TestManagementRoutes(t *testing.T) {
 			body:   `{"name":"Team","short_name":"team"}`,
 		},
 		{
+			name:   "organization block user",
+			args:   []string{"org", "block", "--org", "team", "--user", "user-a"},
+			method: http.MethodPut,
+			path:   "/api/v1/orgs/team/access-blocks/user-a",
+		},
+		{
+			name:   "organization unblock user",
+			args:   []string{"org", "unblock", "--org", "team", "--user", "user-a"},
+			method: http.MethodDelete,
+			path:   "/api/v1/orgs/team/access-blocks/user-a",
+		},
+		{
 			name:   "invite Workspace collaborator",
 			args:   []string{"workspace", "invite", "--org", "team", "--workspace", "ws-orders", "--user", "user-a", "--role", "viewer"},
 			method: http.MethodPost,

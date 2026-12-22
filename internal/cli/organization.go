@@ -19,6 +19,8 @@ const organizationHelp = `Usage: krun org COMMAND
   permissions [--org ORG]               Show your effective global organization permissions
   update [--org ORG] [--revision N]
          [--name NAME] [--allowed-source SOURCE ... | --clear-allowed-sources]
+  block [--org ORG] --user USER         Block a user from accessing the organization
+  unblock [--org ORG] --user USER       Unblock a user in the organization
   invitations --help                    Manage organization invitation links
 
 Organization commands use the profile default unless --org is specified.
@@ -39,7 +41,7 @@ func (c *Client) organization(ctx context.Context, args []string) error {
 	}
 	action, rest := args[0], args[1:]
 	switch action {
-	case "list", "create":
+	case "list", "create", "block", "unblock":
 		return c.manage(ctx, "org", args)
 	case "get", "permissions":
 		f := flags("org "+action, c.Err)
