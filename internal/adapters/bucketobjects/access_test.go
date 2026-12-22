@@ -61,6 +61,8 @@ func TestAccessScopeExpirationAndR2Metadata(t *testing.T) {
 		{Key: "../escape", Operation: "upload"},
 		{Key: "folder/../escape", Operation: "read"},
 		{Key: "folder\\escape", Operation: "read"},
+		{Key: "folder/\x01ctrl", Operation: "upload"},
+		{Key: "folder/\x7fdel", Operation: "read"},
 		{Key: "ok", Operation: "upload", Size: -1},
 		{Key: "ok", Operation: "upload", Size: 5<<30 + 1},
 		{Key: "ok", Operation: "upload", HTTPMetadata: map[string]string{"contentType": "text/plain\r\nX-Forged: true"}},

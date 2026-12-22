@@ -101,8 +101,13 @@ func validKey(key string, allowEmpty bool) bool {
 	if key == "" {
 		return allowEmpty
 	}
-	if len(key) > 1024 || !utf8.ValidString(key) || strings.HasPrefix(key, "/") || strings.ContainsAny(key, "\\\x00\r\n") {
+	if len(key) > 1024 || !utf8.ValidString(key) || strings.HasPrefix(key, "/") {
 		return false
+	}
+	for _, r := range key {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return false
+		}
 	}
 	for _, segment := range strings.Split(key, "/") {
 		// Both browsers and CDNs normalize these segments. Refuse ambiguous
