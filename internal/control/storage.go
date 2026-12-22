@@ -29,8 +29,6 @@ func OpenStore(ctx context.Context, c config.Config) (*Store, error) {
 	return storage.Open(ctx, c.DB, keys)
 }
 
-type workerDirtyWorker = storage.DirtyWorker
-
 type stateReadScope = storage.ReadScope
 
 type stateReadScopeKey = storage.ReadScopeKey
