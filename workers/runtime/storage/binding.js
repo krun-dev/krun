@@ -53,20 +53,25 @@ export function createR2Bucket(signer, transport, profile = {}) {
     }
     if (out.range instanceof Headers) {
       const value = out.range.get("range");
-      const match = value?.match(/^bytes=(\d*)-(\d*)$/);
-      if (!match || (!match[1] && !match[2])) {
-        throw new TypeError("Invalid range header");
+      if (value === null) {
+        delete out.range;
+      } else {
+        const match = value.match(/^bytes=(\d*)-(\d*)$/);
+        if (!match || (!match[1] && !match[2])) {
+          throw new TypeError("Invalid range header");
+        }
+        out.range = !match[1]
+          ? { suffix: Number(match[2]) }
+          : match[2]
+            ? { offset: Number(match[1]), length: Number(match[2]) - Number(match[1]) + 1 }
+            : { offset: Number(match[1]) };
       }
-      out.range = !match[1]
-        ? { suffix: Number(match[2]) }
-        : match[2]
-          ? { offset: Number(match[1]), length: Number(match[2]) - Number(match[1]) + 1 }
-          : { offset: Number(match[1]) };
     }
     return out;
   }
   function matches(object, condition = {}) {
-    const etag = (value) => value === "*" || value.replace(/^"|"$/g, "") === object.etag;
+    const normalizeEtag = (value) => value.replace(/^W\//, "").replace(/^"|"$/g, "");
+    const etag = (value) => value === "*" || normalizeEtag(value) === normalizeEtag(object.etag);
     if (condition.etagMatches !== undefined && !etag(condition.etagMatches)) {
       return false;
     }

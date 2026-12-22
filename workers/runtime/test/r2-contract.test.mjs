@@ -112,6 +112,60 @@ assert.throws(
   () => encodeMetadata("version", { customMetadata: { huge: "x".repeat(4096) } }),
   TypeError,
 );
+const weakConditional = await prepareStorageRequest(grant, "get", "key", {
+  onlyIf: new Headers({ "if-none-match": 'W/"opaque-etag"' }),
+});
+assert.equal(weakConditional.headers["if-none-match"], 'W/"opaque-etag"');
+
+const noRangeHeaders = createR2Bucket(
+  { sign: (operation, key, opts) => prepareStorageRequest(grant, operation, key, opts) },
+  {
+    fetch: (target, init) => {
+      assert.equal(init.headers?.range, undefined);
+      return new Response("hello", {
+        status: 200,
+        headers: {
+          ...metadata,
+          "content-length": "5",
+          "last-modified": "Wed, 04 Nov 2026 01:00:00 GMT",
+          etag: '"opaque-etag"',
+        },
+      });
+    },
+  },
+);
+const plainGet = await noRangeHeaders.get("key", {
+  range: new Headers(),
+  onlyIf: new Headers(),
+});
+assert.equal(await plainGet.text(), "hello");
+
+const weakNotModified = createR2Bucket(
+  { sign: (operation, key, opts) => prepareStorageRequest(grant, operation, key, opts) },
+  {
+    fetch: (target, init) => {
+      if (init.method === "GET") {
+        assert.equal(init.headers?.["if-none-match"], 'W/"opaque-etag"');
+        return new Response(null, { status: 304 });
+      }
+      return new Response(null, {
+        status: 200,
+        headers: {
+          ...metadata,
+          "content-length": "5",
+          "last-modified": "Wed, 04 Nov 2026 01:00:00 GMT",
+          etag: '"opaque-etag"',
+        },
+      });
+    },
+  },
+);
+const conditionalMiss = await weakNotModified.get("key", {
+  onlyIf: new Headers({ "if-none-match": 'W/"opaque-etag"' }),
+});
+assert.equal(conditionalMiss.etag, "opaque-etag");
+assert.equal(conditionalMiss.body, undefined);
+
 const forbidden = createR2Bucket(
   { sign: () => prepareStorageRequest(grant, "get", "key") },
   { fetch: () => new Response("AccessDenied", { status: 403 }) },
