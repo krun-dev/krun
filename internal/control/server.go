@@ -291,16 +291,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	s.metrics.observe("public", w, func(rw http.ResponseWriter) {
-		s.mux.ServeHTTP(rw, r)
+		s.serveWithLogging("public", rw, r, s.mux.ServeHTTP)
 	})
 }
 
 // serveInternal fronts the runtime-only listener: /api/internal/* only, never static files.
 func (s *Server) serveInternal(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Krun-Request-ID") == "" {
+		r.Header.Set("X-Krun-Request-ID", randomID("req"))
+	}
+	w.Header().Set("X-Request-ID", r.Header.Get("X-Krun-Request-ID"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	s.metrics.observe("internal", w, func(rw http.ResponseWriter) {
-		s.internalMux.ServeHTTP(rw, r)
+		s.serveWithLogging("internal", rw, r, s.internalMux.ServeHTTP)
 	})
 }
 
@@ -317,11 +321,23 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, e error) {
 	var target *APIError
 	if errors.As(e, &target) {
 		a = target
+		if a.HTTPStatus() >= 500 {
+			slog.Error(
+				"api error",
+				"code", a.Code,
+				"message", a.Message,
+				"status", a.HTTPStatus(),
+				"request_id", r.Header.Get("X-Krun-Request-ID"),
+				"method", r.Method,
+				"path", r.URL.Path,
+			)
+		}
 	} else {
 		// Keep internal details out of the response, but preserve enough server-side
 		// context to correlate a generic 503 with the actual storage/runtime error.
 		slog.Error("request failed", "error", e, "request_id", r.Header.Get("X-Krun-Request-ID"), "method", r.Method, "path", r.URL.Path)
 	}
+	recordRequestErrorCode(w, a.Code)
 	s.json(w, a.HTTPStatus(), map[string]any{"error": map[string]string{"code": a.Code, "message": localize.Text(localize.RequestLanguage(r.Header.Get("Accept-Language")), a.Message)}, "request_id": r.Header.Get("X-Krun-Request-ID")})
 }
 

@@ -1169,5 +1169,8 @@
   "查看工作空间资源": "View workspace resources",
   "工作空间是组织内的资源容器。Worker、存储桶、Hyperdrive 配置和应用域名归属各自的工作空间，访问权限可以按工作空间授予。": "A workspace groups resources within an organization. Workers, buckets, Hyperdrive configurations, and application domains belong to a workspace. You can grant access at the workspace level.",
   "返回资源列表": "Back to resource list",
-  "清除筛选": "Clear filter"
+  "清除筛选": "Clear filter",
+  "页面渲染出现异常": "Something went wrong",
+  "请刷新页面重试；详细错误信息已记录到浏览器控制台。": "Reload the page to try again. Detailed error information has been logged to the browser console.",
+  "刷新页面": "Reload page"
 }

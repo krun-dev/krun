@@ -1,5 +1,6 @@
 import { t, locale } from "./i18n.ts";
 import { notifyAuthRequired } from "./auth-required.ts";
+import { isAbortError, logAPIError } from "./logger.ts";
 export class APIError extends Error {
   status: number;
   code: string;
@@ -19,9 +20,10 @@ export async function api<T>(
   signal?: AbortSignal,
   onHeaders?: (headers: Headers) => void,
 ): Promise<T> {
-  const response = await fetchAPI(path, method, input, signal);
+  const startedAt = performance.now();
+  const response = await fetchAPI(path, method, input, signal, undefined, startedAt);
   if (response.ok) onHeaders?.(response.headers);
-  return readAPIJSON<T>(response);
+  return readAPIJSON<T>(response, { method, path, startedAt });
 }
 
 export async function apiForm<T>(
@@ -30,15 +32,28 @@ export async function apiForm<T>(
   idempotencyKey: string,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetchAPI(path, "POST", input, signal, idempotencyKey);
-  return readAPIJSON<T>(response);
+  const startedAt = performance.now();
+  const response = await fetchAPI(path, "POST", input, signal, idempotencyKey, startedAt);
+  return readAPIJSON<T>(response, { method: "POST", path, startedAt });
 }
 
 export async function downloadAuditCSV(path: string): Promise<Blob> {
-  const response = await fetchAPI(path, "GET");
-  if (!response.ok) await readAPIJSON(response);
+  const startedAt = performance.now();
+  const response = await fetchAPI(path, "GET", undefined, undefined, undefined, startedAt);
+  if (!response.ok) await readAPIJSON(response, { method: "GET", path, startedAt });
   if (!response.headers.get("Content-Type")?.startsWith("text/csv")) {
-    throw new APIError(response.status, "INVALID_RESPONSE", t("控制服务响应异常，请稍后刷新。"));
+    const requestID = response.headers.get("X-Request-ID") ?? undefined;
+    const message = t("控制服务响应异常，请稍后刷新。");
+    logAPIError({
+      method: "GET",
+      path,
+      status: response.status,
+      code: "INVALID_RESPONSE",
+      message,
+      requestID,
+      durationMs: performance.now() - startedAt,
+    });
+    throw new APIError(response.status, "INVALID_RESPONSE", message, requestID);
   }
   return response.blob();
 }
@@ -49,6 +64,7 @@ async function fetchAPI(
   input?: unknown,
   signal?: AbortSignal,
   idempotencyKey?: string,
+  startedAt = performance.now(),
 ): Promise<Response> {
   if (!path.startsWith("/api/")) {
     throw new APIError(0, "INVALID_API_PATH", "Refusing a non-API request path");
@@ -60,44 +76,108 @@ async function fetchAPI(
   if (!multipart) headers["Content-Type"] = "application/json";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (method !== "GET") {
-    const response = await fetch("/api/auth/csrf", {
-      method: "POST",
-      credentials: "same-origin",
-      signal,
-      headers: { "Accept-Language": locale() },
-    });
+    let response: Response;
+    try {
+      response = await fetch("/api/auth/csrf", {
+        method: "POST",
+        credentials: "same-origin",
+        signal,
+        headers: { "Accept-Language": locale() },
+      });
+    } catch (error) {
+      if (!isAbortError(error)) {
+        logAPIError({
+          method: "POST",
+          path: "/api/auth/csrf",
+          status: 0,
+          code: "NETWORK_ERROR",
+          message: error instanceof Error ? error.message : String(error),
+          durationMs: performance.now() - startedAt,
+        });
+      }
+      throw error;
+    }
     notifyAuthRequired(response.status);
-    if (!response.ok)
-      throw new APIError(response.status, "CSRF_UNAVAILABLE", t("无法获取安全令牌"));
+    if (!response.ok) {
+      const requestID = response.headers.get("X-Request-ID") ?? undefined;
+      const message = t("无法获取安全令牌");
+      logAPIError({
+        method: "POST",
+        path: "/api/auth/csrf",
+        status: response.status,
+        code: "CSRF_UNAVAILABLE",
+        message,
+        requestID,
+        durationMs: performance.now() - startedAt,
+      });
+      throw new APIError(response.status, "CSRF_UNAVAILABLE", message, requestID);
+    }
     headers["X-CSRF-Token"] = (await response.json()).csrf_token;
   }
-  const response = await fetch(path, {
-    method,
-    headers,
-    credentials: "same-origin",
-    signal,
-    body: multipart ? input : JSON.stringify(input),
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      signal,
+      body: multipart ? input : JSON.stringify(input),
+    });
+  } catch (error) {
+    if (!isAbortError(error)) {
+      logAPIError({
+        method,
+        path,
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: error instanceof Error ? error.message : String(error),
+        durationMs: performance.now() - startedAt,
+      });
+    }
+    throw error;
+  }
   notifyAuthRequired(response.status);
   return response;
 }
 
-async function readAPIJSON<T>(response: Response): Promise<T> {
+async function readAPIJSON<T>(
+  response: Response,
+  request: { method: string; path: string; startedAt: number },
+): Promise<T> {
   if (response.status === 204) return undefined as T;
   const raw = await response.text();
+  const headerRequestID = response.headers.get("X-Request-ID") ?? undefined;
   let data;
   try {
     data = raw ? JSON.parse(raw) : {};
   } catch {
-    throw new APIError(response.status, "INVALID_RESPONSE", t("控制服务响应异常，请稍后刷新。"));
+    const message = t("控制服务响应异常，请稍后刷新。");
+    logAPIError({
+      method: request.method,
+      path: request.path,
+      status: response.status,
+      code: "INVALID_RESPONSE",
+      message,
+      requestID: headerRequestID,
+      durationMs: performance.now() - request.startedAt,
+    });
+    throw new APIError(response.status, "INVALID_RESPONSE", message, headerRequestID);
   }
-  if (!response.ok)
-    throw new APIError(
-      response.status,
-      data.error?.code ?? String(data.errors?.[0]?.code ?? "REQUEST_FAILED"),
-      data.error?.message ?? data.errors?.[0]?.message ?? t("请求失败"),
-      data.request_id,
-    );
+  if (!response.ok) {
+    const code = data.error?.code ?? String(data.errors?.[0]?.code ?? "REQUEST_FAILED");
+    const message = data.error?.message ?? data.errors?.[0]?.message ?? t("请求失败");
+    const requestID = data.request_id ?? headerRequestID;
+    logAPIError({
+      method: request.method,
+      path: request.path,
+      status: response.status,
+      code,
+      message,
+      requestID,
+      durationMs: performance.now() - request.startedAt,
+    });
+    throw new APIError(response.status, code, message, requestID);
+  }
   return data as T;
 }
 export type User = {
