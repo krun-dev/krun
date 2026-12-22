@@ -3,8 +3,8 @@ package workers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"strconv"
@@ -115,12 +115,12 @@ func (w *Controller) Run(ctx context.Context) {
 			case <-ticker.C:
 				cycle, cancel := context.WithTimeout(ctx, 8*time.Second)
 				if err := w.CollectWorkerObjects(cycle); err != nil && ctx.Err() == nil {
-					fmt.Println("workers cleanup:", err)
+					slog.Error("workers cleanup failed", "error", err)
 				}
 				cancel()
 				cleanupCycle, cleanupCancel := context.WithTimeout(ctx, 8*time.Second)
 				if err := w.CollectDeletedWorkerResources(cleanupCycle); err != nil && ctx.Err() == nil {
-					fmt.Println("workers resource cleanup:", err)
+					slog.Error("workers resource cleanup failed", "error", err)
 				}
 				cleanupCancel()
 			}
@@ -141,7 +141,7 @@ func (w *Controller) Run(ctx context.Context) {
 			e := w.Reconcile(cycle)
 			cancel()
 			if e != nil && ctx.Err() == nil {
-				fmt.Println("workers reconcile:", e)
+				slog.Error("workers reconcile failed", "error", e)
 			}
 		}
 	}

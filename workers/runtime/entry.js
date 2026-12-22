@@ -19,11 +19,213 @@ const storageGrants = new Map();
 
 const durationBuckets = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 const requestsByStatusClass = { "1xx": 0, "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0, other: 0 };
+const runtimeErrorsBySource = new Map();
 const requestDuration = durationHistogram();
 const bundleLoadDuration = { success: durationHistogram(), error: durationHistogram() };
 const versionRequests = new Map();
 const versionMetricsIdleMs = 60 * 60 * 1000;
 const versionMetricsMax = 4096;
+
+class RuntimeClassifiedError extends Error {
+  constructor(message, { source, code, phase, status = 503, cfCode, context, cause } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = source === "user" ? "UserWorkerError" : "PlatformRuntimeError";
+    this.errorSource = source;
+    this.errorCode = code;
+    this.phase = phase;
+    this.httpStatus = status;
+    this.cfCode = cfCode;
+    this.errorContext = context;
+  }
+}
+
+class PlatformRuntimeError extends RuntimeClassifiedError {
+  constructor(
+    message,
+    { code = "RUNTIME_ERROR", phase = "runtime", status = 503, context, cause } = {},
+  ) {
+    super(message, { source: "platform", code, phase, status, context, cause });
+  }
+}
+
+class UserWorkerError extends RuntimeClassifiedError {
+  constructor(
+    message,
+    {
+      code = "WORKER_EXCEPTION",
+      phase = "worker_fetch",
+      status = 500,
+      cfCode,
+      context,
+      cause,
+    } = {},
+  ) {
+    super(message, { source: "user", code, phase, status, cfCode, context, cause });
+  }
+}
+
+function recordRuntimeErrorMetric(source, code) {
+  const key = `${source}\0${code}`;
+  runtimeErrorsBySource.set(key, (runtimeErrorsBySource.get(key) ?? 0) + 1);
+}
+
+function truncateErrorMessage(value) {
+  const text = String(value ?? "");
+  return text.length > 512 ? text.slice(0, 512) : text;
+}
+
+function isResourceLimitMessage(message) {
+  return /(?:exceeded cpu|cpu time limit|exceeded memory|memory limit|script exceeded|resource limit)/i.test(
+    message,
+  );
+}
+
+function isUserBundleErrorMessage(message) {
+  return /^(?:invalid artifact entry|unsupported artifact entry|artifact manifest|artifact compatibility mismatch|artifact module|artifact main module|artifact wasm module|artifact text module|artifact assets|artifact asset|artifact contains undeclared entries|Reserved cache module name|Reserved storage module name|Invalid R2 binding|Hyperdrive binding name conflicts with environment|version metadata binding name conflicts with environment|asset binding name conflicts with environment)/i.test(
+    message,
+  );
+}
+
+function classifyRuntimeError(error, defaultPhase = "runtime", context) {
+  if (error instanceof RuntimeClassifiedError) {
+    if (context && !error.errorContext) {
+      error.errorContext = context;
+    }
+    return error;
+  }
+
+  const message = truncateErrorMessage(error?.message ?? error);
+
+  if (/^workerd cold load capacity unavailable/.test(message)) {
+    const err = new ColdLoadCapacityError(message);
+    err.errorContext = context;
+    return err;
+  }
+  if (
+    /^(?:configuration agent |invalid configuration epoch|invalid local configuration bundle|local configuration epoch)/.test(
+      message,
+    )
+  ) {
+    return new PlatformRuntimeError(message, {
+      code: "CONFIG_UNAVAILABLE",
+      phase: defaultPhase === "runtime" ? "config" : defaultPhase,
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (
+    /^(?:platform |platform configuration|invalid version split|route descriptor missing or invalid|secret binding mismatch)/.test(
+      message,
+    )
+  ) {
+    return new PlatformRuntimeError(message, {
+      code: "PLATFORM_DEPENDENCY_UNAVAILABLE",
+      phase: defaultPhase === "runtime" ? "platform" : defaultPhase,
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (
+    /^(?:artifact download failed|artifact archive mismatch|Runtime read grant unavailable|Invalid runtime read scope|Asset metadata unavailable|asset download failed|asset mismatch|static asset download|static asset metadata mismatch|static asset integrity mismatch)/.test(
+      message,
+    )
+  ) {
+    return new PlatformRuntimeError(message, {
+      code: "ARTIFACT_UNAVAILABLE",
+      phase: defaultPhase === "runtime" ? "artifact" : defaultPhase,
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (
+    /^(?:Storage access is unavailable|Storage grant mismatch|R2 storage transport is unavailable|asset binding factory unavailable)/.test(
+      message,
+    )
+  ) {
+    return new PlatformRuntimeError(message, {
+      code: "STORAGE_UNAVAILABLE",
+      phase: defaultPhase === "runtime" ? "binding_setup" : defaultPhase,
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (/^(?:Hyperdrive egress unavailable|Hyperdrive binding unavailable)/.test(message)) {
+    return new PlatformRuntimeError(message, {
+      code: "HYPERDRIVE_UNAVAILABLE",
+      phase: defaultPhase === "runtime" ? "binding_setup" : defaultPhase,
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (/^serving preparation probe failed/.test(message)) {
+    return new PlatformRuntimeError(message, {
+      code: "RUNTIME_ERROR",
+      phase: "config_probe",
+      status: 503,
+      context,
+      cause: error,
+    });
+  }
+  if (isUserBundleErrorMessage(message)) {
+    return new UserWorkerError(message, {
+      code: "CANDIDATE_INVALID",
+      phase: "bundle_validate",
+      status: 503,
+      cfCode: undefined,
+      context,
+      cause: error,
+    });
+  }
+  if (isResourceLimitMessage(message)) {
+    return new UserWorkerError(message, {
+      code: "WORKER_RESOURCE_LIMIT",
+      phase: defaultPhase,
+      status: 503,
+      cfCode: 1102,
+      context,
+      cause: error,
+    });
+  }
+  if (defaultPhase === "worker_fetch" || defaultPhase === "validate") {
+    return new UserWorkerError(message, {
+      code: defaultPhase === "validate" ? "CANDIDATE_INVALID" : "WORKER_EXCEPTION",
+      phase: defaultPhase,
+      status: defaultPhase === "validate" ? 503 : 500,
+      cfCode: defaultPhase === "validate" ? undefined : 1101,
+      context,
+      cause: error,
+    });
+  }
+
+  return new PlatformRuntimeError(message, {
+    code: "RUNTIME_ERROR",
+    phase: defaultPhase,
+    status: 503,
+    context,
+    cause: error,
+  });
+}
+
+function logRuntimeError(event, classified, fields = {}) {
+  const merged = {
+    event,
+    error_source: classified.errorSource,
+    error_code: classified.errorCode,
+    phase: classified.phase,
+    http_status: classified.httpStatus,
+    ...(classified.cfCode ? { cf_error_code: classified.cfCode } : {}),
+    ...(classified.errorContext || {}),
+    ...fields,
+    error_name: classified.cause?.name || classified.name,
+    message: truncateErrorMessage(classified.message),
+  };
+  console.error(JSON.stringify(merged));
+}
 
 function durationHistogram() {
   return { buckets: durationBuckets.map(() => 0), count: 0, sum: 0 };
@@ -146,6 +348,16 @@ export class Metrics extends WorkerEntrypoint {
     ];
     for (const [statusClass, count] of Object.entries(requestsByStatusClass)) {
       samples.push(`krun_worker_requests_total{status_class="${statusClass}"} ${count}`);
+    }
+    samples.push(
+      "# HELP krun_worker_errors_total Runtime request errors classified by error source (user or platform) and error code.",
+      "# TYPE krun_worker_errors_total counter",
+    );
+    for (const [key, count] of runtimeErrorsBySource) {
+      const [source, code] = key.split("\0");
+      samples.push(
+        `krun_worker_errors_total{source=${metricLabel(source)},code=${metricLabel(code)}} ${count}`,
+      );
     }
     samples.push(
       "# HELP krun_worker_request_duration_seconds Business Worker HTTP dispatch time to response.",
@@ -1763,20 +1975,28 @@ async function retireIdleWorkers(env, ctx, startedAt) {
   }
 }
 
-function trackWorkerSource(env, ctx, entry, prepare) {
-  if (!entry) {
+function trackWorkerSource(env, ctx, entry, prepare, loadErrorRef) {
+  if (!entry && !loadErrorRef) {
     return prepare;
   }
   return async () => {
     const startedAt = performance.now();
     try {
       const code = await prepareWorkerSource(env, ctx, entry, prepare);
-      observeDuration(bundleLoadDuration.success, (performance.now() - startedAt) / 1000);
+      if (entry) {
+        observeDuration(bundleLoadDuration.success, (performance.now() - startedAt) / 1000);
+      }
       return code;
     } catch (error) {
-      observeDuration(bundleLoadDuration.error, (performance.now() - startedAt) / 1000);
-      entry.sourceFailed = true;
-      entry.assetManifest = null;
+      if (entry) {
+        observeDuration(bundleLoadDuration.error, (performance.now() - startedAt) / 1000);
+        entry.sourceFailed = true;
+        entry.sourceError = error;
+        entry.assetManifest = null;
+      }
+      if (loadErrorRef) {
+        loadErrorRef.error = error;
+      }
       throw error;
     }
   };
@@ -1790,7 +2010,12 @@ export class VersionService extends WorkerEntrypoint {
 
 const coldRefusalHeader = "x-krun-lab-cold-miss";
 
-class ColdLoadCapacityError extends Error {}
+class ColdLoadCapacityError extends PlatformRuntimeError {
+  constructor(message = "workerd cold load capacity unavailable") {
+    super(message, { code: "COLD_LOAD_CAPACITY", phase: "bundle_load", status: 503 });
+    this.name = "ColdLoadCapacityError";
+  }
+}
 
 async function prepareWorkerSource(env, ctx, entry, prepare) {
   if (!entry || !env.POOL_SLOT || env.POOL_SLOT === "krun-unassigned-slot") {
@@ -1828,167 +2053,199 @@ async function prepareWorkerSource(env, ctx, entry, prepare) {
   }
 }
 
-async function worker(env, ctx, d, { artifact, validation, entry, epoch } = {}) {
+async function worker(env, ctx, d, { artifact, validation, entry, epoch, loadErrorRef } = {}) {
   const validating = validation !== undefined;
   return env.LOADER.get(
     // Validation and serving must have distinct keys even on the same Pod.
     entry?.key ?? workerKey(d, "validation"),
-    trackWorkerSource(env, ctx, entry, async () => {
-      // Authorized storage metadata and a scoped read grant are delivered once;
-      // both serving and validation sign their own direct S3 download.
-      const a =
-        artifact || (await platform(env, "/artifacts/" + encodeURIComponent(d.artifact_id)));
-      const response = await signedRead(a.storage, a.object_key);
+    trackWorkerSource(
+      env,
+      ctx,
+      entry,
+      async () => {
+        // Authorized storage metadata and a scoped read grant are delivered once;
+        // both serving and validation sign their own direct S3 download.
+        const a =
+          artifact || (await platform(env, "/artifacts/" + encodeURIComponent(d.artifact_id)));
+        const response = await signedRead(a.storage, a.object_key);
 
-      if (!response.ok) {
-        throw new Error("artifact download failed (" + response.status + ")");
-      }
-
-      const archive = new Uint8Array(await response.arrayBuffer());
-
-      if (archive.length !== a.size || (await sha256(archive)) !== a.archive_sha256) {
-        throw new Error("artifact archive mismatch");
-      }
-
-      const loaded = await loadArtifact(archive, d);
-      const manifest = loaded.manifest;
-      let secrets = {};
-
-      if (d.secret_digest) {
-        const payload = validating
-          ? validation.secrets
-          : await platform(env, "/versions/" + encodeURIComponent(d.id) + "/secrets");
-
-        if (
-          !payload ||
-          payload.version_id !== d.id ||
-          payload.secret_digest !== d.secret_digest ||
-          !payload.values ||
-          typeof payload.values !== "object"
-        ) {
-          throw new Error("secret binding mismatch");
+        if (!response.ok) {
+          throw new Error("artifact download failed (" + response.status + ")");
         }
 
-        secrets = payload.values;
-      }
+        const archive = new Uint8Array(await response.arrayBuffer());
 
-      // Object spread defines own data properties even for magic names such as
-      // `__proto__`; the assets binding below uses defineProperty for the same reason.
-      // A normal prototype is required because WorkerLoader structured-clones env.
-      const childEnv = {
-        ...(d.variables || {}),
-        ...secrets,
-        KRUN_ENVIRONMENT: d.environment,
-        KRUN_WORKER_ID: d.worker_id,
-        KRUN_VERSION_ID: d.id,
-      };
-
-      for (const binding of Object.keys(d.service_bindings || {})) {
-        Object.defineProperty(childEnv, binding, {
-          value: ctx.exports.VersionService({ props: { callerVersion: d.id, binding } }),
-          enumerable: true,
-        });
-      }
-
-      let mainModule = manifest.main_module;
-      if (typeof env.CACHE_SOURCE === "string" && ctx?.exports?.VersionCache) {
-        const reserved = [
-          "__krun_cache_entry__.mjs",
-          "__krun_cache__/cache.js",
-          "__krun_cache__/prelude.js",
-        ];
-        if (reserved.some((name) => Object.hasOwn(loaded.modules, name))) {
-          throw new Error("Reserved cache module name");
+        if (archive.length !== a.size || (await sha256(archive)) !== a.archive_sha256) {
+          throw new Error("artifact archive mismatch");
         }
-        childEnv.KRUN_CACHE = ctx.exports.VersionCache({
-          props: {
-            namespace: JSON.stringify([
-              d.organization_id,
-              d.worker_id,
-              d.environment,
-              validating ? "validation/" + d.id : "serving",
-            ]),
-          },
-        });
-        loaded.modules["__krun_cache__/cache.js"] = { js: env.CACHE_SOURCE };
-        loaded.modules["__krun_cache__/prelude.js"] = {
-          js: `import {env} from 'cloudflare:workers';
+
+        const loaded = await loadArtifact(archive, d);
+        const manifest = loaded.manifest;
+        let secrets = {};
+
+        if (d.secret_digest) {
+          const payload = validating
+            ? validation.secrets
+            : await platform(env, "/versions/" + encodeURIComponent(d.id) + "/secrets");
+
+          if (
+            !payload ||
+            payload.version_id !== d.id ||
+            payload.secret_digest !== d.secret_digest ||
+            !payload.values ||
+            typeof payload.values !== "object"
+          ) {
+            throw new Error("secret binding mismatch");
+          }
+
+          secrets = payload.values;
+        }
+
+        // Object spread defines own data properties even for magic names such as
+        // `__proto__`; the assets binding below uses defineProperty for the same reason.
+        // A normal prototype is required because WorkerLoader structured-clones env.
+        const childEnv = {
+          ...(d.variables || {}),
+          ...secrets,
+          KRUN_ENVIRONMENT: d.environment,
+          KRUN_WORKER_ID: d.worker_id,
+          KRUN_VERSION_ID: d.id,
+        };
+
+        for (const binding of Object.keys(d.service_bindings || {})) {
+          Object.defineProperty(childEnv, binding, {
+            value: ctx.exports.VersionService({ props: { callerVersion: d.id, binding } }),
+            enumerable: true,
+          });
+        }
+
+        let mainModule = manifest.main_module;
+        if (typeof env.CACHE_SOURCE === "string" && ctx?.exports?.VersionCache) {
+          const reserved = [
+            "__krun_cache_entry__.mjs",
+            "__krun_cache__/cache.js",
+            "__krun_cache__/prelude.js",
+          ];
+          if (reserved.some((name) => Object.hasOwn(loaded.modules, name))) {
+            throw new Error("Reserved cache module name");
+          }
+          childEnv.KRUN_CACHE = ctx.exports.VersionCache({
+            props: {
+              namespace: JSON.stringify([
+                d.organization_id,
+                d.worker_id,
+                d.environment,
+                validating ? "validation/" + d.id : "serving",
+              ]),
+            },
+          });
+          loaded.modules["__krun_cache__/cache.js"] = { js: env.CACHE_SOURCE };
+          loaded.modules["__krun_cache__/prelude.js"] = {
+            js: `import {env} from 'cloudflare:workers';
 import {createCacheStorage} from './cache.js';
 Object.defineProperty(globalThis,'caches',{value:createCacheStorage(env.KRUN_CACHE),configurable:false,writable:false});`,
-        };
-        loaded.modules["__krun_cache_entry__.mjs"] = {
-          js: `import './__krun_cache__/prelude.js'; export {default} from ${JSON.stringify("./" + mainModule)}; export * from ${JSON.stringify("./" + mainModule)};`,
-        };
-        mainModule = "__krun_cache_entry__.mjs";
-      }
-      if (Object.keys(d.r2_buckets || {}).length) {
-        const targets = JSON.parse(env.OBJECT_STORES || "{}");
-        for (const [name, binding] of Object.entries(d.r2_buckets)) {
-          if (
-            !bindingName.test(name) ||
-            name.startsWith("KRUN_") ||
-            reservedBindings.has(name) ||
-            magicBindings.has(name) ||
-            Object.hasOwn(childEnv, name) ||
-            !ctx?.exports?.VersionStorage
-          ) {
-            throw new Error("Invalid R2 binding");
-          }
-          const target = targets[binding.store_id];
-          if (!validating && (!target || !env[target.binding])) {
-            throw new Error("R2 storage transport is unavailable");
-          }
-          childEnv[name] = {
-            signer: ctx.exports.VersionStorage({
-              props: {
-                version_id: d.id,
-                binding: name,
-                bucket_id: binding.bucket_id,
-                config_epoch: epoch,
-                validation: validating,
-              },
-            }),
-            transport: validating
-              ? ctx.exports.StorageDisabled({ props: {} })
-              : env[target.binding],
           };
+          loaded.modules["__krun_cache_entry__.mjs"] = {
+            js: `import './__krun_cache__/prelude.js'; export {default} from ${JSON.stringify("./" + mainModule)}; export * from ${JSON.stringify("./" + mainModule)};`,
+          };
+          mainModule = "__krun_cache_entry__.mjs";
         }
-        const reserved = [
-          "__krun_r2_entry__.mjs",
-          "__krun_r2__/binding.js",
-          "__krun_r2__/metadata.js",
-          "__krun_r2__/xml.js",
-          "__krun_r2__/prelude.js",
-        ];
-        if (reserved.some((name) => Object.hasOwn(loaded.modules, name))) {
-          throw new Error("Reserved storage module name");
-        }
-        loaded.modules["__krun_r2__/binding.js"] = { js: env.R2_BINDING_SOURCE };
-        loaded.modules["__krun_r2__/metadata.js"] = { js: env.R2_METADATA_SOURCE };
-        loaded.modules["__krun_r2__/xml.js"] = { js: env.R2_XML_SOURCE };
-        loaded.modules["__krun_r2__/prelude.js"] = {
-          js: `import {env} from 'cloudflare:workers';
+        if (Object.keys(d.r2_buckets || {}).length) {
+          const targets = JSON.parse(env.OBJECT_STORES || "{}");
+          for (const [name, binding] of Object.entries(d.r2_buckets)) {
+            if (
+              !bindingName.test(name) ||
+              name.startsWith("KRUN_") ||
+              reservedBindings.has(name) ||
+              magicBindings.has(name) ||
+              Object.hasOwn(childEnv, name) ||
+              !ctx?.exports?.VersionStorage
+            ) {
+              throw new Error("Invalid R2 binding");
+            }
+            const target = targets[binding.store_id];
+            if (!validating && (!target || !env[target.binding])) {
+              throw new Error("R2 storage transport is unavailable");
+            }
+            childEnv[name] = {
+              signer: ctx.exports.VersionStorage({
+                props: {
+                  version_id: d.id,
+                  binding: name,
+                  bucket_id: binding.bucket_id,
+                  config_epoch: epoch,
+                  validation: validating,
+                },
+              }),
+              transport: validating
+                ? ctx.exports.StorageDisabled({ props: {} })
+                : env[target.binding],
+            };
+          }
+          const reserved = [
+            "__krun_r2_entry__.mjs",
+            "__krun_r2__/binding.js",
+            "__krun_r2__/metadata.js",
+            "__krun_r2__/xml.js",
+            "__krun_r2__/prelude.js",
+          ];
+          if (reserved.some((name) => Object.hasOwn(loaded.modules, name))) {
+            throw new Error("Reserved storage module name");
+          }
+          loaded.modules["__krun_r2__/binding.js"] = { js: env.R2_BINDING_SOURCE };
+          loaded.modules["__krun_r2__/metadata.js"] = { js: env.R2_METADATA_SOURCE };
+          loaded.modules["__krun_r2__/xml.js"] = { js: env.R2_XML_SOURCE };
+          loaded.modules["__krun_r2__/prelude.js"] = {
+            js: `import {env} from 'cloudflare:workers';
 import {createR2Bucket,createStorageSigner} from './binding.js';
 for(const name of ${JSON.stringify(Object.keys(d.r2_buckets))}) {
  const capability=env[name];
  Object.defineProperty(env,name,{value:createR2Bucket(createStorageSigner(capability.signer),capability.transport,{legacyListInclude:${JSON.stringify(manifest.compatibility_date < "2022-08-04" && !manifest.compatibility_flags.includes("r2_list_honor_include"))}}),enumerable:true});
 }`,
-        };
-        loaded.modules["__krun_r2_entry__.mjs"] = {
-          js: `import './__krun_r2__/prelude.js'; export {default} from ${JSON.stringify("./" + mainModule)}; export * from ${JSON.stringify("./" + mainModule)};`,
-        };
-        mainModule = "__krun_r2_entry__.mjs";
-      }
-
-      const hyperdrive = Object.keys(d.hyperdrive_bindings || {});
-      if (hyperdrive.length) {
-        if (!validating && !env.HYPERDRIVE_DIRECT_EGRESS) {
-          throw new Error("Hyperdrive egress unavailable");
+          };
+          loaded.modules["__krun_r2_entry__.mjs"] = {
+            js: `import './__krun_r2__/prelude.js'; export {default} from ${JSON.stringify("./" + mainModule)}; export * from ${JSON.stringify("./" + mainModule)};`,
+          };
+          mainModule = "__krun_r2_entry__.mjs";
         }
-        const connectionStrings = validating
-          ? {}
-          : await platform(env, "/versions/" + encodeURIComponent(d.id) + "/hyperdrive-direct");
-        for (const name of hyperdrive) {
+
+        const hyperdrive = Object.keys(d.hyperdrive_bindings || {});
+        if (hyperdrive.length) {
+          if (!validating && !env.HYPERDRIVE_DIRECT_EGRESS) {
+            throw new Error("Hyperdrive egress unavailable");
+          }
+          const connectionStrings = validating
+            ? {}
+            : await platform(env, "/versions/" + encodeURIComponent(d.id) + "/hyperdrive-direct");
+          for (const name of hyperdrive) {
+            if (
+              !bindingName.test(name) ||
+              name.startsWith("KRUN_") ||
+              reservedBindings.has(name) ||
+              magicBindings.has(name) ||
+              Object.hasOwn(childEnv, name)
+            ) {
+              throw new Error("Hyperdrive binding name conflicts with environment");
+            }
+            const connectionString = validating
+              ? "postgresql://krun:validation@invalid.example:5432/krun?sslmode=verify-full"
+              : connectionStrings[name];
+            if (
+              typeof connectionString !== "string" ||
+              !connectionString.startsWith("postgresql://")
+            ) {
+              throw new Error("Hyperdrive binding unavailable");
+            }
+            Object.defineProperty(childEnv, name, {
+              value: { connectionString },
+              enumerable: true,
+            });
+          }
+        }
+
+        if (d.version_metadata) {
+          const name = d.version_metadata;
+
           if (
             !bindingName.test(name) ||
             name.startsWith("KRUN_") ||
@@ -1996,87 +2253,59 @@ for(const name of ${JSON.stringify(Object.keys(d.r2_buckets))}) {
             magicBindings.has(name) ||
             Object.hasOwn(childEnv, name)
           ) {
-            throw new Error("Hyperdrive binding name conflicts with environment");
+            throw new Error("version metadata binding name conflicts with environment");
           }
-          const connectionString = validating
-            ? "postgresql://krun:validation@invalid.example:5432/krun?sslmode=verify-full"
-            : connectionStrings[name];
-          if (
-            typeof connectionString !== "string" ||
-            !connectionString.startsWith("postgresql://")
-          ) {
-            throw new Error("Hyperdrive binding unavailable");
-          }
+
           Object.defineProperty(childEnv, name, {
-            value: { connectionString },
+            value: { id: d.id, tag: d.tag || "", timestamp: d.created_at },
             enumerable: true,
+            writable: false,
+            configurable: false,
           });
         }
-      }
 
-      if (d.version_metadata) {
-        const name = d.version_metadata;
+        const assetBinding = manifest.assets?.binding;
 
-        if (
-          !bindingName.test(name) ||
-          name.startsWith("KRUN_") ||
-          reservedBindings.has(name) ||
-          magicBindings.has(name) ||
-          Object.hasOwn(childEnv, name)
-        ) {
-          throw new Error("version metadata binding name conflicts with environment");
+        if (assetBinding) {
+          if (
+            !bindingName.test(assetBinding) ||
+            assetBinding.startsWith("KRUN_") ||
+            reservedBindings.has(assetBinding) ||
+            magicBindings.has(assetBinding) ||
+            Object.hasOwn(childEnv, assetBinding)
+          ) {
+            throw new Error("asset binding name conflicts with environment");
+          }
+
+          if (!ctx?.exports?.VersionAssets) {
+            throw new Error("asset binding factory unavailable");
+          }
+
+          Object.defineProperty(childEnv, assetBinding, {
+            value: ctx.exports.VersionAssets({ props: { version_id: d.id, config_epoch: epoch } }),
+            enumerable: true,
+            writable: false,
+            configurable: false,
+          });
         }
 
-        Object.defineProperty(childEnv, name, {
-          value: { id: d.id, tag: d.tag || "", timestamp: d.created_at },
-          enumerable: true,
-          writable: false,
-          configurable: false,
-        });
-      }
-
-      const assetBinding = manifest.assets?.binding;
-
-      if (assetBinding) {
-        if (
-          !bindingName.test(assetBinding) ||
-          assetBinding.startsWith("KRUN_") ||
-          reservedBindings.has(assetBinding) ||
-          magicBindings.has(assetBinding) ||
-          Object.hasOwn(childEnv, assetBinding)
-        ) {
-          throw new Error("asset binding name conflicts with environment");
-        }
-
-        if (!ctx?.exports?.VersionAssets) {
-          throw new Error("asset binding factory unavailable");
-        }
-
-        Object.defineProperty(childEnv, assetBinding, {
-          value: ctx.exports.VersionAssets({ props: { version_id: d.id, config_epoch: epoch } }),
-          enumerable: true,
-          writable: false,
-          configurable: false,
-        });
-      }
-
-      if (!validating) {
-        requireConfigView(epoch);
-        let suffix = 0;
-        let retirementModule = RETIRE_MODULE;
-        let wrapper = RETIRE_WRAPPER;
-        while (
-          Object.hasOwn(loaded.modules, retirementModule) ||
-          Object.hasOwn(loaded.modules, wrapper)
-        ) {
-          suffix++;
-          retirementModule = `__krun_retirement__${suffix}.mjs`;
-          wrapper = `__krun_serving_entry__${suffix}.mjs`;
-        }
-        const main = JSON.stringify("./" + mainModule);
-        loaded.modules[retirementModule] = { js: retirementSource(entry) };
-        loaded.modules[wrapper] = {
-          js: `
+        if (!validating) {
+          requireConfigView(epoch);
+          let suffix = 0;
+          let retirementModule = RETIRE_MODULE;
+          let wrapper = RETIRE_WRAPPER;
+          while (
+            Object.hasOwn(loaded.modules, retirementModule) ||
+            Object.hasOwn(loaded.modules, wrapper)
+          ) {
+            suffix++;
+            retirementModule = `__krun_retirement__${suffix}.mjs`;
+            wrapper = `__krun_serving_entry__${suffix}.mjs`;
+          }
+          const main = JSON.stringify("./" + mainModule);
+          loaded.modules[retirementModule] = { js: retirementSource(entry) };
+          loaded.modules[wrapper] = {
+            js: `
 import { disableRetirement } from "./${retirementModule}";
 import * as app from ${main};
 if ("test" in app) {
@@ -2086,45 +2315,55 @@ export {${entry.retirementEntrypoint}} from "./${retirementModule}";
 export {default} from ${main};
 export * from ${main};
 `,
-        };
-        mainModule = wrapper;
-      }
+          };
+          mainModule = wrapper;
+        }
 
-      if (entry?.observeCompletion && manifest.compatibility_flags.length) {
-        // Streaming tails require allowExperimental. Validate the requested
-        // flags first through workerd with experimental flags disabled.
-        env.LOADER.load({
+        if (entry?.observeCompletion && manifest.compatibility_flags.length) {
+          // Streaming tails require allowExperimental. Validate the requested
+          // flags first through workerd with experimental flags disabled.
+          env.LOADER.load({
+            compatibilityDate: manifest.compatibility_date,
+            compatibilityFlags: manifest.compatibility_flags,
+            mainModule: "compatibility.js",
+            modules: { "compatibility.js": { js: "export default {};" } },
+            globalOutbound: null,
+          });
+        }
+
+        return {
           compatibilityDate: manifest.compatibility_date,
           compatibilityFlags: manifest.compatibility_flags,
-          mainModule: "compatibility.js",
-          modules: { "compatibility.js": { js: "export default {};" } },
-          globalOutbound: null,
-        });
-      }
-
-      return {
-        compatibilityDate: manifest.compatibility_date,
-        compatibilityFlags: manifest.compatibility_flags,
-        mainModule,
-        modules: loaded.modules,
-        env: childEnv,
-        allowExperimental: entry?.observeCompletion,
-        streamingTails: entry?.observeCompletion
-          ? [ctx.exports.IsolateActivity({ props: { key: entry.key } })]
-          : undefined,
-        globalOutbound: validating
-          ? null
-          : hyperdrive.length
-            ? env.HYPERDRIVE_DIRECT_EGRESS
-            : (env.PUBLIC_EGRESS ?? null),
-      };
-    }),
+          mainModule,
+          modules: loaded.modules,
+          env: childEnv,
+          allowExperimental: entry?.observeCompletion,
+          streamingTails: entry?.observeCompletion
+            ? [ctx.exports.IsolateActivity({ props: { key: entry.key } })]
+            : undefined,
+          globalOutbound: validating
+            ? null
+            : hyperdrive.length
+              ? env.HYPERDRIVE_DIRECT_EGRESS
+              : (env.PUBLIC_EGRESS ?? null),
+        };
+      },
+      loadErrorRef,
+    ),
   );
 }
 
 async function validate(env, ctx, d, artifact, secrets) {
-  const stub = await worker(env, ctx, d, { artifact, validation: { secrets } });
-  await stub.getEntrypoint("KrunValidation").ping();
+  const loadErrorRef = { error: null };
+  try {
+    const stub = await worker(env, ctx, d, { artifact, validation: { secrets }, loadErrorRef });
+    await stub.getEntrypoint("KrunValidation").ping();
+  } catch (error) {
+    if (loadErrorRef.error) {
+      throw classifyRuntimeError(loadErrorRef.error, "bundle_load");
+    }
+    throw classifyRuntimeError(error, "validate");
+  }
 }
 
 async function staticDomainResponse(env, request, prefix, epoch) {
@@ -2529,6 +2768,12 @@ async function serveWorkerRequest(
     const startedAt = performance.now();
     let stub;
     let statusClass = "5xx";
+    const versionContext = {
+      organization_id: d.organization_id,
+      worker_id: d.worker_id,
+      environment: d.environment,
+      version_id: d.id,
+    };
     try {
       stub = await worker(env, ctx, d, { entry, epoch });
       requireConfigView(epoch);
@@ -2538,9 +2783,14 @@ async function serveWorkerRequest(
       return response;
     } catch (error) {
       if (entry.coldCapacityDenied) {
-        throw new ColdLoadCapacityError("workerd cold load capacity unavailable");
+        const capacityError = new ColdLoadCapacityError("workerd cold load capacity unavailable");
+        capacityError.errorContext = versionContext;
+        throw capacityError;
       }
-      throw error;
+      if (entry.sourceFailed && entry.sourceError) {
+        throw classifyRuntimeError(entry.sourceError, "bundle_load", versionContext);
+      }
+      throw classifyRuntimeError(error, "worker_fetch", versionContext);
     } finally {
       recordRequestMetrics(d, statusClass, startedAt);
       request.signal.removeEventListener("abort", finish);
@@ -2651,10 +2901,54 @@ export class Private extends WorkerEntrypoint {
 
       return await serveWorkerRequest(this.env, this.ctx, request, route, epoch);
     } catch (e) {
-      console.error("runtime request failed", e.message);
+      const classified = classifyRuntimeError(e, "runtime");
+      const reqURL = URL.canParse(request.url) ? new URL(request.url) : null;
+      recordRuntimeErrorMetric(classified.errorSource, classified.errorCode);
+      logRuntimeError(
+        classified.errorSource === "user" ? "worker_request_failed" : "runtime_request_failed",
+        classified,
+        {
+          host: reqURL?.hostname,
+          method: request.method,
+          path: reqURL?.pathname,
+        },
+      );
 
-      const response = json({ error: "runtime unavailable" }, 503);
-      if (e instanceof ColdLoadCapacityError) {
+      let response;
+      if (classified.errorSource === "user") {
+        let body;
+        if (classified.errorCode === "WORKER_RESOURCE_LIMIT") {
+          body = {
+            error: "Worker exceeded resource limits",
+            code: classified.errorCode,
+            cf_code: classified.cfCode ?? 1102,
+          };
+        } else if (classified.errorCode === "CANDIDATE_INVALID") {
+          body = {
+            error: "invalid worker bundle",
+            code: classified.errorCode,
+          };
+        } else {
+          body = {
+            error: "Worker threw exception",
+            code: classified.errorCode,
+            cf_code: classified.cfCode ?? 1101,
+          };
+        }
+        response = json(body, classified.httpStatus);
+        if (classified.errorContext?.version_id) {
+          response.headers.set("x-krun-version", classified.errorContext.version_id);
+        }
+        if (this.env.POD_UID) {
+          response.headers.set("x-krun-pod", this.env.POD_UID);
+        }
+      } else {
+        response = json({ error: "runtime unavailable", code: classified.errorCode }, 503);
+      }
+
+      response.headers.set("x-krun-error-source", classified.errorSource);
+      response.headers.set("x-krun-error-code", classified.errorCode);
+      if (classified instanceof ColdLoadCapacityError) {
         response.headers.set(coldRefusalHeader, "1");
       }
       return request.headers.has(versionOverrides) || request.headers.has(verifyAuthorization)
@@ -2826,12 +3120,18 @@ export class Management extends WorkerEntrypoint {
       response.headers.set("x-krun-config-epoch", configEpoch);
       return response;
     } catch (e) {
-      const dependency = String(e.message).startsWith("platform");
-      console.error("runtime management failed", e.message);
+      const classified = classifyRuntimeError(e, path === "/validate" ? "validate" : "management");
+      const dependency = classified.errorSource === "platform";
+      logRuntimeError("runtime_management_failed", classified, {
+        path,
+        method: request.method,
+      });
 
       return json(
         {
           code: dependency ? "DEPENDENCY_UNAVAILABLE" : "CANDIDATE_INVALID",
+          error_source: classified.errorSource,
+          error_code: classified.errorCode,
           error: "runtime validation failed",
         },
         503,

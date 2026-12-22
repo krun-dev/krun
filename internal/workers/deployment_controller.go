@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -194,8 +195,25 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 		}
 		if status != 200 {
 			if result["code"] == "DEPENDENCY_UNAVAILABLE" {
+				slog.Warn(
+					"worker validation dependency unavailable",
+					"worker_id", op.Worker,
+					"version_id", version.ID,
+					"member", candidate.Name,
+					"error_source", result["error_source"],
+					"error_code", result["error_code"],
+				)
 				return note("Candidate dependency unavailable")
 			}
+			slog.Warn(
+				"worker candidate validation failed",
+				"worker_id", op.Worker,
+				"version_id", version.ID,
+				"member", candidate.Name,
+				"code", result["code"],
+				"error_source", result["error_source"],
+				"error_code", result["error_code"],
+			)
 			return fail("Candidate validation failed on member " + candidate.Name)
 		}
 
