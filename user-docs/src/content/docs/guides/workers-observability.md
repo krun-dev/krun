@@ -23,17 +23,23 @@ description: 在 Worker 详情的「可观测」中按环境和时间查看指�
 
 [![⑤ Worker V8 memory by Pod 面板](/docs/screenshots/workers-observability/workers-v8-memory.png)](/docs/screenshots/workers-observability/workers-v8-memory.png)
 
-也可以用 CLI 查询日志或获取看板地址。先按 [CLI 指南](/docs/guides/krun-cli/)安装并登录，或设置 `KRUN_ENDPOINT` 和有 Worker 读取权限的 `KRUN_TOKEN`。用 `krun org list` 查组织 ID，并用 `krun workers list --org ORG_ID` 查 Worker ID。将下面的 ID 替换成查询结果。
+也可以用 CLI 查询日志或获取看板地址。先按 [CLI 指南](/docs/guides/krun-cli/)安装并登录，或设置 `KRUN_ENDPOINT` 和有 Worker 读取权限的 `KRUN_TOKEN`。用 `krun workspace list` 查目标工作空间的 `organization_id` 和 `workspace_id`。先替换下面两个 ID，执行列表命令，再把返回的 Worker ID 填入下一段命令。
 
 ```bash
 ORG_ID='替换为组织 ID'
 WORKSPACE_ID='替换为工作空间 ID'
+krun workers list --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+```
+
+```bash
 WORKER_ID='替换为 Worker ID'
 krun workers log-entries --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" \
   --environment production --minutes 15 --level error --limit 50
 krun workers metrics --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID"
 krun workers logs --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID"
 ```
+
+`metrics` 和 `logs` 返回的 `dashboard_url` 中，`var-organization` 应与 `WORKSPACE_ID` 一致。如果旧书签显示 `No data`，用新返回的链接重新打开。
 
 `log-entries` 返回 JSON。`enabled: true` 时，`entries` 是匹配的日志。用 `--environment` 选择你有读取权限的环境，省略 `--level` 时查询全部级别。
 

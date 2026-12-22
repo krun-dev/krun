@@ -87,9 +87,13 @@ func resourcePath(st *State, org, collection, locator string) string {
 	return shortName + "/" + collection + "/" + locator
 }
 
+func workspaceResourcePath(org, workspace, collection, id string) string {
+	return org + "/workspaces/" + workspace + "/" + collection + "/" + id
+}
+
 func presentResource(st *State, resource Resource) Resource {
 	if resource.Workspace != "" {
-		resource.ResourcePath = resource.Organization + "/workspaces/" + resource.Workspace + "/" + resource.Kind + "s/" + resource.ID
+		resource.ResourcePath = workspaceResourcePath(resource.Organization, resource.Workspace, resource.Kind+"s", resource.ID)
 		return resource
 	}
 	resource.ResourcePath = resourcePath(st, resource.Organization, resource.Kind+"s", resource.Locator)
