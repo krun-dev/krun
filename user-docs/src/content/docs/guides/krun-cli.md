@@ -211,7 +211,7 @@ krun deployments propagation --org TEAM --workspace WORKSPACE_ID --worker WORKER
 krun deployments propagation --org TEAM --workspace WORKSPACE_ID --worker WORKER --env production --wait --timeout 2m
 ```
 
-控制台对应字段与截图见[查看配置传播](./component-workers/#查看配置传播)。
+控制台对应字段与截图见[查看配置传播](/docs/guides/component-workers.html#查看配置传播)。
 
 ## 授权并绑定私有仓库
 
