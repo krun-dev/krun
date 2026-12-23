@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krun-dev/krun/internal/domain"
 )
@@ -186,6 +187,37 @@ func TestPersonalCatalogSeparatesSystemAndMemberAccess(t *testing.T) {
 			}
 			if got := strings.Join(names, ","); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOrganizationListDirectoryMembership(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		// The viewer belongs to org-a directly and to org-b only through SSO.
+		addGrant := func(org, user string, expires time.Time) {
+			st.Organizations[org] = Organization{ID: org, Name: org}
+			st.DirectoryMappings[domain.DirectoryKey("sso", "organization", org)] = domain.DirectoryMapping{
+				Namespace: "sso", Kind: "organization", ExternalID: org, TargetID: org, Active: true, Revision: 1,
+			}
+			st.DirectoryGrants[domain.DirectoryKey("sso", "organization", org, user)] = domain.DirectoryGrant{
+				Namespace: "sso", Kind: "organization", MappingExternalID: org, TargetID: org,
+				UserID: user, Role: "member", Expires: expires,
+			}
+		}
+		now := time.Now()
+		addGrant("org-b", "viewer", now.Add(time.Hour))
+		addGrant("expired", "viewer", now.Add(-time.Hour))
+		addGrant("other", "admin", now.Add(time.Hour))
+	})
+
+	for _, path := range []string{"/api/v1/orgs?view=mine", "/api/v1/orgs"} {
+		t.Run(path, func(t *testing.T) {
+			var response struct{ Items []domain.Organization }
+			mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_viewer", "", http.StatusOK, &response)
+			orgs := response.Items
+			if len(orgs) != 2 || orgs[0].ID != "org-a" || orgs[1].ID != "org-b" {
+				t.Fatalf("got %+v, want only org-a and org-b", orgs)
 			}
 		})
 	}
