@@ -50,11 +50,16 @@ trusted_proxy_cidrs: []
 
 # Krun Access 仅用于 Worker 访客。启用前开启下方 company 身份源，向 IdP 登记
 # https://access.example.org/cdn-cgi/access/callback/corp-oidc，并将认证域独立路由到此服务。
-# signing_key 通过环境变量注入同一份 PEM 编码 RSA 私钥，所有控制面副本保持一致。
+# signing_key 为当前签发用的 RSA 私钥，所有控制面副本应信任同一组公钥。
 access:
   enabled: false
   public_url: https://access.example.org
   signing_key: ${KRUN_ACCESS_SIGNING_KEY:-}
+  # 轮换时先预发布下一把公钥，再切换私钥并保留旧公钥，详见 docs/workers-access.md。
+  # 每项为一把 2048 到 4096 位的 RSA 公钥 PEM（PKIX 或 PKCS#1）。
+  # 默认仅信任 signing_key 对应的公钥，重复的公钥按 kid 合并。
+  # verification_keys:
+  #   - ${KRUN_ACCESS_VERIFICATION_KEY}
   providers:
     - id: corp-oidc
       provider_ref: company

@@ -1790,7 +1790,9 @@ mod tests {
                     "issuer": "https://issuer.test",
                     "worker_id": "worker",
                     "environment": "production",
-                    "policy_version": generation,
+                    // Service-token updates fence old peers without changing
+                    // the policy version or invalidating browser credentials.
+                    "policy_version": 1,
                     "identity_delivery": "headers",
                     "jwks": {"keys": [{
                         "kty": "RSA",

@@ -39,10 +39,3 @@ type AccessServiceToken struct {
 	ExpiresAt  time.Time  `json:"expires_at"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 }
-
-type AccessEvent struct {
-	At            time.Time `json:"at"`
-	Actor         string    `json:"actor"`
-	Action        string    `json:"action"`
-	PolicyVersion int64     `json:"policy_version"`
-}

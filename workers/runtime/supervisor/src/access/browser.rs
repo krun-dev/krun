@@ -1,6 +1,6 @@
 use super::{
     COOKIE, Credential, Outcome, RESERVED, STATE, Snapshot, cookie, credential, managed_path, now,
-    one,
+    require_same_origin,
 };
 use crate::config_agent::Agent;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -220,10 +220,8 @@ pub(super) async fn endpoint(
         ("GET", "login") => start(request, agent, snapshot).await,
         ("GET", "callback") => callback(request, agent, snapshot).await,
         ("GET" | "POST", "logout") => {
-            if request.method == "POST"
-                && one(request, "origin")? != Some(format!("https://{}", snapshot.host).as_str())
-            {
-                return Err(403);
+            if request.method == "POST" {
+                require_same_origin(request)?;
             }
             Ok(Reply::redirect(
                 303,

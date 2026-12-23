@@ -113,23 +113,9 @@ func (s *Store) AccessPolicy(ctx context.Context, worker, env string) (domain.Ac
 	return p, hosts, tx.Commit(ctx)
 }
 
-func (s *Store) AccessAudit(ctx context.Context, worker, env string) ([]domain.AccessEvent, error) {
-	var rows []models.AccessEvent
-	err := s.orm.NewSelect().Model(&rows).
-		Where("worker_id = ? AND env_name = ?", worker, env).
-		Where("aud = (SELECT aud FROM krun_access_policies WHERE worker_id = ? AND env_name = ?)", worker, env).
-		Order("policy_version DESC").Limit(1000).Scan(ctx)
-	out := make([]domain.AccessEvent, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, domain.AccessEvent{At: r.CreatedAt, Actor: r.Actor, Action: r.Action, PolicyVersion: r.PolicyVersion})
-	}
-	return out, err
-}
-
 // Every write takes the same environment lock, including token rotation. Policy,
-// service credentials, audit and runtime invalidation commit together.
+// service credentials and runtime invalidation commit together.
 type AccessChange struct {
-	Actor    string
 	Action   string
 	Settings domain.AccessSettings
 	Token    domain.AccessServiceToken
@@ -199,24 +185,21 @@ func (s *Store) ChangeAccess(ctx context.Context, worker, env string, change Acc
 	default:
 		return domain.Invalid("ACCESS_ACTION_INVALID", "Invalid access action")
 	}
-	if err != nil {
-		return err
-	}
-	p.PolicyVersion++
-	_, err = tx.Exec(ctx, `INSERT INTO krun_access_policies(worker_id,env_name,aud,mode,providers,session_duration,allow_rules,exclude_rules,bypass_paths,
+	// Service token changes refresh the runtime snapshot without invalidating
+	// browser and CLI sessions or conflicting with a pending policy edit.
+	if change.Action != "token.create" && change.Action != "token.revoke" {
+		p.PolicyVersion++
+		_, err = tx.Exec(ctx, `INSERT INTO krun_access_policies(worker_id,env_name,aud,mode,providers,session_duration,allow_rules,exclude_rules,bypass_paths,
  identity_delivery,identity_fields,policy_version,revoked_before_ms,reauth_after_ms)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
  ON CONFLICT(worker_id,env_name) DO UPDATE SET mode=excluded.mode,providers=excluded.providers,
  session_duration=excluded.session_duration,allow_rules=excluded.allow_rules,exclude_rules=excluded.exclude_rules,
  bypass_paths=excluded.bypass_paths,identity_delivery=excluded.identity_delivery,identity_fields=excluded.identity_fields,
  policy_version=excluded.policy_version,revoked_before_ms=excluded.revoked_before_ms,reauth_after_ms=excluded.reauth_after_ms,updated_at=now()`,
-		worker, env, p.Aud, p.Mode, p.Providers, p.SessionDuration,
-		p.Allow, p.Exclude, p.BypassPaths, p.IdentityDelivery, p.IdentityFields,
-		p.PolicyVersion, p.RevokedBeforeMS, p.ReauthAfterMS)
-	if err != nil {
-		return err
+			worker, env, p.Aud, p.Mode, p.Providers, p.SessionDuration,
+			p.Allow, p.Exclude, p.BypassPaths, p.IdentityDelivery, p.IdentityFields,
+			p.PolicyVersion, p.RevokedBeforeMS, p.ReauthAfterMS)
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO krun_access_events(worker_id,env_name,aud,policy_version,actor,action) VALUES($1,$2,$3,$4,$5,$6)`, worker, env, p.Aud, p.PolicyVersion, change.Actor, change.Action)
 	if err != nil {
 		return err
 	}

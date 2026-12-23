@@ -54,7 +54,7 @@ func (s AccessRuntimeStore) project(ctx context.Context, tx pgx.Tx, pool string,
  COALESCE(a.identity_delivery,'none'),COALESCE(a.identity_fields,'{}'),
  COALESCE((SELECT jsonb_agg(jsonb_build_object('client_id',t.client_id,'secret_hash',t.secret_hash,'expires_at',t.expires_at) ORDER BY t.client_id)
  FROM krun_access_service_tokens t WHERE t.worker_id=a.worker_id AND t.env_name=a.env_name
- AND a.mode<>'public' AND t.revoked_at IS NULL),'[]'::jsonb)
+ AND a.mode<>'public' AND t.revoked_at IS NULL AND t.expires_at > now()),'[]'::jsonb)
  FROM krun_worker_environments e
  JOIN unnest($1::text[],$2::text[]) requested(worker_id,env_name) USING(worker_id,env_name)
  LEFT JOIN krun_access_policies a USING(worker_id,env_name)

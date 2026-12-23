@@ -135,7 +135,6 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerAccess("POST", "/revoke", "revoke")
 	registerAccess("POST", "/service-tokens", "token.create")
 	registerAccess("DELETE", "/service-tokens/{client_id}", "token.revoke")
-	registerAccess("GET", "/audit", "audit")
 	registerWorker("GET", "/environments/{environment}/secrets", protect(false, s.workerSecretList))
 	registerWorker("PUT", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretPut))
 	registerWorker("DELETE", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretDelete))

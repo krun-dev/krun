@@ -18,7 +18,6 @@ const initial = {
   exclude: [{ type: "user", provider: "corp", value: "guest" }],
   bypass_paths: [" /healthz ", "", "/webhook/*"],
   service_tokens: [{ client_id: "ci" }],
-  propagation: { state: "pending" },
   aud: "aud",
 };
 
@@ -27,11 +26,18 @@ test("access writes contain only the selected policy and current CAS version", (
   assert.ok(accessDraftValid(initial, draft));
   const payload = accessPayload(draft);
   assert.equal(payload.policy_version, initial.policy_version);
-  for (const key of ["available_providers", "can_manage", "service_tokens", "aud", "propagation"]) {
+  for (const key of ["available_providers", "can_manage", "service_tokens", "aud"]) {
     assert.equal(Object.hasOwn(payload, key), false);
   }
   assert.deepEqual(payload.bypass_paths, ["/healthz", "/webhook/*"]);
   assert.equal(draft.bypass_paths.length, 3);
+});
+
+test("service token changes leave the policy draft and its version intact", () => {
+  const draft = accessDraft(initial);
+  const changed = { ...initial, service_tokens: [{ client_id: "deploy" }] };
+  assert.deepEqual(accessDraft(changed), draft);
+  assert.ok(accessDraftValid(changed, draft));
 });
 
 test("read-only, stale and ambiguous policies cannot be submitted", () => {

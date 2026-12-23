@@ -155,7 +155,7 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	session := securetoken.Random()
-	if err = s.Store.OpenRuntimeSessionWithAccess(initial, pool.ID, hello.PodUID, epoch, session, s.Config.Access.Enabled); err != nil {
+	if err = s.Store.OpenRuntimeSession(initial, pool.ID, hello.PodUID, epoch, session); err != nil {
 		return
 	}
 	rejected := false
@@ -228,7 +228,7 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 		stopWatch = next
 		for key := range known {
 			if !seen[key] {
-				if known[key].Kind == "deployment" || known[key].Kind == "access_policy" {
+				if known[key].Kind == "deployment" {
 					pruneAcks = true
 				}
 				delete(known, key)

@@ -1332,7 +1332,6 @@
   "受影响域名": "Affected domains",
   "复制 {{name}}": "Copy {{name}}",
   "密钥仅展示一次。请立即保存到密钥管理工具。": "This secret is shown once. Save it in a secret manager now.",
-  "导出访问审计": "Export access audit",
   "将环境设为公开？": "Make this environment public?",
   "平台尚未启用 Krun Access，请联系管理员。": "Krun Access is disabled. Contact your administrator.",
   "开发者集成": "Developer integration",
@@ -1350,7 +1349,6 @@
   "每行一条。放行路径跳过登录，不传递身份，业务必须自行校验令牌或签名。": "One path per line. These paths skip sign-in and receive no identity. Your app must verify the token or signature.",
   "添加规则": "Add rule",
   "满足任意一条即可进入。列表为空时，所有访客都将被拒绝。": "Visitors must match at least one rule. An empty list denies all visitors.",
-  "生效中 · 已同步 {{applied}} / {{total}}": "Applying · {{applied}} / {{total}} synced",
   "用于机器和 CI，无需交互登录。令牌持有者可直接访问此环境。": "Machines and CI can access this environment with a service token without signing in.",
   "用户账号": "User account",
   "登录可访问": "Sign-in required",
@@ -1376,7 +1374,5 @@
   "切换后将清除允许规则，所选身份源中未被排除的访客都能访问。": "Switching clears the allow rules. All visitors from selected providers can enter unless excluded.",
   "允许所有已登录访客？": "Allow all signed-in visitors?",
   "保存前请检查身份源与访客规则。": "Check the identity providers and rules before saving.",
-  "同步状态未知": "Sync status unknown",
-  "有节点拒绝策略": "Some nodes rejected the policy",
   "请先在路由与域名中选择 Worker 网络，或运行 krun workers network set。": "Select a network under Routing & domains first, or run krun workers network set."
 }

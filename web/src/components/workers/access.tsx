@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Copy, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import { Copy, RefreshCw, ShieldCheck } from "lucide-react";
 import { api, APIError } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
-import { nextWorkerPollDelay } from "@/lib/worker-polling";
 import {
   accessDraft,
   accessDraftValid,
@@ -59,21 +58,6 @@ function CopyValue({
         <Copy />
       </Button>
     </div>
-  );
-}
-
-function AccessStatus({ view }: { view: AccessView }) {
-  const p = view.propagation;
-  if (!p) return null;
-  if (p.state === "unknown" || !p.total)
-    return <Badge variant="outline">{t("同步状态未知")}</Badge>;
-  if (p.rejected) return <Badge variant="destructive">{t("有节点拒绝策略")}</Badge>;
-  return (
-    <Badge variant={p.state === "current" ? "secondary" : "outline"}>
-      {p.state === "current"
-        ? t("已生效")
-        : t("生效中 · 已同步 {{applied}} / {{total}}", { applied: p.applied, total: p.total })}
-    </Badge>
   );
 }
 
@@ -292,39 +276,6 @@ export function AccessPanel({ path, environment, notify }: Props) {
     return () => controller.abort();
   }, [path, refresh]);
 
-  useEffect(() => {
-    if (!view?.enabled || !view.propagation || view.propagation.state === "current" || busy) return;
-    const controller = new AbortController();
-    let failures = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const result = await api<AccessView>(path, "GET", undefined, controller.signal);
-        if (controller.signal.aborted) return;
-        setView(result);
-        failures = 0;
-        if (result.propagation?.state === "current") return;
-      } catch (e) {
-        if (controller.signal.aborted) return;
-        if (e instanceof APIError && [401, 403, 404].includes(e.status)) {
-          setView(undefined);
-          setError(errorMessage(e));
-          return;
-        }
-        failures++;
-      }
-      timer = setTimeout(
-        poll,
-        nextWorkerPollDelay(view?.propagation?.state === "pending", failures),
-      );
-    }
-    timer = setTimeout(poll, nextWorkerPollDelay(view.propagation.state === "pending", 0));
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [path, busy, view?.enabled, view?.propagation?.state]);
-
   function reload() {
     setView(undefined);
     setDraft(undefined);
@@ -366,17 +317,6 @@ export function AccessPanel({ path, environment, notify }: Props) {
     setName("");
     setSecret(created);
     reload();
-  }
-  async function exportAudit() {
-    const events = await api(path + "/audit");
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(events, null, 2)], { type: "application/json" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "krun-access-audit.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const secretDialog = (
     <Dialog
@@ -432,8 +372,7 @@ export function AccessPanel({ path, environment, notify }: Props) {
         {t("平台尚未启用 Krun Access，请联系管理员。")}
       </p>
     );
-  const stale = draft.policy_version !== view.policy_version;
-  const dirty = stale || JSON.stringify(draft) !== JSON.stringify(accessDraft(view));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(accessDraft(view));
   const blocked = busy || dirty;
   function save() {
     if (!draft || !view) return;
@@ -465,28 +404,16 @@ export function AccessPanel({ path, environment, notify }: Props) {
             {t("访问控制")} · {environment}
           </h3>
           <Badge variant="outline">v{view.policy_version}</Badge>
-          <AccessStatus view={view} />
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={reload}
-          >
-            <RefreshCw />
-            {t("加载最新配置")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void run(exportAudit)}
-          >
-            <Download />
-            {t("导出访问审计")}
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={reload}
+        >
+          <RefreshCw />
+          {t("加载最新配置")}
+        </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="text-muted-foreground">{t("受影响域名")}</span>
@@ -532,12 +459,12 @@ export function AccessPanel({ path, environment, notify }: Props) {
           </div>
         </details>
       )}
-      {(error || stale) && (
+      {error && (
         <p
           role="alert"
           className="text-destructive"
         >
-          {error || t("策略已变化。请先记录草稿，再加载最新配置。")}
+          {error}
         </p>
       )}
       {view.can_manage && (

@@ -176,7 +176,7 @@ npx playwright install chromium
 bash tests/ui/run-worker-access.sh
 ```
 
-浏览器用例会建立独立 schema，启动同源控制台并用真实 CLI 管理环境策略、Service Token 和审计记录。预期 Playwright 输出 `1 passed`。测试不依赖公司身份源。
+浏览器用例会建立独立 schema，启动同源控制台并用真实 CLI 管理环境策略和 Service Token。预期 Playwright 输出 `1 passed`。测试不依赖公司身份源。
 
 Docker Desktop 或 OrbStack 需支持容器通过 `host.docker.internal` 访问宿主机。使用当前目录的 Runtime 镜像联调 Go、Rust 和 workerd。测试替代 Kubernetes 节点发现和上游 OIDC 服务，实际完成浏览器回跳、PKCE、入口凭据验证、业务断言签发及机器凭据撤销。
 

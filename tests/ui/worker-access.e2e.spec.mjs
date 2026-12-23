@@ -1,6 +1,6 @@
 import { test, expect, request as playwrightRequest } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const runFile = promisify(execFile);
@@ -12,7 +12,7 @@ test.skip(
   "Use tests/ui/run-worker-access.sh for the isolated Access fixture",
 );
 test.use({ actionTimeout: 10_000 });
-test("Access manages visitor rules, service tokens and audit on the selected environment", async ({
+test("Access manages visitor rules, service tokens and sessions on the selected environment", async ({
   page,
   context,
   baseURL,
@@ -34,7 +34,7 @@ test("Access manages visitor rules, service tokens and audit on the selected env
     expect(response.ok(), method + " " + path + ": " + response.status()).toBe(true);
     return response.json();
   }
-  const run = randomUUID().slice(0, 8);
+  const run = process.env.KRUN_ACCESS_SCREENSHOT ? "demo" : randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "Access " + run });
   const organization = "/api/v1/orgs/" + org.id;
   const { workspace_id: account } = await api(organization + "/workspaces", "POST", {
@@ -93,7 +93,7 @@ test("Access manages visitor rules, service tokens and audit on the selected env
   await expect(panel.getByText("验签配置", { exact: true })).toBeVisible();
 
   if (process.env.KRUN_ACCESS_SCREENSHOT) {
-    await page.setViewportSize({ width: 1320, height: 1320 });
+    await page.setViewportSize({ width: 1420, height: 1410 });
     await tab.evaluate((tab) => {
       tab.scrollIntoView({ block: "start", behavior: "instant" });
       window.scrollBy({ top: -15, behavior: "instant" });
@@ -116,7 +116,7 @@ test("Access manages visitor rules, service tokens and audit on the selected env
           "position:fixed;z-index:1000;display:grid;place-items:center;border-radius:50%;width:24px;height:24px;font:bold 15px sans-serif;color:white;background:#175cd3;box-shadow:0 0 0 2px white;pointer-events:none;top:" +
           (box.top + 4) +
           "px;left:" +
-          (box.left - 24) +
+          (box.left - 28) +
           "px";
         if (number === 1) {
           marker.style.top = box.bottom + 2 + "px";
@@ -147,24 +147,20 @@ test("Access manages visitor rules, service tokens and audit on the selected env
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
   const updated = await api(path);
+  expect(updated.policy_version).toBe(stored.policy_version);
   expect(updated.service_tokens.length).toBe(1);
   expect(JSON.stringify(updated).includes(secret)).toBe(false);
   await panel.getByRole("button", { name: "撤销服务令牌" }).click();
   await dialog.getByRole("button", { name: "确认", exact: true }).click();
   await expect.poll(async () => !!(await api(path)).service_tokens[0].revoked_at).toBe(true);
+  expect((await api(path)).policy_version).toBe(stored.policy_version);
+  await expect(panel.getByText("v" + stored.policy_version, { exact: true })).toBeVisible();
   for (const label of ["刷新访问凭据", "强制重新认证"]) {
     await panel.getByRole("button", { name: label }).click();
     await dialog.getByRole("button", { name: "确认", exact: true }).click();
     await expect(dialog).not.toBeVisible();
     await expect(panel.getByRole("button", { name: label })).toBeEnabled();
   }
-  const download = page.waitForEvent("download");
-  await panel.getByRole("button", { name: "导出访问审计" }).click();
-  const raw = await readFile(await (await download).path(), "utf8");
-  expect(raw.includes(secret)).toBe(false);
-  expect(JSON.parse(raw).items.map((e) => e.action)).toEqual(
-    expect.arrayContaining(["update", "token.create", "token.revoke", "revoke", "reauthenticate"]),
-  );
   await allow.getByRole("textbox").last().fill("new-group");
   await api(path + "/revoke", "POST", { mode: "revoke" });
   await save.click();
@@ -259,12 +255,14 @@ test("Access manages visitor rules, service tokens and audit on the selected env
   expect(next.exclude).toEqual(initial.exclude);
   const machine = await cli("service-tokens", "create", "--name", "test", "--ttl", "2h");
   expect(!!machine.client_secret).toBe(true);
+  expect((await cli("get")).policy_version).toBe(next.policy_version);
   const list = await cli("service-tokens", "list");
   expect(list.items.some((t) => t.client_id === machine.client_id)).toBe(true);
   expect(JSON.stringify(list).includes(machine.client_secret)).toBe(false);
-  await cli("service-tokens", "revoke", "--client-id", machine.client_id);
-  await cli("revoke", "--reauthenticate");
-  const audit = await cli("audit");
-  expect(audit.items[0].action).toBe("reauthenticate");
+  const revoked = await cli("service-tokens", "revoke", "--client-id", machine.client_id);
+  expect(revoked.policy_version).toBe(next.policy_version);
+  const reauthenticated = await cli("revoke", "--reauthenticate");
+  expect(reauthenticated.policy_version).toBe(next.policy_version + 1);
+  expect(reauthenticated.reauth_after_ms).toBeGreaterThan(next.reauth_after_ms ?? 0);
   expect(errors).toEqual([]);
 });

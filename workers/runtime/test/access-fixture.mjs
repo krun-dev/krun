@@ -30,13 +30,7 @@ export function accessFixture(descriptor) {
     jwks: {
       keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }],
     },
-    service_tokens: [
-      {
-        client_id: "ci",
-        secret_hash: createHash("sha256").update(secret).digest("hex"),
-        expires_at: new Date(exp * 1000).toISOString(),
-      },
-    ],
+    service_tokens: [],
     bypass_paths: ["/healthz", "/webhook/*", "/cdn-cgi/*"],
   };
   const jwt = (claims = {}, typ = "krun-access-session+jwt") => {
@@ -129,6 +123,27 @@ export function accessFixture(descriptor) {
     const denied = await get(app);
     assert.equal(denied.status, 401);
     assert.equal(denied.headers.get("cache-control"), "no-store");
+    // The same route can receive requests on multiple public HTTPS ports.
+    for (const [host, origin, allowed] of [
+      ["fixture.test:8443", "https://fixture.test:8443", true],
+      ["fixture.test:8443", "https://fixture.test", false],
+      ["fixture.test", "https://fixture.test:8443", false],
+      ["fixture.test:443", "https://fixture.test", true],
+    ]) {
+      const logout = await request(prefix + "logout", {
+        method: "POST",
+        headers: { host, origin },
+      });
+      assert.equal(logout.status, allowed ? 303 : 403);
+      // Same-origin upgrades proceed to credential validation.
+      const upgrade = await get("/websocket", {
+        host,
+        origin,
+        connection: "Upgrade",
+        upgrade: "websocket",
+      });
+      assert.equal(upgrade.status, allowed ? 401 : 403);
+    }
     const redirect = await get(app + "?q=1", { accept: "text/html" });
     assert.equal(redirect.status, 302);
     const start = await get(redirect.headers.get("location"));
@@ -183,11 +198,30 @@ export function accessFixture(descriptor) {
     );
     const profile = await request(prefix + "get-identity", authenticated);
     assert.deepEqual(await profile.json(), { sub: "u1", groups: ["engineering"] });
+    // Only update the service-token list. Keep the original browser cookie
+    // and policy version across both generation changes.
+    assert.equal((await get(app, service)).status, 401);
+    policy.service_tokens.push({
+      client_id: "ci",
+      secret_hash: createHash("sha256").update(secret).digest("hex"),
+      expires_at: new Date(exp * 1000).toISOString(),
+    });
+    await updateAccess();
     const machine = await (await get(app, service)).json();
     assert.equal(machine["x-krun-access-sub"], "service:ci");
     assert.equal(machine["cf-access-client-secret"], undefined);
     assert.equal(machine["cf-access-client-id"], undefined);
-    assert.equal(assertions, 2);
+    assert.equal((await get(app, service)).status, 200);
+    assert.equal(assertions, 2, "second machine request should hit the assertion cache");
+    assert.equal((await get(app, { ...service, "cf-access-client-secret": "bad" })).status, 401);
+    assert.equal((await (await get(app, browser)).json())["x-krun-access-sub"], "u1");
+    const beforeRevoke = assertions;
+    policy.service_tokens = [];
+    await updateAccess();
+    assert.equal((await get(app, service)).status, 401);
+    assert.equal(assertions, beforeRevoke, "revoked credential must be rejected locally");
+    assert.equal((await (await get(app, browser)).json())["x-krun-access-sub"], "u1");
+    const beforeConcurrent = assertions;
     // The Worker explicitly marks this response as publicly cacheable. No
     // request has an app cookie or Authorization to force the private path.
     const readUser = async (token, expected) => {
@@ -205,8 +239,11 @@ export function accessFixture(descriptor) {
       readUser(secondSession, "u2"),
       readUser(session, "u1"),
     ]);
-    assert.equal(assertions, 3, "concurrent misses must share one assertion request");
-    assert.equal((await get(app, { ...service, "cf-access-client-secret": "bad" })).status, 401);
+    assert.equal(
+      assertions,
+      beforeConcurrent + 1,
+      "concurrent misses must share one assertion request",
+    );
     for (const claims of [
       { aud: ["other"] },
       { aud: [aud, "other"] },
@@ -271,7 +308,6 @@ export function accessFixture(descriptor) {
       policy.mode = mode === "public" ? "public" : "restricted";
       policy.identity_delivery = mode === "public" ? "none" : mode;
       policy.identity_fields = ["user_id"];
-      policy.service_tokens = [];
       policy.bypass_paths = [];
       await updateAccess();
       session = jwt();
@@ -299,7 +335,7 @@ export function accessFixture(descriptor) {
         assert.equal(assertions, before, "hot requests must not fetch assertions");
       }
     }
-    assert.equal(assertions, 4);
+    assert.equal(assertions, beforeConcurrent + 2);
     console.log("KRUN ACCESS HOT POLICY ACK, REVOCATION AND DELIVERY TRANSITIONS PASSED");
     if (benchmark) console.table(timings);
   }

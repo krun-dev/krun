@@ -37,6 +37,9 @@ func TestWorkerAccessManagement(t *testing.T) {
 		if res.Code != status || !strings.Contains(res.Header().Get("Cache-Control"), "no-store") {
 			t.Fatalf("%s %s: %d %s", method, suffix, res.Code, res.Body.String())
 		}
+		if strings.Contains(res.Body.String(), `"propagation"`) {
+			t.Fatal("Access response includes propagation state")
+		}
 		return res.Body.String()
 	}
 	if !strings.Contains(call("GET", "", "", 200), `"enabled":false`) {
@@ -68,7 +71,7 @@ func TestWorkerAccessManagement(t *testing.T) {
 		t.Fatal("creation failed", err)
 	}
 	p, _, err := store.AccessPolicy(t.Context(), "svc-a", "production")
-	if err != nil || len(p.ServiceTokens) != 1 || p.ServiceTokens[0].SecretHash != securetoken.Digest(token.Secret) {
+	if err != nil || p.PolicyVersion != 2 || len(p.ServiceTokens) != 1 || p.ServiceTokens[0].SecretHash != securetoken.Digest(token.Secret) {
 		t.Fatal("incorrect stored service token", err)
 	}
 	for _, body := range []string{
@@ -76,7 +79,6 @@ func TestWorkerAccessManagement(t *testing.T) {
 		call("DELETE", "/service-tokens/"+token.ID, "", 200),
 		call("POST", "/revoke", `{"mode":"revoke"}`, 200),
 		call("POST", "/revoke", `{"mode":"reauthenticate"}`, 200),
-		call("GET", "/audit", "", 200),
 	} {
 		if strings.Contains(body, token.Secret) || strings.Contains(body, "secret_hash") || strings.Contains(body, securetoken.Digest(token.Secret)) {
 			t.Fatal("leaked credential")
@@ -84,12 +86,8 @@ func TestWorkerAccessManagement(t *testing.T) {
 	}
 	call("DELETE", "/service-tokens/"+token.ID, "", 404)
 	p, _, err = store.AccessPolicy(t.Context(), "svc-a", "production")
-	if err != nil || p.RevokedBeforeMS == 0 || p.ReauthAfterMS == 0 || p.PolicyVersion != 6 || p.ServiceTokens[0].RevokedAt == nil {
+	if err != nil || p.RevokedBeforeMS == 0 || p.ReauthAfterMS == 0 || p.PolicyVersion != 4 || p.ServiceTokens[0].RevokedAt == nil {
 		t.Fatal("revocation/version mismatch", err)
-	}
-	events, err := store.AccessAudit(t.Context(), "svc-a", "production")
-	if err != nil || len(events) != 5 || events[0].Action != "reauthenticate" {
-		t.Fatal(events, err)
 	}
 	if other, _, err := store.AccessPolicy(t.Context(), "svc-a", "fix-demo"); err != nil || other.PolicyVersion != 1 || other.Mode != "public" {
 		t.Fatal("environment leaked", err)
@@ -183,22 +181,21 @@ func TestAccessWatchAndRevocation(t *testing.T) {
 	welcome := read()
 	write(configstream.Frame{Type: "resolve", Epoch: welcome.Epoch, RequestID: 1, Refs: []domain.ResourceRef{{Kind: "route", ID: "default/" + host}}})
 	const id = "site-000002"
-	status := func() domain.RuntimePropagation {
-		t.Helper()
-		out, err := store.AccessPropagation(ctx, "default", id, "production", []string{"pod-resource"}, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
+	if _, err := postgresTestPool(store).Exec(ctx, `INSERT INTO krun_access_service_tokens
+		(worker_id,env_name,client_id,name,secret_hash,expires_at)
+		VALUES('site-000002','production','expired-build','old','expired-hash',now()-interval '1 day')`); err != nil {
+		t.Fatal(err)
 	}
-	for i, op := range []string{"", "update", "reauthenticate", "token.create", "token.revoke"} {
+	var previous domain.ResourceRef
+	for i, step := range []struct {
+		action  string
+		version int
+	}{{"", 1}, {"update", 2}, {"reauthenticate", 3}, {"token.create", 3}, {"token.revoke", 3}} {
+		op := step.action
 		if i > 0 {
 			change := storage.AccessChange{Action: op, Settings: accessSettingsFixture(), Token: domain.AccessServiceToken{ClientID: "build", SecretHash: securetoken.Digest("sample"), ExpiresAt: time.Now().Add(time.Hour)}}
 			if err := store.ChangeAccess(ctx, id, "production", change); err != nil {
 				t.Fatal(err)
-			}
-			if status().State == "current" {
-				t.Fatal("stale ACK accepted", op)
 			}
 			s.runtimeResources().Invalidate(domain.ResourceRef{Kind: "access_policy", ID: id + "/production"})
 		}
@@ -208,27 +205,22 @@ func TestAccessWatchAndRevocation(t *testing.T) {
 			f = read()
 			for _, resource := range f.Resources {
 				if resource.Kind == "access_policy" {
+					if previous.Incarnation == resource.Incarnation && resource.Generation <= previous.Generation {
+						t.Fatalf("%s did not advance the runtime generation", op)
+					}
+					previous = resource.ResourceRef
 					payload = string(resource.Payload)
 				}
 			}
 		}
-		if !strings.Contains(payload, fmt.Sprintf(`"policy_version":%d`, i+1)) || strings.Contains(payload, "private-identity") || strings.Contains(payload, "exclude") || strings.Contains(payload, securetoken.Digest("sample")) != (op == "token.create") {
+		if !strings.Contains(payload, fmt.Sprintf(`"policy_version":%d`, step.version)) ||
+			strings.Contains(payload, "private-identity") || strings.Contains(payload, "exclude") ||
+			strings.Contains(payload, "expired-hash") || strings.Contains(payload, securetoken.Digest("sample")) != (op == "token.create") {
 			t.Fatalf("projection %s: %s", op, payload)
 		}
 		write(configstream.Frame{Type: "ack", Epoch: welcome.Epoch, Refs: f.Refs})
 		if i == 0 {
 			write(configstream.Frame{Type: "ready", Epoch: welcome.Epoch})
-		}
-		deadline := time.Now().Add(7 * time.Second)
-		for {
-			out := status()
-			if out.Applied == 1 && out.State == "current" {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("not applied", op, out)
-			}
-			time.Sleep(30 * time.Millisecond)
 		}
 	}
 }

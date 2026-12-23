@@ -37,6 +37,30 @@ type visitorFixture struct {
 	sso    *http.Cookie
 }
 
+func visitorConfig(t *testing.T, issuer string) config.Config {
+	t.Helper()
+	setExampleCredentials(t)
+	t.Setenv("KRUN_DATABASE_URL", "postgres://fixture/krun_test")
+	cfg, err := config.LoadConfig(filepath.Join("..", "..", "config", "example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	appKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Access = config.AccessConfig{Enabled: true, PublicURL: "https://access.example.org",
+		SigningKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(appKey)})),
+		Providers:  []config.AccessProvider{{ID: "company", ProviderRef: "corp", UserIDClaim: "uid", GroupsClaims: []string{"groups"}, GroupMatch: "path_prefix"}},
+	}
+	cfg.Providers = []config.ProviderConfig{{ID: "corp", Source: "source", Name: "Corporate login", Type: "oidc",
+		Issuer: issuer, ClientID: "visitor", ClientSecret: securetoken.Random()}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 // Use a TLS IdP with discovery, signed ID tokens, remote JWKS and PKCE, without
 // exposing any endpoint or credential outside the local test process.
 func newVisitorFixture(t *testing.T) *visitorFixture {
@@ -81,6 +105,9 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 			authTime := now().Unix()
 			if user == "stale" {
 				authTime -= 3600
+			} else if q.Get("max_age") == "0" {
+				// The upstream clock may be a few seconds behind Krun.
+				authTime -= 5
 			}
 			groups := []string{"/engineering/platform"}
 			for i := range 250 {
@@ -102,25 +129,7 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 		}
 	}))
 	t.Cleanup(idp.Close)
-	setExampleCredentials(t)
-	t.Setenv("KRUN_DATABASE_URL", "postgres://fixture/krun_test")
-	cfg, err := config.LoadConfig(filepath.Join("..", "..", "config", "example.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	appKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Access = config.AccessConfig{Enabled: true, PublicURL: "https://access.example.org",
-		SigningKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(appKey)})),
-		Providers:  []config.AccessProvider{{ID: "company", ProviderRef: "corp", UserIDClaim: "uid", GroupsClaims: []string{"groups"}, GroupMatch: "path_prefix"}},
-	}
-	cfg.Providers = []config.ProviderConfig{{ID: "corp", Source: "source", Name: "Corporate login", Type: "oidc",
-		Issuer: idp.URL, ClientID: "visitor", ClientSecret: securetoken.Random()}}
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	cfg := visitorConfig(t, idp.URL)
 	cfg.Workers = workers
 	provider, err := identity.New(t.Context(), cfg, cfg.Providers[0], idp.Client())
 	if err != nil {
@@ -138,7 +147,7 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = store.ChangeAccess(t.Context(), "site-000002", "production", storage.AccessChange{Actor: "admin", Action: "update", Settings: settings})
+	err = store.ChangeAccess(t.Context(), "site-000002", "production", storage.AccessChange{Action: "update", Settings: settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +344,6 @@ func TestAccessBrowserAndCLI(t *testing.T) {
 
 func (v *visitorFixture) change(change storage.AccessChange) {
 	v.t.Helper()
-	change.Actor = "admin"
 	if err := v.server.Store.ChangeAccess(v.t.Context(), v.target.WorkerID, v.target.Environment, change); err != nil {
 		v.t.Fatal(err)
 	}
@@ -383,4 +391,102 @@ func TestAccessRecheckOnExchange(t *testing.T) {
 	v.internal("assertion", serviceInput, 200)
 	v.change(storage.AccessChange{Action: "token.revoke", Token: service})
 	v.internal("assertion", serviceInput, 401)
+}
+
+func TestAccessOIDCAuthTime(t *testing.T) {
+	flow := &domain.AccessLoginContext{StartedAtMS: 1000123, Reauth: true}
+	at := time.Unix(1005, 0)
+	for _, tc := range []struct {
+		seconds int64
+		want    bool
+	}{
+		{-1, false},
+		{0, false},
+		{969, false},
+		{970, true},
+		{1000, true},
+		{1035, true},
+		{1036, false},
+	} {
+		if got := validAccessAuthTime(flow, tc.seconds, at); got != tc.want {
+			t.Errorf("forced authentication at %d: got %t, want %t", tc.seconds, got, tc.want)
+		}
+	}
+	flow.Reauth = false
+	if !validAccessAuthTime(flow, 0, at) || !validAccessAuthTime(flow, 100, at) || validAccessAuthTime(flow, 1036, at) {
+		t.Fatal("normal OIDC accepts a missing or earlier auth_time but rejects a future one")
+	}
+}
+
+func TestAccessKeyRotation(t *testing.T) {
+	old := visitorConfig(t, "https://idp.example.org")
+	next := visitorConfig(t, "https://idp.example.org")
+	public := func(c config.Config) string {
+		key, _ := c.Access.SigningMaterial()
+		return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&key.PublicKey)}))
+	}
+	// The entire public key set can be distributed before rolling out the
+	// second private key. The active key appears only once in the JWKS.
+	overlap := []string{public(old), public(next)}
+	for _, cfg := range []*config.Config{&old, &next} {
+		cfg.Access.VerificationKeys = overlap
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var set jose.JSONWebKeySet
+	if !bytes.Equal(old.Access.JWKS(), next.Access.JWKS()) || json.Unmarshal(next.Access.JWKS(), &set) != nil || len(set.Keys) != 2 {
+		t.Fatal("replicas must publish identical JWKS with two distinct public keys")
+	}
+
+	at := time.Now()
+	host := "app.example.org"
+	p := domain.AccessPolicy{
+		Aud: "application",
+		AccessSettings: domain.AccessSettings{
+			Providers: []string{"company"}, Mode: "authenticated", SessionDuration: "1h", PolicyVersion: 1,
+		},
+	}
+	session := domain.AccessSession{
+		ID: "session", Subject: "alice", Sub: "visitor", ProviderID: "company", ExpiresAt: at.Add(time.Hour),
+	}
+	issue := func(signer, verifier config.AccessConfig) string {
+		t.Helper()
+		token, _, err := access.IssueSession(signer, p, session, host, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := access.VerifySession(verifier, p, host, token, at)
+		if err != nil || c.Subject != session.Sub {
+			t.Fatalf("session rejected by other replica: %v", err)
+		}
+		assertion, _, err := access.IssueAssertion(signer, c, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := jwt.ParseSigned(assertion, []jose.SignatureAlgorithm{jose.RS256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, kid := signer.SigningMaterial()
+		if parsed.Headers[0].KeyID != kid || parsed.Claims(set, &c) != nil || c.Type != "app" {
+			t.Fatal("assertion must be signed by the active key and verifiable via shared JWKS")
+		}
+		return token
+	}
+	previous := issue(old.Access, next.Access)
+	current := issue(next.Access, old.Access)
+	next.Access.VerificationKeys = nil
+	if err := next.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(next.Access.JWKS(), &set); err != nil || len(set.Keys) != 1 {
+		t.Fatal("retired public key still present in JWKS")
+	}
+	if _, err := access.VerifySession(next.Access, p, host, previous, at); err == nil {
+		t.Fatal("retired signing key accepted")
+	}
+	if _, err := access.VerifySession(next.Access, p, host, current, at); err != nil {
+		t.Fatal("active session lost after retiring old public key")
+	}
 }

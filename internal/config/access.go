@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ type AccessConfig struct {
 	Enabled                 bool             `json:"enabled"`
 	PublicURL               string           `json:"public_url"`
 	SigningKey              string           `json:"signing_key"`
+	VerificationKeys        []string         `json:"verification_keys,omitempty"`
 	Providers               []AccessProvider `json:"providers"`
 	RuleTypes               []AccessRuleType `json:"rule_types"`
 	MaxRulesPerPolicy       int              `json:"max_rules_per_policy"`
@@ -29,9 +31,10 @@ type AccessConfig struct {
 	AssertionTTL            string           `json:"assertion_ttl"`
 	HandoffTTL              string           `json:"handoff_ttl"`
 
-	key   *rsa.PrivateKey
-	keyID string
-	jwks  []byte
+	key        *rsa.PrivateKey
+	keyID      string
+	publicKeys map[string]*rsa.PublicKey
+	jwks       []byte
 }
 
 type AccessRuleType struct {
@@ -50,6 +53,10 @@ type AccessProvider struct {
 }
 
 func (a AccessConfig) JWKS() []byte { return slices.Clone(a.jwks) }
+
+func (a AccessConfig) VerificationKey(kid string) *rsa.PublicKey {
+	return a.publicKeys[kid]
+}
 
 func (a AccessConfig) SigningMaterial() (*rsa.PrivateKey, string) {
 	return a.key, a.keyID
@@ -115,7 +122,7 @@ func (c *Config) validateAccess() error {
 	if err := a.validateProviders(c.Providers); err != nil {
 		return err
 	}
-	return a.loadKey()
+	return a.loadKeys()
 }
 
 func (c Config) accessRedirectURL() string {
@@ -193,9 +200,42 @@ func (a *AccessConfig) validateProviders(available []ProviderConfig) error {
 	return nil
 }
 
-func (a *AccessConfig) loadKey() error {
-	block, rest := pem.Decode([]byte(a.SigningKey))
-	if block == nil || len(strings.TrimSpace(string(rest))) > 0 {
+func accessPEM(value string) *pem.Block {
+	value = strings.TrimSpace(value)
+	block, rest := pem.Decode([]byte(value))
+	if !strings.HasPrefix(value, "-----BEGIN ") || strings.Count(value, "-----BEGIN ") != 1 || len(rest) != 0 {
+		return nil
+	}
+	return block
+}
+
+func accessPublicKey(value string) *rsa.PublicKey {
+	block := accessPEM(value)
+	if block == nil {
+		return nil
+	}
+	var key *rsa.PublicKey
+	switch block.Type {
+	case "PUBLIC KEY":
+		parsed, _ := x509.ParsePKIXPublicKey(block.Bytes)
+		key, _ = parsed.(*rsa.PublicKey)
+	case "RSA PUBLIC KEY":
+		key, _ = x509.ParsePKCS1PublicKey(block.Bytes)
+	}
+	if key == nil || key.N.BitLen() < 2048 || key.N.BitLen() > 4096 || key.N.Bit(0) == 0 ||
+		key.E < 3 || key.E%2 == 0 || key.E > 1<<31-1 {
+		return nil
+	}
+	return key
+}
+
+func accessKeyID(key *rsa.PublicKey) string {
+	return securetoken.DigestBytes(x509.MarshalPKCS1PublicKey(key))
+}
+
+func (a *AccessConfig) loadKeys() error {
+	block := accessPEM(a.SigningKey)
+	if block == nil {
 		return errors.New("access.signing_key requires one PEM encoded RSA private key")
 	}
 	var key *rsa.PrivateKey
@@ -209,10 +249,26 @@ func (a *AccessConfig) loadKey() error {
 	if key == nil || key.N.BitLen() < 2048 || key.N.BitLen() > 4096 || key.Validate() != nil {
 		return errors.New("access.signing_key requires a valid 2048 to 4096 bit RSA private key")
 	}
-	a.key = key
-	a.keyID = securetoken.DigestBytes(x509.MarshalPKCS1PublicKey(&key.PublicKey))
-	public := jose.JSONWebKey{Key: &key.PublicKey, KeyID: a.keyID, Algorithm: string(jose.RS256), Use: "sig"}
-	var err error
-	a.jwks, err = json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{public}})
-	return err
+	kid := accessKeyID(&key.PublicKey)
+	keys := map[string]*rsa.PublicKey{kid: &key.PublicKey}
+	for i, value := range a.VerificationKeys {
+		public := accessPublicKey(value)
+		if public == nil {
+			return fmt.Errorf("access.verification_keys[%d] requires one PEM encoded 2048 to 4096 bit RSA public key", i)
+		}
+		keys[accessKeyID(public)] = public
+	}
+
+	// Replicas may sign with different keys during rollout. Publish the same
+	// ordered, public-only set regardless of which private key is active.
+	var set jose.JSONWebKeySet
+	for _, id := range slices.Sorted(maps.Keys(keys)) {
+		set.Keys = append(set.Keys, jose.JSONWebKey{Key: keys[id], KeyID: id, Algorithm: string(jose.RS256), Use: "sig"})
+	}
+	jwks, err := json.Marshal(set)
+	if err != nil {
+		return err
+	}
+	a.key, a.keyID, a.publicKeys, a.jwks = key, kid, keys, jwks
+	return nil
 }

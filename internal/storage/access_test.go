@@ -58,42 +58,10 @@ func accessTestStore(t *testing.T) *Store {
 	return s
 }
 
-func TestAccessPropagationRequiresNegotiation(t *testing.T) {
-	ctx := t.Context()
-	s := accessTestStore(t)
-	status := func() domain.RuntimePropagation {
-		t.Helper()
-		p, err := s.AccessPropagation(ctx, "pool", "w", "production", []string{"pod"}, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	initial := status()
-	if err := s.OpenRuntimeSession(ctx, "pool", "pod", initial.Epoch, "old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.TouchRuntimeSession(ctx, "pod", "old", true, true); err != nil {
-		t.Fatal(err)
-	}
-	if p := status(); p.State != "unknown" || p.Unknown != 1 {
-		t.Fatalf("legacy runtime counted as ready: %+v", p)
-	}
-	if err := s.OpenRuntimeSessionWithAccess(ctx, "pool", "pod", initial.Epoch, "new", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.TouchRuntimeSession(ctx, "pod", "new", true, true); err != nil {
-		t.Fatal(err)
-	}
-	if p := status(); p.State != "current" || p.Unsubscribed != 1 || p.Applied != 0 {
-		t.Fatalf("fresh inventory without a local copy: %+v", p)
-	}
-}
-
 func TestAccessRequiresExclusiveHostname(t *testing.T) {
 	ctx := t.Context()
 	s := accessTestStore(t)
-	change := AccessChange{Action: "update", Actor: "admin", Settings: domain.AccessSettings{
+	change := AccessChange{Action: "update", Settings: domain.AccessSettings{
 		PolicyVersion: 1, Mode: "authenticated", Providers: []string{"corp"},
 		SessionDuration: "24h", IdentityDelivery: "headers", IdentityFields: []string{},
 		Allow: []domain.AccessRule{}, Exclude: []domain.AccessRule{}, BypassPaths: []string{},
@@ -144,14 +112,14 @@ func TestAccessTokenRotationAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := AccessChange{Actor: "admin", Action: "token.create", Token: domain.AccessServiceToken{
+	create := AccessChange{Action: "token.create", Token: domain.AccessServiceToken{
 		ClientID: "new", Name: "build", SecretHash: "hash", ExpiresAt: time.Now().Add(time.Hour),
 	}}
 	var problem *domain.APIError
 	if err := s.ChangeAccess(ctx, "w", "production", create); !errors.As(err, &problem) || problem.Code != "ACCESS_TOKEN_LIMIT" {
 		t.Fatalf("active token limit not enforced: %v", err)
 	}
-	revoke := AccessChange{Actor: "admin", Action: "token.revoke", Token: domain.AccessServiceToken{ClientID: "1"}}
+	revoke := AccessChange{Action: "token.revoke", Token: domain.AccessServiceToken{ClientID: "1"}}
 	if err := s.ChangeAccess(ctx, "w", "production", revoke); err != nil {
 		t.Fatal(err)
 	}

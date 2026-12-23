@@ -93,8 +93,8 @@ func (c *Client) accessDev(ctx context.Context, args []string) error {
 		return errors.New("choose a valid target port distinct from the proxy port")
 	}
 	dev.origin = "http://" + listener.Addr().String()
-	dev.aud = securetoken.Digest("krun-access-dev:" + dev.origin)
 	if dev.delivery == "signed_jwt" {
+		dev.aud = securetoken.Digest("krun-access-dev:" + dev.origin)
 		if err := dev.initSigner(); err != nil {
 			return err
 		}
@@ -105,16 +105,20 @@ func (c *Client) accessDev(ctx context.Context, args []string) error {
 	defer cancel()
 	done := make(chan error, 2)
 	go func() { done <- server.Serve(listener) }()
-	fmt.Fprintf(c.Err, "Proxy: %s\nTarget: %s\nDelivery: %s\nIssuer: %s\nAudience: %s\nJWKS: %s\nIdentity: %s\n",
-		dev.origin, target, dev.delivery, dev.origin, dev.aud, dev.origin+devAccessPath+"certs", dev.user)
+	fmt.Fprintf(c.Err, "Proxy: %s\nTarget: %s\nDelivery: %s\n", dev.origin, target, dev.delivery)
+	childEnv := []string{"PORT=" + target.Port()}
+	if dev.signer != nil {
+		jwksURL := dev.origin + devAccessPath + "certs"
+		fmt.Fprintf(c.Err, "Issuer: %s\nAudience: %s\nJWKS: %s\n", dev.origin, dev.aud, jwksURL)
+		childEnv = append(childEnv, "ACCESS_ISSUER="+dev.origin, "ACCESS_AUD="+dev.aud, "ACCESS_JWKS_URL="+jwksURL)
+	}
+	fmt.Fprintf(c.Err, "Identity: %s\n", dev.user)
 	if len(command) > 0 {
 		cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 		cmd.Stdin = c.In
 		cmd.Stdout = c.Out
 		cmd.Stderr = c.Err
-		cmd.Env = append(cmd.Environ(),
-			"ACCESS_ISSUER="+dev.origin, "ACCESS_AUD="+dev.aud, "ACCESS_JWKS_URL="+dev.origin+devAccessPath+"certs",
-			"PORT="+target.Port())
+		cmd.Env = append(cmd.Environ(), childEnv...)
 		cmd.WaitDelay = 2 * time.Second
 		if err := cmd.Start(); err != nil {
 			return err

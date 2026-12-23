@@ -118,6 +118,38 @@ fn one<'a>(request: &'a RequestHeader, name: &str) -> Outcome<Option<&'a str>> {
     Ok(Some(text))
 }
 
+// Routes and session claims are bound to a hostname. Origin checks must also
+// bind the port of this request, which cannot be cached on that route.
+fn https_authority(raw: &str) -> Option<(&str, u16)> {
+    let (host, port) = match raw.split_once(':') {
+        None => (raw, 443),
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => {
+            (host, port.parse::<u16>().ok()?)
+        }
+        _ => return None,
+    };
+    (port != 0
+        && !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')))
+    .then_some((host, port))
+}
+
+fn require_same_origin(request: &RequestHeader) -> Outcome<()> {
+    let (host, port) = one(request, "host")?
+        .and_then(https_authority)
+        .ok_or(400u16)?;
+    let (origin, origin_port) = one(request, "origin")?
+        .and_then(|s| s.strip_prefix("https://"))
+        .and_then(https_authority)
+        .ok_or(403u16)?;
+    if !host.eq_ignore_ascii_case(origin) || port != origin_port {
+        return Err(403);
+    }
+    Ok(())
+}
+
 fn cookie<'a>(request: &'a RequestHeader, name: &str) -> Outcome<Option<&'a str>> {
     let mut result = None;
     for line in request.headers.get_all("cookie") {
@@ -310,10 +342,8 @@ async fn check(
     if policy.mode == "public" || policy.bypass(&normalized) {
         return Ok(None);
     }
-    if request.headers.contains_key("upgrade")
-        && one(request, "origin")? != Some(format!("https://{host}").as_str())
-    {
-        return Err(403);
+    if request.headers.contains_key("upgrade") {
+        require_same_origin(request)?;
     }
     ctx.identity.push((PRIVATE, "1".into()));
     if listener == Listener::Execution {
@@ -411,6 +441,51 @@ fn static_args(host: &str, path: &str) -> Outcome<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_matches_only_the_request_https_authority() {
+        let mut r = RequestHeader::build("GET", b"/", None).unwrap();
+        r.insert_header("host", "site.test:8443").unwrap();
+        r.insert_header("x-forwarded-host", "other.test:8443")
+            .unwrap();
+        r.insert_header("x-forwarded-port", "443").unwrap();
+        assert_eq!(require_same_origin(&r), Err(403));
+        for origin in [
+            "null",
+            "https://site.test",
+            "https://site.test:443",
+            "http://site.test:8443",
+            "https://other.test:8443",
+            "https://site.test:8443/",
+            "https://user@site.test:8443",
+            "https://site.test:8443?x",
+            "https://site.test:8443#x",
+            "https://site.test:+8443",
+        ] {
+            r.insert_header("origin", origin).unwrap();
+            assert_eq!(require_same_origin(&r), Err(403), "{origin}");
+        }
+        r.insert_header("origin", "https://SITE.test:8443").unwrap();
+        assert_eq!(require_same_origin(&r), Ok(()));
+        r.append_header("origin", "https://site.test:8443").unwrap();
+        assert_eq!(require_same_origin(&r), Err(400));
+        r.insert_header("origin", "https://site.test").unwrap();
+        for host in [
+            "site.test:",
+            "site.test:0",
+            "site.test:65536",
+            "site.test:443:443",
+            "site.test:bad",
+        ] {
+            r.insert_header("host", host).unwrap();
+            assert_eq!(require_same_origin(&r), Err(400), "{host}");
+        }
+        r.insert_header("host", "site.test:443").unwrap();
+        assert_eq!(require_same_origin(&r), Ok(()));
+        r.insert_header("host", "site.test").unwrap();
+        r.insert_header("origin", "https://site.test:443").unwrap();
+        assert_eq!(require_same_origin(&r), Ok(()));
+    }
 
     #[test]
     fn bypass_matches_only_normalized_exact_or_descendant_paths() {

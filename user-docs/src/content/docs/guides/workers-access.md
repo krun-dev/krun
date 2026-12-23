@@ -14,16 +14,16 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 3. 选择身份源。在 **允许规则** ③ 点 **添加规则**，选择账号、稳定标识、组、邮箱或邮箱域名，填写对应值。可用类型由管理员配置。图中账号 `alice` 或组 `infra` 命中一条即可。允许列表为空时，指定规则模式会拒绝所有访客。若身份源启用 `path_prefix` 组匹配，`/研发中心` 也包含 `/研发中心/平台部`，请核对授权范围。
 4. 在 **排除规则** ④ 加入账号 `guest`，即使该用户在 `infra` 组也会被拒绝。需避免账号回收影响时，优先使用稳定标识（`subject`，值取 Krun 颁发的 `sub`）。邮箱和邮箱域名要求已验证的邮箱，域名只填完整域名，例如 `example.org`。
 5. **放行路径** 默认留空。每行可以填写精确路径（如 `/healthz`）或以 `/*` 结尾的路径（如 `/webhook/*`）。`/webhook/*` 不覆盖 `/webhook`，如需同时放行请分两行填写。这些规则对当前环境的所有域名生效。放行路径无需登录，也没有身份头，业务必须自行验证回调签名。平台保留 `/cdn-cgi/access/`。
-6. 点 **保存访问策略** ⑤，等待 **已生效**。**同步状态未知** 表示尚未确认所有节点，不能按已完成撤权处理。图中使用尚未发布的测试环境。
-7. 给 CI 调用时，在 **服务令牌** ⑥ 填写名称和有效期，点 **创建服务令牌**。立即把密钥写入密钥管理工具。关闭弹窗后只能撤销并重新创建。服务令牌独立于访客规则，持有者可直接访问此环境。
+6. 点 **保存访问策略** ⑤。看到 **操作成功** 后，核对页首版本和已保存的规则。环境发布后，按下方「验证与排错」步骤检查实际访问结果。
+7. 给 CI 调用时，在 **服务令牌** ⑥ 填写名称和有效期，点 **创建服务令牌**。立即把密钥写入密钥管理工具。关闭弹窗后只能撤销并重新创建。服务令牌独立于访客规则，持有者可直接访问此环境。创建或撤销服务令牌不会改变策略版本，也不会让已登录的访客重新认证。
 
 [![① 访问控制入口，② 访问模式，③ 允许规则，④ 排除规则，⑤ 保存策略，⑥ 服务令牌](/docs/screenshots/workers-access/policy.png)](/docs/screenshots/workers-access/policy.png)
 
-**刷新访问凭据** 会让访客重新检查权限，已有的中心登录仍可复用。**强制重新认证** 会要求该环境的访客回身份源重新登录。两项操作都仅针对当前环境。**导出访问审计** 下载该环境最近最多 1000 条策略、令牌和会话管理事件，包含时间、操作人及版本。
+**刷新访问凭据** 会让访客重新检查权限，已有的中心登录仍可复用。**强制重新认证** 会要求该环境的访客回身份源重新登录。两项操作都仅针对当前环境。
 
 ## 只放行某些路径
 
-如果公司 SSO 保护整个站点，支付回调和存活探针仍可独立放行。在上面的 **放行路径** 输入以下两行，保存后等待生效。
+如果公司 SSO 保护整个站点，支付回调和存活探针仍可独立放行。在 **放行路径** 输入以下两行并保存。
 
 ```text
 /healthz
@@ -68,7 +68,7 @@ krun access dev --target http://127.0.0.1:8787 --user alice --email alice@exampl
 krun access dev --delivery signed_jwt --target http://127.0.0.1:5173 --user alice -- npm run dev
 ```
 
-托管启动会向子进程设置 `PORT`、`ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL`。签名模式使用本次运行的临时密钥。开发身份仅用于本机，不要在生产配置中信任该签发者。默认模式为 `headers`，可改成 `--delivery none`，或单独使用 `--anonymous`、`--denied` 验证 401、403 页面。代理支持 SSE 和 WebSocket。真实 SSO、组声明和跨域登录需要在已发布的测试环境验证。
+托管启动时，代理会给子进程设置 `PORT`。只有 `signed_jwt` 模式会生成临时签名密钥、在终端显示验签参数和 JWKS 地址，并向子进程设置 `ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL`。开发身份仅用于本机，不要在生产配置中信任该签发者。默认模式为 `headers`，可改成 `--delivery none`，或单独使用 `--anonymous`、`--denied` 验证 401、403 页面。代理支持 SSE 和 WebSocket。真实 SSO、组声明和跨域登录需要在已发布的测试环境验证。
 
 ## 用 CLI 管理策略
 
@@ -88,12 +88,12 @@ WORKER_ID='WORKER_ID'
 target=(--org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env production)
 workdir="$(mktemp -d)"
 krun access get "${target[@]}" > "$workdir/current.json"
-jq '{enabled,can_manage,available_providers,available_rule_types,domains,policy_version,propagation}' "$workdir/current.json"
+jq '{enabled,can_manage,available_providers,available_rule_types,domains,policy_version}' "$workdir/current.json"
 ```
 
 ### 无人值守管理
 
-需要自动化管理策略时，由有权委派的工作空间管理员创建下列工作空间 Key。选择器只包含指定 Worker 的生产环境。仅查询策略和导出审计时删除 `worker.access.manage`。不要使用 `*`，工作空间 Key 必须明确列出操作。Key 只用于管理 API，调用业务请使用服务令牌。
+需要自动化管理策略时，由有权委派的工作空间管理员创建下列工作空间 Key。选择器只包含指定 Worker 的生产环境。仅查询策略时删除 `worker.access.manage`。不要使用 `*`，工作空间 Key 必须明确列出操作。Key 只用于管理 API，调用业务请使用服务令牌。
 
 ```bash
 cat > "$workdir/access-key.yaml" <<EOFKEY
@@ -124,8 +124,7 @@ jq '. + {
   bypass_paths:[], identity_delivery:"headers", identity_fields:["user_id","groups"]
 }' "$workdir/current.json" > "$workdir/policy.json"
 krun access set "${target[@]}" --file "$workdir/policy.json"
-krun access get "${target[@]}" | jq '.propagation'
-krun access audit "${target[@]}" > "$workdir/audit.json"
+krun access get "${target[@]}" | jq '{mode,providers,allow,exclude,policy_version}'
 ```
 
 如果只需追加公开路径，使用下列命令保留当前策略中的其他字段和已有放行路径。先核实列出的每个域名都应公开这两个路径。
@@ -137,7 +136,7 @@ jq '.domains' "$workdir/current.json"
 jq '.bypass_paths = ((.bypass_paths + ["/healthz", "/webhook/*"]) | unique)' \
   "$workdir/current.json" > "$workdir/policy.json"
 krun access set "${target[@]}" --file "$workdir/policy.json"
-krun access get "${target[@]}" | jq '{bypass_paths,propagation}'
+krun access get "${target[@]}" | jq '{bypass_paths,policy_version}'
 ```
 
 按需选择下列一项，执行后会影响整个目标环境的访客。
@@ -187,4 +186,4 @@ rm -f "$workdir/service.json" "$workdir/management-key"
 | HTTP 422 `ACCESS_POLICY_INVALID` | 核对开放的规则类型、身份源、规则总数和路径格式。 |
 | 业务域 HTTP 401 或 403 | 401 时重新获取该主机的个人凭据或核对服务令牌是否有效。403 时核对身份源、允许与排除规则。 |
 
-验证时先确认 `propagation.state` 为 `current`，再用未登录浏览器访问受保护页面，确认出现登录流程。用获准账号和被排除账号分别访问，前者应进入业务，后者应看到 403。创建及撤销服务令牌后分别等待同步，确认同一条受保护路径先能访问，再返回 401。自动化工具可读取[本页 Markdown](/docs/guides/workers-access.md.txt)。
+策略保存后，用浏览器隐私窗口访问每个受保护域名，确认出现登录流程。再用获准账号和被排除账号分别访问，前者应进入业务，后者应看到 403。验证服务令牌时，用同一组凭据请求同一条受保护路径，撤销前应能访问，撤销后应返回 401。自动化工具可读取[本页 Markdown](/docs/guides/workers-access.md.txt)。

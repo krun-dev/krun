@@ -15,16 +15,15 @@ import (
 
 type accessPolicyResponse struct {
 	domain.AccessPolicy
-	Enabled            bool                      `json:"enabled"`
-	CanManage          bool                      `json:"can_manage"`
-	Issuer             string                    `json:"issuer"`
-	JWKSURL            string                    `json:"jwks_url"`
-	Domains            []string                  `json:"domains"`
-	AvailableProviders []string                  `json:"available_providers"`
-	AvailableRuleTypes []string                  `json:"available_rule_types"`
-	RuleTypes          []config.AccessRuleType   `json:"rule_types"`
-	MaxRules           int                       `json:"max_rules_per_policy"`
-	Propagation        domain.RuntimePropagation `json:"propagation"`
+	Enabled            bool                    `json:"enabled"`
+	CanManage          bool                    `json:"can_manage"`
+	Issuer             string                  `json:"issuer"`
+	JWKSURL            string                  `json:"jwks_url"`
+	Domains            []string                `json:"domains"`
+	AvailableProviders []string                `json:"available_providers"`
+	AvailableRuleTypes []string                `json:"available_rule_types"`
+	RuleTypes          []config.AccessRuleType `json:"rule_types"`
+	MaxRules           int                     `json:"max_rules_per_policy"`
 }
 
 func (s *Server) workerAccess(action string) endpoint {
@@ -62,18 +61,10 @@ func (s *Server) workerAccess(action string) endpoint {
 				return nil, 0, domain.Conflict("ACCESS_ENVIRONMENT_NOT_READY", "Select a network profile before configuring access")
 			}
 		}
-		if action == "audit" {
-			events, err := s.Store.AccessAudit(r.Context(), target.ID, env)
-			return map[string]any{"items": events}, 200, err
-		}
 		if action != "get" {
 			change, secret, err := s.decodeAccessChange(action, r)
 			if err != nil {
 				return nil, 0, err
-			}
-			change.Actor = p.User.ID
-			if p.Key != nil {
-				change.Actor = p.Key.ID
 			}
 			if err = s.Store.ChangeAccess(r.Context(), target.ID, env, change); err != nil {
 				return nil, 0, err
@@ -160,7 +151,6 @@ func (s *Server) accessResponse(st *State, p Principal, r *http.Request, t Targe
 	for _, provider := range cfg.Providers {
 		out.AvailableProviders = append(out.AvailableProviders, provider.ID)
 	}
-	out.Propagation = s.workerApplication(r).AccessPropagation(r.Context(), st, t)
 	return out, 200, nil
 }
 

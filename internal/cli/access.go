@@ -21,13 +21,12 @@ const accessHelp = `Usage: krun access COMMAND [options]
   token --url https://HOST [--browser=false]  Print a personal application token
 
 Environment administration: [--org ID] [--workspace ID] --worker ID --env NAME
-  get                                      Show policy and propagation
+  get                                      Show the current access policy
   set --file PATH                          Apply a JSON/YAML policy with policy_version
   revoke [--reauthenticate]                Refresh or reauthenticate visitors
   service-tokens list                      Show service tokens without secrets
   service-tokens create --name NAME --ttl 24h   Print the secret once
   service-tokens revoke --client-id ID     Revoke a service token
-  audit                                    Export recent events as JSON
 `
 
 func (c *Client) access(ctx context.Context, args []string, endpoint string) error {
@@ -59,7 +58,7 @@ func (c *Client) access(ctx context.Context, args []string, endpoint string) err
 	var ttl time.Duration
 	var reauth bool
 	switch action {
-	case "get", "audit", "service-tokens list":
+	case "get", "service-tokens list":
 	case "set":
 		f.StringVar(&file, "file", "", "Policy JSON or YAML file with policy_version")
 	case "revoke":
@@ -84,8 +83,6 @@ func (c *Client) access(ctx context.Context, args []string, endpoint string) err
 	switch action {
 	case "get":
 		return c.call(ctx, "GET", path, nil)
-	case "audit":
-		return c.call(ctx, "GET", path+"/audit", nil)
 	case "set":
 		var policy map[string]any
 		if file == "" {
@@ -101,7 +98,7 @@ func (c *Client) access(ctx context.Context, args []string, endpoint string) err
 		for _, key := range []string{
 			"worker_id", "environment", "aud", "revoked_before_ms", "reauth_after_ms", "service_tokens",
 			"enabled", "can_manage", "issuer", "jwks_url", "domains", "available_providers", "available_rule_types",
-			"rule_types", "max_rules_per_policy", "propagation",
+			"rule_types", "max_rules_per_policy",
 		} {
 			delete(policy, key)
 		}

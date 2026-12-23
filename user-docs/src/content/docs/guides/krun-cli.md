@@ -267,7 +267,7 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
 
 ## 配置 Worker
 
-使用 [Krun Access](/docs/guides/workers-access.html) 管理访客规则和服务令牌、导出访问审计，用 `krun access dev` 模拟身份或用 `krun access token` 获取业务域的个人凭据。
+使用 [Krun Access](/docs/guides/workers-access.html) 管理访客规则和服务令牌，用 `krun access dev` 模拟身份或用 `krun access token` 获取业务域的个人凭据。
 
 | 命令 | 用途 |
 | --- | --- |

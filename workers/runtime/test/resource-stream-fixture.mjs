@@ -51,8 +51,8 @@ function decode(raw) {
 }
 const reference = (kind, id, generation = 1) =>
   Buffer.concat([bytes(1, kind), bytes(2, id), bytes(3, "fixture"), number(4, generation)]);
-const resource = (kind, id, payload, dependencies = []) => {
-  const ref = reference(kind, id, kind === "access_policy" ? payload.policy_version : 1);
+const resource = (kind, id, payload, dependencies = [], generation = 1) => {
+  const ref = reference(kind, id, generation);
   return {
     ref,
     wire: Buffer.concat([
@@ -77,6 +77,8 @@ export function resourceStreamFixture(
       headers.push("X-Krun-Access-Protocol: 1");
     });
   }
+  // Resource generations also track changes that preserve browser policy_version.
+  let accessGeneration = 1;
   let updateAccess;
   let online = true;
   server.on("upgrade", (request, socket, head) => {
@@ -107,13 +109,14 @@ export function resourceStreamFixture(
     const pending = new Map();
     updateAccess = () =>
       new Promise((resolve, reject) => {
-        const next = resource("access_policy", accessID, accessPolicy);
+        const next = resource("access_policy", accessID, accessPolicy, [], ++accessGeneration);
         send("snapshot", [bytes(5, next.ref), bytes(6, next.wire)]);
         const deadline = setTimeout(
           () => reject(new Error("Access policy was not acknowledged")),
           5000,
         );
-        pending.set(nonce, () => {
+        pending.set(nonce, (refs) => {
+          assert.deepEqual(refs, [next.ref], "ACK must identify the new Access generation");
           clearTimeout(deadline);
           resolve();
         });
@@ -139,7 +142,7 @@ export function resourceStreamFixture(
       }
       if (type === "ack") {
         const ackNonce = frame.get(13)?.[0];
-        pending.get(ackNonce)?.();
+        pending.get(ackNonce)?.(frame.get(5));
         pending.delete(ackNonce);
         acknowledged();
         applied = true;
@@ -147,9 +150,9 @@ export function resourceStreamFixture(
       assert.notEqual(type, "nack", "native agent rejected resource fixture");
       if (type !== "resolve" && type !== "subscribe") return;
       const resources = new Map();
-      const add = (kind, id, value, deps) =>
-        resources.set(kind + ":" + id, resource(kind, id, value, deps));
-      if (accessPolicy) add("access_policy", accessID, accessPolicy);
+      const add = (kind, id, value, deps, generation) =>
+        resources.set(kind + ":" + id, resource(kind, id, value, deps, generation));
+      if (accessPolicy) add("access_policy", accessID, accessPolicy, [], accessGeneration);
       for (const wire of frame.get(5) || []) {
         const ref = decode(wire);
         const id = ref.get(2)[0].toString();

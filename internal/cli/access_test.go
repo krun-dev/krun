@@ -39,7 +39,6 @@ func TestAccessManagement(t *testing.T) {
 		{"service-tokens list", "GET", "", "", ""},
 		{"service-tokens create --name deploy --ttl 1h", "POST", "/service-tokens", "name", "deploy"},
 		{"service-tokens revoke --client-id svc-test", "DELETE", "/service-tokens/svc-test", "", ""},
-		{"audit", "GET", "/audit", "", ""},
 	} {
 		t.Run(strings.Fields(tc.command)[0], func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +204,22 @@ func TestAccessDevProxy(t *testing.T) {
 			if !strings.HasPrefix(origin, "http://127.0.0.1:") || summary["Identity"] != "alice" {
 				t.Fatal("invalid proxy startup information")
 			}
+			for _, field := range []string{"Issuer", "Audience", "JWKS"} {
+				if _, shown := summary[field]; shown != (mode == "signed_jwt") {
+					t.Fatalf("unexpected %s visibility in mode %s", field, mode)
+				}
+			}
 			client := &http.Client{Timeout: 5 * time.Second}
+			if mode == "headers" || mode == "none" {
+				res, err := client.Get(origin + devAccessPath + "certs")
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusNotFound {
+					t.Fatalf("unexpected JWKS response in mode %s: %d", mode, res.StatusCode)
+				}
+			}
 			request, err := http.NewRequestWithContext(ctx, "GET", origin+"/test", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -308,16 +322,32 @@ func TestAccessDevProxy(t *testing.T) {
 }
 
 func TestAccessDevChild(t *testing.T) {
-	if os.Getenv("KRUN_TEST_ACCESS_CHILD") == "yes" {
-		if os.Getenv("ACCESS_AUD") == "" || os.Getenv("ACCESS_ISSUER") == "" || os.Getenv("ACCESS_JWKS_URL") != os.Getenv("ACCESS_ISSUER")+devAccessPath+"certs" || os.Getenv("PORT") != "8787" {
-			t.Fatal("child did not receive local verification settings")
+	if mode := os.Getenv("KRUN_TEST_ACCESS_CHILD"); mode != "" {
+		if os.Getenv("PORT") != "8787" {
+			t.Fatal("missing target port")
+		}
+		issuer, aud, jwks := os.Getenv("ACCESS_ISSUER"), os.Getenv("ACCESS_AUD"), os.Getenv("ACCESS_JWKS_URL")
+		if mode == "signed_jwt" {
+			if aud == "" || issuer == "" || jwks != issuer+devAccessPath+"certs" {
+				t.Fatal("child did not receive local verification settings")
+			}
+		} else if issuer != "" || aud != "" || jwks != "" {
+			t.Fatal("unsigned mode injected verification settings")
 		}
 		return
 	}
-	t.Setenv("KRUN_TEST_ACCESS_CHILD", "yes")
-	args := []string{"access", "dev", "--port", "0", "--delivery", "signed_jwt", "--", os.Args[0], "-test.run=^TestAccessDevChild$"}
-	if err := Run(t.Context(), args, strings.NewReader(""), io.Discard, io.Discard); err != nil {
-		t.Fatal(err)
+	for _, key := range []string{"ACCESS_ISSUER", "ACCESS_AUD", "ACCESS_JWKS_URL"} {
+		t.Setenv(key, "")
+	}
+	for _, mode := range []string{"headers", "none", "signed_jwt"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("KRUN_TEST_ACCESS_CHILD", mode)
+			args := []string{"access", "dev", "--port", "0", "--delivery", mode, "--", os.Args[0], "-test.run=^TestAccessDevChild$"}
+			var out bytes.Buffer
+			if err := Run(t.Context(), args, strings.NewReader(""), &out, io.Discard); err != nil {
+				t.Fatalf("%v: %s", err, out.String())
+			}
+		})
 	}
 }
 

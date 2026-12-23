@@ -507,13 +507,13 @@ func (s *Store) RecordRuntimeResourceAcks(ctx context.Context, pool, pod, epoch,
 	if len(refs) > 256 || pod == "" || len(pod) > 128 {
 		return domain.Invalid("ACK_INVALID", "Invalid resource ACK")
 	}
-	targets := make([]domain.ResourceRef, 0, len(refs))
+	deployments := make([]domain.ResourceRef, 0, len(refs))
 	for _, ref := range refs {
-		if ref.Kind == "deployment" || ref.Kind == "access_policy" {
-			targets = append(targets, ref)
+		if ref.Kind == "deployment" {
+			deployments = append(deployments, ref)
 		}
 	}
-	refs = targets
+	refs = deployments
 	// Immutable descriptor ACKs are connection-local. Persist only targets
 	// needed by propagation queries, avoiding a ledger row per old Version.
 	if len(refs) == 0 {

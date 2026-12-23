@@ -28,17 +28,9 @@ export type AccessView = AccessPolicy & {
   issuer: string;
   jwks_url: string;
   service_tokens?: ServiceToken[];
-  propagation?: {
-    state: string;
-    total: number;
-    applied: number;
-    lagging: number;
-    unknown: number;
-    rejected: number;
-  };
 };
 
-// Only mutable settings travel back to the server. Never echo tokens or propagation metadata.
+// Only mutable settings travel back to the server. Never echo service tokens or server metadata.
 export function accessDraft(view: AccessView): AccessPolicy {
   return {
     mode: view.mode,

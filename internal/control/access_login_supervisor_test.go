@@ -184,8 +184,14 @@ const config :W.Config = (services=[(name="entry", worker=(
 	if echo["x-krun-access-sub"] != "service:"+service.ClientID || echo["cf-access-client-secret"] != nil || echo["cf-access-jwt-assertion"] == nil {
 		t.Fatal("incorrect machine identity")
 	}
+	browser := map[string]string{"Cookie": "CF_Authorization=" + token}
+	request("/reports", browser, 200)
 	v.change(storage.AccessChange{Action: "token.revoke", Token: service})
 	request("/reports", machine, 401)
+	request("/reports", browser, 200)
+	request("/reports", map[string]string{"cf-access-token": personal}, 200)
+	v.change(storage.AccessChange{Action: "revoke"})
+	request("/reports", browser, 401)
 }
 
 // A loopback origin gives the real CLI a routable name for the test host.

@@ -226,6 +226,14 @@ func (s *Server) accessLogin(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// OIDC auth_time has second precision and comes from the IdP's clock.
+// Only allow skew on the upstream timestamp, never on the local revocation cutoff.
+func validAccessAuthTime(flow *domain.AccessLoginContext, authTime int64, at time.Time) bool {
+	const skewSeconds = 30
+	return authTime >= 0 && authTime <= at.Unix()+skewSeconds &&
+		(!flow.Reauth || authTime > 0 && authTime >= flow.StartedAtMS/1000-skewSeconds)
+}
+
 func (s *Server) accessCallback(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	if len(q["state"]) != 1 || len(q["code"]) != 1 || q.Get("code") == "" || q.Has("error") {
@@ -258,10 +266,7 @@ func (s *Server) accessCallback(w http.ResponseWriter, r *http.Request) error {
 	if provider.Oidc != nil {
 		// A fresh token from another application may represent an old IdP
 		// session. Only max_age=0 plus a current auth_time proves reauthentication.
-		if id.Visitor.AuthTime > at.Unix()+30 || id.Visitor.AuthTime < 0 {
-			return forbidden()
-		}
-		if p.ReauthAfterMS > 0 && (!flow.Reauth || id.Visitor.AuthTime < flow.StartedAtMS/1000) {
+		if p.ReauthAfterMS > 0 && !flow.Reauth || !validAccessAuthTime(flow, id.Visitor.AuthTime, at) {
 			return forbidden()
 		}
 	}

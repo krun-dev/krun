@@ -196,8 +196,7 @@ func IssueSession(c config.AccessConfig, p domain.AccessPolicy, s domain.AccessS
 }
 
 func VerifySession(c config.AccessConfig, p domain.AccessPolicy, host, token string, now time.Time) (Claims, error) {
-	key, kid := c.SigningMaterial()
-	if key == nil || len(token) > 4096 {
+	if len(token) > 4096 {
 		return Claims{}, invalidCredential()
 	}
 	obj, err := jose.ParseSignedCompact(token, []jose.SignatureAlgorithm{jose.RS256})
@@ -205,10 +204,11 @@ func VerifySession(c config.AccessConfig, p domain.AccessPolicy, host, token str
 		return Claims{}, invalidCredential()
 	}
 	header := obj.Signatures[0].Protected
-	if header.KeyID != kid || header.ExtraHeaders["typ"] != SessionType {
+	key := c.VerificationKey(header.KeyID)
+	if key == nil || header.ExtraHeaders["typ"] != SessionType {
 		return Claims{}, invalidCredential()
 	}
-	payload, err := obj.Verify(&key.PublicKey)
+	payload, err := obj.Verify(key)
 	var claims Claims
 	if err != nil || json.Unmarshal(payload, &claims) != nil || claims.Subject == "" || claims.Session == "" ||
 		claims.Issuer != c.PublicURL || claims.Host != host || claims.Version != p.PolicyVersion ||
