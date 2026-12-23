@@ -232,3 +232,55 @@ func TestOrganizationColumnRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected organization update: %+v", st.Organizations)
 	}
 }
+
+func TestCatalogScopesKeepDirectoryAndAdminAccessSeparate(t *testing.T) {
+	store := postgresTestStore(t)
+	ctx := t.Context()
+	_, err := store.pool.Exec(ctx, `
+		INSERT INTO krun_organizations(org_id, name) VALUES ('direct','Direct'), ('sso','SSO'), ('guest','Guest');
+		INSERT INTO krun_workspaces(workspace_id, org_id, name)
+			SELECT 'ws-' || org_id, org_id, name FROM krun_organizations;
+		INSERT INTO krun_members(org_id, user_id) VALUES ('direct','actor');
+		INSERT INTO krun_group_members(group_id, user_id) VALUES ('admins','actor');
+		INSERT INTO krun_assignments(assignment_id, subject_kind, subject_id, role, scope_kind, scope_id)
+			VALUES ('a','group','admins','org_admin','organization','direct'),
+			       ('b','group','admins','org_admin','organization','sso');
+		INSERT INTO krun_directory_grants(namespace, kind, target_id, user_id, role, expires_at)
+			VALUES ('test','organization','sso','actor','member',now() + interval '1 hour'),
+			       ('test','workspace','ws-guest','actor','viewer',now() + interval '1 hour'),
+			       ('test','workspace','ws-sso','actor','viewer',now() - interval '1 hour');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		workspaces bool
+		secondOrg  string
+	}{
+		{"organizations", false, "sso"},
+		{"workspaces", true, "guest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := ReadScope{
+				User: "actor", ActorOnly: true, Summary: true,
+				AllOrganizations: !tc.workspaces, WorkspaceDiscovery: tc.workspaces,
+			}
+			before := store.pool.Stat().AcquireCount()
+			st, err := store.Open(WithReadScope(t.Context(), scope), PartitionIAM)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.pool.Stat().AcquireCount() - before; got != 1 {
+				t.Fatalf("catalog acquired %d connections, want one batch", got)
+			}
+			if len(st.Organizations) != 2 || st.Organizations["direct"].ID == "" || st.Organizations[tc.secondOrg].ID == "" {
+				t.Fatalf("unexpected organizations: %+v", st.Organizations)
+			}
+			if tc.workspaces && (len(st.Workspaces) != 2 || st.Workspaces["ws-direct"].ID == "" || st.Workspaces["ws-guest"].ID == "") {
+				t.Fatalf("unexpected workspaces: %+v", st.Workspaces)
+			}
+		})
+	}
+}
