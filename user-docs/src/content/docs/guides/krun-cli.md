@@ -3,21 +3,23 @@ title: krun CLI 使用指南
 description: 安装 krun CLI，管理身份、工作空间、Worker 配置与对象存储。
 ---
 
+如果只需发布 Worker 和查版本，可以直接使用 [Wrangler 和 Cloudflare CLI](/docs/guides/cloudflare-workers.html)。
+
 krun CLI 用于登录控制台、管理组织与工作空间、构建与发布 Worker 和操作对象存储。先读[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)、[资源 ID 对照](/docs/guides/agent/resource-model.html)、[常用操作](/docs/guides/agent/cli-recipes.html)和[排障](/docs/guides/agent/troubleshooting.html)。使用 Wrangler 时参考[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
 
 ## 安装
 
 Windows AMD64 用户可直接[下载 krun-windows-amd64.exe](/downloads/krun-windows-amd64.exe)，重命名为 `krun.exe` 并放入 PATH 中的目录。
 
-macOS ARM64（Apple 芯片）和 Linux AMD64（x86-64）用户可在装有 curl 和 Python 3 的终端运行以下命令。
+macOS ARM64（Apple 芯片）和 Linux AMD64（x86-64）用户可在装有 curl 和 Python 3 的 Bash 或 zsh 终端运行以下命令。
 
 ```sh
 (
   set -eu
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
-  status=$(curl -q -fsS -o "$installer" -w '%{http_code}' "{{KRUN_ORIGIN}}/install.sh")
-  [ "$status" = 200 ]
+  http_status=$(curl -q -fsS -o "$installer" -w '%{http_code}' "{{KRUN_ORIGIN}}/install.sh")
+  [ "$http_status" = 200 ]
   sh "$installer" "{{KRUN_ORIGIN}}"
 )
 ```
