@@ -61,6 +61,7 @@ KRUN_INTERNAL_DOCS_DIR=../docs-internal npm run docs:dev
 | 池级出网与 PostgreSQL 托管接入 | [Workers 出网](workers-egress.md) |
 | 域名、DNS/TLS 与共享路由 | [域名](workers-domains.md) |
 | 仓库连接与构建 | [仓库](workers-repositories.md) |
+| 访客 SSO、入口保护与上线检查 | [Krun Access](workers-access.md) |
 | Cloudflare Workers API 与 Wrangler | [协议适配](cloudflare-api.md) |
 | Wrangler 构建支持范围 | [构建兼容](workers-build-compatibility.md) |
 | 静态资产与缓存 | [资产](workers-assets.md) |

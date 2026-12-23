@@ -70,12 +70,16 @@ jobs:
       - name: Smoke-test the resource configuration agent, execution pool and version metrics
         run: |
           docker build -t krun-worker-runtime:test workers/runtime
-          docker run --rm --cpus 4 --memory 8g --read-only --tmpfs /tmp:rw,mode=1777 \
-            --mount "type=bind,src=$PWD/workers/runtime/test,dst=/app/test,readonly" \
-            --mount "type=bind,src=$PWD/workers/runtime/node_modules/ws,dst=/app/node_modules/ws,readonly" \
-            -e KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor \
-            -e KRUN_TEST_EXPECT_CPU_METRICS=1 -e KRUN_TEST_EXPECT_MEMORY_METRICS=1 \
-            krun-worker-runtime:test node /app/test/r2-workerd-smoke.mjs
+          runtime_smoke() {
+            docker run --rm --cpus 4 --memory 8g --read-only --tmpfs /tmp:rw,mode=1777 \
+              --mount "type=bind,src=$PWD/workers/runtime/test,dst=/app/test,readonly" \
+              --mount "type=bind,src=$PWD/workers/runtime/node_modules/ws,dst=/app/node_modules/ws,readonly" \
+              -e KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor \
+              -e KRUN_TEST_EXPECT_CPU_METRICS=1 -e KRUN_TEST_EXPECT_MEMORY_METRICS=1 \
+              krun-worker-runtime:test node /app/test/r2-workerd-smoke.mjs "$@"
+          }
+          runtime_smoke
+          runtime_smoke --access
       - run: npm ci --prefix examples/workers-fullstack && npm test --prefix examples/workers-fullstack && npm run build --prefix examples/workers-fullstack
       - run: go vet ./...
       - name: Install Cloudflare CLI for protocol tests

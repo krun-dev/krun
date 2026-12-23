@@ -114,6 +114,20 @@ export default class extends WorkerEntrypoint {
     if (atModuleScope !== this.env.BUCKET || typeof atModuleScope.resumeMultipartUpload !== 'function') {
       throw new Error('binding initialization mismatch');
     }
+    if (new URL(request.url).pathname === '/access-cache') {
+      return Response.json({
+        sub: request.headers.get("x-krun-access-sub"),
+        assertion: request.headers.get("cf-access-jwt-assertion")
+      }, { headers: { "cache-control": "public, max-age=600" } });
+    }
+    if (new URL(request.url).pathname === '/access-benchmark') {
+      return new Response('ok');
+    }
+    if (/^\\/(healthz|webhook|access-fixture)/.test(new URL(request.url).pathname)) {
+      return Response.json(Object.fromEntries(request.headers), {
+        headers: { "set-cookie": "CF_Authorization=overwritten", "cache-control":"public" }
+      });
+    }
     if (new URL(request.url).pathname === '/websocket') {
       const [client, server] = Object.values(new WebSocketPair());
       server.accept();
@@ -527,7 +541,17 @@ const grant = liveGrant
       store_id: "primary",
     }
   : mockGrant;
+const benchmark = process.argv.includes("--access-benchmark");
+const access =
+  benchmark || process.argv.includes("--access")
+    ? (await import("./access-fixture.mjs")).accessFixture(descriptor)
+    : null;
+if (access) assert.ok(supervisor, "--access requires KRUN_TEST_SUPERVISOR");
 const platform = http.createServer((request, response) => {
+  if (access && request.url.startsWith("/api/internal/workers/access/")) {
+    void access.handle(request, response);
+    return;
+  }
   if (request.url.endsWith("/secrets")) {
     secretRequests++;
   }
@@ -640,6 +664,7 @@ if (supervisor) {
       assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), { pod_uid: identity.pod_uid, pool: identity.pool });
     },
+    access?.policy,
   );
 }
 const platformPort = await listen(platform);
@@ -818,7 +843,10 @@ const requestWorker = async (pathname, options = {}) => {
   });
 };
 try {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  // A serving smoke starts four workerd processes and authenticates the
+  // resource stream. Allow for emulation on non-x86 development machines.
+  const startupDeadline = Date.now() + (supervisor ? 30000 : 3000);
+  while (Date.now() < startupDeadline) {
     if (child.exitCode !== null) {
       throw new Error("workerd exited: " + output);
     }
@@ -910,6 +938,8 @@ try {
     console.log(
       "Shared validator: concurrent services/versions, secrets/cache isolation and candidate failure passed",
     );
+  } else if (access) {
+    await access.run(requestWorker, resourceStream.updateAccess, benchmark);
   } else if (project) {
     await runProject(project, requestWorker);
     console.log(project.name + " upstream HTTP scenarios completed");
@@ -1235,7 +1265,7 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       assert.equal((await readyState()).config_fresh, false, output);
-      assert.equal((await requestWorker("/validation-state")).status, 200);
+      assert.equal((await requestWorker("/validation-state", access?.authenticated)).status, 200);
       console.log("RESOURCE AGENT SERVING PROBE AND OFFLINE HOT SERVICE PASSED");
     }
     console.log("SERVING SUPERVISOR SMOKE PASSED");

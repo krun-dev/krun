@@ -3,6 +3,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"flag"
 	"fmt"
 	"net"
@@ -29,9 +33,13 @@ func run() error {
 	configPath := flag.String("config", "", "Existing main YAML; the application database is never modified")
 	endpointFlag := flag.String("endpoint", "", "Disposable loopback MinIO endpoint")
 	databaseURL := flag.String("database-url", "", "Optional disposable PostgreSQL URI for this test fixture")
+	access := flag.Bool("access", false, "Enable isolated Worker Access policy tests without object storage")
 	flag.Parse()
-	if *configPath == "" || *endpointFlag == "" {
-		return fmt.Errorf("-config and -endpoint are required")
+	if *access && *databaseURL == "" {
+		*databaseURL = os.Getenv("KRUN_TEST_POSTGRES_URL")
+	}
+	if *configPath == "" || (*endpointFlag == "" && !*access) || (*access && *databaseURL == "") {
+		return fmt.Errorf("-config and either -endpoint or -access with a disposable database are required")
 	}
 	cfg, err := config.LoadConfig(*configPath)
 	if err != nil {
@@ -74,7 +82,35 @@ func run() error {
 	if err != nil || actualSchema != schema {
 		return fmt.Errorf("test schema isolation failed")
 	}
-	if err := configureFixtureStorage(ctx, &cfg, *endpointFlag); err != nil {
+	if *access {
+		if cfg.Workers == nil {
+			return fmt.Errorf("access fixture requires workers")
+		}
+		cfg.Workers.ObjectStorage = nil
+		// Access management does not need a cluster. Never load real cluster credentials.
+		kube, err := os.CreateTemp("", "krun-access-kubeconfig-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(kube.Name())
+		_, err = kube.WriteString(`apiVersion: v1
+kind: Config
+current-context: fixture
+contexts: [{name: fixture, context: {cluster: fixture}}]
+clusters: [{name: fixture, cluster: {server: "https://127.0.0.1:1"}}]
+`)
+		if closeErr := kube.Close(); closeErr != nil {
+			return closeErr
+		}
+		if err != nil {
+			return err
+		}
+		cfg.Workers.KubernetesAPI = ""
+		cfg.Workers.KubernetesCAFile = ""
+		cfg.Workers.KubernetesTokenFile = ""
+		cfg.Workers.KubernetesContext = ""
+		cfg.Workers.KubernetesKubeconfigFile = kube.Name()
+	} else if err := configureFixtureStorage(ctx, &cfg, *endpointFlag); err != nil {
 		return err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -122,6 +158,11 @@ func run() error {
 			Name:         "邀请边界测试登录",
 			Registration: "jit",
 		},
+	}
+	if *access {
+		if err := configureFixtureAccess(&cfg); err != nil {
+			return fmt.Errorf("initialize Access fixture: %w", err)
+		}
 	}
 	cfg.StaticDir, _ = filepath.Abs("dist/console")
 	store, err := control.OpenStore(ctx, cfg)
@@ -197,4 +238,29 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func configureFixtureAccess(cfg *config.Config) error {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return err
+	}
+	cfg.InternalListen = "127.0.0.1:0"
+	cfg.Providers = append(cfg.Providers, config.ProviderConfig{
+		ID: "ui-sso", Source: "ui-sso", Type: "oauth2", Name: "Test SSO",
+		ClientID: "replace-me", ClientSecret: securetoken.Random(),
+		AuthorizeURL: "https://idp.example.org/authorize", TokenURL: "https://idp.example.org/token",
+		UserInfoURL: "https://idp.example.org/user", SubjectPath: "sub", EmailPath: "email",
+	})
+	cfg.Access = config.AccessConfig{
+		Enabled:    true,
+		PublicURL:  "https://access.example.org",
+		SigningKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
+		Providers: []config.AccessProvider{{
+			ID: "company-sso", ProviderRef: "ui-sso", UserIDClaim: "login",
+			EmailVerifiedClaim: "email_verified", GroupsClaims: []string{"groups"},
+		}},
+		RuleTypes: []config.AccessRuleType{{Type: "user", Label: "账号", Placeholder: "alice"}, {Type: "group"}, {Type: "subject"}, {Type: "email"}, {Type: "email_domain"}},
+	}
+	return cfg.Validate()
 }

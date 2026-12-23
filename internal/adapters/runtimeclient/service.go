@@ -20,9 +20,27 @@ func CallService(ctx context.Context, client Doer, pool appconfig.WorkerRuntimeP
 	StripHopHeaders(request.Header)
 	appAuth := request.Header.Get("X-Krun-Service-App-Authorization")
 	for name := range request.Header {
-		if strings.HasPrefix(strings.ToLower(name), "x-krun-service-") {
-			request.Header.Del(name)
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "x-krun-service-") ||
+			strings.HasPrefix(lower, "x-krun-access-") ||
+			strings.HasPrefix(lower, "cf-access-") {
+			delete(request.Header, name)
 		}
+	}
+	var cookies []string
+	for _, line := range request.Header.Values("Cookie") {
+		for _, pair := range strings.Split(line, ";") {
+			name, _, ok := strings.Cut(pair, "=")
+			name = strings.TrimSpace(name)
+			if !ok || name == "CF_Authorization" || strings.HasPrefix(name, "__Host-krun_access_") {
+				continue
+			}
+			cookies = append(cookies, strings.TrimSpace(pair))
+		}
+	}
+	request.Header.Del("Cookie")
+	if len(cookies) > 0 {
+		request.Header.Set("Cookie", strings.Join(cookies, "; "))
 	}
 	request.Header.Del("X-Runtime-Pool")
 	request.Header.Set("Authorization", "Bearer "+pool.ManagementToken)

@@ -13,6 +13,7 @@ var actions = map[string][]string{
 	"system.inventory.read": {"system"}, "system.config.read": {"system"}, "organization.create": {"system"}, "system.configure": {"system"}, "system.role.read": {"system"}, "system.role.grant": {"system"}, "system.role.revoke": {"system"}, "system.user.read": {"system"}, "system.user.update": {"system"}, "audit.read": {"system", "organization"},
 	"organization.read": {"organization"}, "organization.update": {"organization"}, "organization.delete": {"organization"}, "member.read": {"organization"}, "member.manage": {"organization"}, "iam.read": {"organization"}, "iam.grant": {"organization"}, "iam.revoke": {"organization"},
 	"apiKey.create": {"organization", "system"}, "apiKey.read": {"api_key"}, "apiKey.update": {"api_key"}, "apiKey.revoke": {"api_key"},
+	"worker.access.read": {"worker"}, "worker.access.manage": {"worker"},
 	"worker.hostname.read": {"organization", "workspace"}, "worker.hostname.manage": {"organization", "workspace"},
 	"worker.list": {"organization", "workspace"}, "worker.create": {"organization", "workspace"}, "worker.read": {"worker"}, "worker.update": {"worker"}, "worker.delete": {"worker"}, "worker.publish": {"worker"}, "worker.rollback": {"worker"}, "worker.version.read": {"worker"}, "worker.version.create": {"worker"}, "worker.invoke": {"worker"},
 	// Model CRUD covers resource catalog metadata. Lifecycle and invocation actions are reserved.
@@ -21,13 +22,13 @@ var actions = map[string][]string{
 var roleActions = map[string][]string{
 	"viewer": {
 		"organization.read",
-		"worker.list", "worker.read", "worker.version.read",
+		"worker.list", "worker.read", "worker.access.read", "worker.version.read",
 		"model.list", "model.read", "model.version.read",
 		"log.read", "source.read", "storage.object.read",
 	},
 	"member": {
 		"organization.read",
-		"worker.list", "worker.read", "worker.create", "worker.update", "worker.delete",
+		"worker.list", "worker.read", "worker.access.read", "worker.create", "worker.update", "worker.delete",
 		"worker.version.create", "worker.version.read", "worker.publish", "worker.rollback", "worker.invoke",
 		"model.list", "model.read", "model.create", "model.update", "model.delete",
 		"model.version.create", "model.version.read", "model.publish", "model.rollback", "model.use", "model.invoke",

@@ -49,10 +49,10 @@ function decode(raw) {
   }
   return out;
 }
-const reference = (kind, id) =>
-  Buffer.concat([bytes(1, kind), bytes(2, id), bytes(3, "fixture"), number(4, 1)]);
+const reference = (kind, id, generation = 1) =>
+  Buffer.concat([bytes(1, kind), bytes(2, id), bytes(3, "fixture"), number(4, generation)]);
 const resource = (kind, id, payload, dependencies = []) => {
-  const ref = reference(kind, id);
+  const ref = reference(kind, id, kind === "access_policy" ? payload.policy_version : 1);
   return {
     ref,
     wire: Buffer.concat([
@@ -63,8 +63,21 @@ const resource = (kind, id, payload, dependencies = []) => {
   };
 };
 
-export function resourceStreamFixture(server, descriptor, acknowledged, verifySession) {
+export function resourceStreamFixture(
+  server,
+  descriptor,
+  acknowledged,
+  verifySession,
+  accessPolicy,
+) {
   const websocket = new WebSocketServer({ noServer: true });
+  if (accessPolicy) {
+    websocket.on("headers", (headers, request) => {
+      assert.equal(request.headers["x-krun-access-protocol"], "1");
+      headers.push("X-Krun-Access-Protocol: 1");
+    });
+  }
+  let updateAccess;
   let online = true;
   server.on("upgrade", (request, socket, head) => {
     if (!online) {
@@ -90,6 +103,21 @@ export function resourceStreamFixture(server, descriptor, acknowledged, verifySe
           ...fields,
         ]),
       );
+    const accessID = descriptor.worker_id + "/" + descriptor.environment;
+    const pending = new Map();
+    updateAccess = () =>
+      new Promise((resolve, reject) => {
+        const next = resource("access_policy", accessID, accessPolicy);
+        send("snapshot", [bytes(5, next.ref), bytes(6, next.wire)]);
+        const deadline = setTimeout(
+          () => reject(new Error("Access policy was not acknowledged")),
+          5000,
+        );
+        pending.set(nonce, () => {
+          clearTimeout(deadline);
+          resolve();
+        });
+      });
     const timer = setInterval(() => {
       if (!welcomed) return;
       send("status", [number(8, Date.now()), number(9, 1), number(14, applied ? 1 : 0)]);
@@ -110,6 +138,9 @@ export function resourceStreamFixture(server, descriptor, acknowledged, verifySe
         welcomed = true;
       }
       if (type === "ack") {
+        const ackNonce = frame.get(13)?.[0];
+        pending.get(ackNonce)?.();
+        pending.delete(ackNonce);
         acknowledged();
         applied = true;
       }
@@ -118,6 +149,7 @@ export function resourceStreamFixture(server, descriptor, acknowledged, verifySe
       const resources = new Map();
       const add = (kind, id, value, deps) =>
         resources.set(kind + ":" + id, resource(kind, id, value, deps));
+      if (accessPolicy) add("access_policy", accessID, accessPolicy);
       for (const wire of frame.get(5) || []) {
         const ref = decode(wire);
         const id = ref.get(2)[0].toString();
@@ -138,6 +170,7 @@ export function resourceStreamFixture(server, descriptor, acknowledged, verifySe
           ],
           [
             ["scope", descriptor.worker_id],
+            ...(accessPolicy ? [["access_policy", accessID]] : []),
             ["deployment", descriptor.worker_id + "/" + descriptor.environment],
           ],
         );
@@ -165,6 +198,7 @@ export function resourceStreamFixture(server, descriptor, acknowledged, verifySe
   };
   return {
     disconnect,
+    updateAccess: () => updateAccess(),
     close() {
       disconnect();
       websocket.close();

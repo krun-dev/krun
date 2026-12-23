@@ -164,3 +164,30 @@ Wrangler 部署用例按上方[端到端步骤](#端到端与-ui)运行。运行
 ## 验证边界
 
 OIDC 使用受控服务与真实签名 JWT 测试，接入实际身份提供商仍需验证其应用设置与端点。邮箱登录通过隔离 SMTP 服务验收，真实邮件投递需配置可用 SMTP 并联调。PostgreSQL 使用关系行存储；百万站点元数据验证和配置应用微基准见 [规模边界与验证](performance-scaling.md)，它们不代表生产高并发容量结论。
+
+## Krun Access
+
+测试使用独立 PostgreSQL 18 数据库，通过 `KRUN_TEST_POSTGRES_URL` 指定连接串。先执行本文开头的依赖安装和构建步骤。浏览器测试需要 OpenSSL 和 Chromium。以下命令在仓库根目录执行。
+
+```sh
+: "${KRUN_TEST_POSTGRES_URL:?请指定独立的 PostgreSQL 18 测试库}"
+go test -race -count=1 -v ./internal/access ./internal/config ./internal/cli ./internal/control ./internal/storage -run 'Access|Migration'
+npx playwright install chromium
+bash tests/ui/run-worker-access.sh
+```
+
+浏览器用例会建立独立 schema，启动同源控制台并用真实 CLI 管理环境策略、Service Token 和审计记录。预期 Playwright 输出 `1 passed`。测试不依赖公司身份源。
+
+Docker Desktop 或 OrbStack 需支持容器通过 `host.docker.internal` 访问宿主机。使用当前目录的 Runtime 镜像联调 Go、Rust 和 workerd。测试替代 Kubernetes 节点发现和上游 OIDC 服务，实际完成浏览器回跳、PKCE、入口凭据验证、业务断言签发及机器凭据撤销。
+
+```sh
+docker build -t krun-worker-runtime:test workers/runtime
+go test -race -tags accessintegration -count=1 -v ./internal/control -run '^TestAccessSupervisor$'
+docker run --rm --cpus 4 --memory 8g --read-only --tmpfs /tmp:rw,mode=1777 \
+  --mount "type=bind,source=$PWD/workers/runtime/test,target=/app/test,readonly" \
+  --mount "type=bind,source=$PWD/workers/runtime/node_modules/ws,target=/app/node_modules/ws,readonly" \
+  --env KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor \
+  krun-worker-runtime:test node /app/test/r2-workerd-smoke.mjs --access
+```
+
+检查输出包含 `PASS: TestAccessSupervisor`、`KRUN ACCESS` 和 `SERVING SUPERVISOR SMOKE PASSED`。容器用例检查公开路径、静态直链、保留头清理、断连后的本地请求以及策略变更后的拒绝行为。控制面和上游身份源在该容器用例中使用本地测试实现。

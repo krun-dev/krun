@@ -9,21 +9,27 @@ import (
 )
 
 func (s *Store) OpenRuntimeSession(ctx context.Context, pool, pod, epoch, session string) error {
+	return s.OpenRuntimeSessionWithAccess(ctx, pool, pod, epoch, session, false)
+}
+
+func (s *Store) OpenRuntimeSessionWithAccess(ctx context.Context, pool, pod, epoch, session string, negotiated bool) error {
 	if pod == "" || len(pod) > 128 {
 		return domain.Invalid("SESSION_INVALID", "Invalid runtime session identity")
 	}
 	row := models.RuntimeSession{
-		PodUID:      pod,
-		Pool:        pool,
-		ConfigEpoch: epoch,
-		SessionID:   session,
+		PodUID:         pod,
+		Pool:           pool,
+		ConfigEpoch:    epoch,
+		SessionID:      session,
+		AccessProtocol: negotiated,
 	}
 	_, err := s.orm.NewInsert().Model(&row).
-		Column("pod_uid", "pool", "config_epoch", "session_id").
+		Column("pod_uid", "pool", "config_epoch", "session_id", "access_protocol").
 		On("CONFLICT (pod_uid) DO UPDATE").
 		Set("pool = EXCLUDED.pool").
 		Set("config_epoch = EXCLUDED.config_epoch").
 		Set("session_id = EXCLUDED.session_id").
+		Set("access_protocol = EXCLUDED.access_protocol").
 		Set("inventory_complete = FALSE").
 		Set("connected = TRUE").
 		Set("fresh = FALSE").
@@ -68,11 +74,19 @@ func (s *Store) CloseRuntimeSession(ctx context.Context, pod, session string, re
 // RuntimePropagation counts a trusted membership snapshot supplied by the
 // Kubernetes adapter. Missing sessions are unknown, never silently excluded.
 func (s *Store) RuntimePropagation(ctx context.Context, pool, worker, environment string, pods []string, confirmed bool) (domain.RuntimePropagation, error) {
+	return s.runtimePropagation(ctx, "deployment", pool, worker, environment, pods, confirmed)
+}
+
+func (s *Store) AccessPropagation(ctx context.Context, pool, worker, environment string, pods []string, confirmed bool) (domain.RuntimePropagation, error) {
+	return s.runtimePropagation(ctx, "access_policy", pool, worker, environment, pods, confirmed)
+}
+
+func (s *Store) runtimePropagation(ctx context.Context, kind, pool, worker, environment string, pods []string, confirmed bool) (domain.RuntimePropagation, error) {
 	out := domain.RuntimePropagation{MembershipConfirmed: confirmed, State: "unknown", Total: len(pods)}
-	if err := s.pool.QueryRow(ctx, `SELECT m.value,COALESCE(g.generation,1),COALESCE(g.incarnation,md5('deployment:'||e.worker_id||'/'||e.env_name))
+	if err := s.pool.QueryRow(ctx, `SELECT m.value,COALESCE(g.generation,1),COALESCE(g.incarnation,md5($3::text||':'||e.worker_id||'/'||e.env_name))
 		FROM krun_worker_environments e JOIN krun_meta m ON m.key='worker_config_epoch'
-		LEFT JOIN worker_runtime_generations g ON g.kind='deployment' AND g.resource_id=e.worker_id||'/'||e.env_name
-		WHERE e.worker_id=$1 AND e.env_name=$2`, worker, environment).Scan(&out.Epoch, &out.Generation, &out.Incarnation); err != nil {
+		LEFT JOIN worker_runtime_generations g ON g.kind=$3 AND g.resource_id=e.worker_id||'/'||e.env_name
+		WHERE e.worker_id=$1 AND e.env_name=$2`, worker, environment, kind).Scan(&out.Epoch, &out.Generation, &out.Incarnation); err != nil {
 		return out, err
 	}
 	if !confirmed {
@@ -89,11 +103,11 @@ func (s *Store) RuntimePropagation(ctx context.Context, pool, worker, environmen
 		pods = append(pods, discovered...)
 		out.Total = len(pods)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT s.pod_uid,s.connected,s.fresh,s.inventory_complete,s.rejected,
+	rows, err := s.pool.Query(ctx, `SELECT s.pod_uid,s.connected,s.fresh,s.inventory_complete AND ($5<>'access_policy' OR s.access_protocol),s.rejected,
 		s.config_epoch=s2.epoch,s.updated_at>now()-interval '15 seconds',a.incarnation,a.generation
 		FROM unnest($1::text[]) wanted(pod) LEFT JOIN worker_runtime_sessions s ON s.pod_uid=wanted.pod AND s.pool=$2
 		CROSS JOIN (SELECT $3::text AS epoch) s2 LEFT JOIN worker_runtime_resource_acks a ON a.pod_uid=s.pod_uid AND a.session_id=s.session_id
-		AND a.config_epoch=s.config_epoch AND a.pool=s.pool AND a.kind='deployment' AND a.resource_id=$4`, pods, pool, out.Epoch, worker+"/"+environment)
+		AND a.config_epoch=s.config_epoch AND a.pool=s.pool AND a.kind=$5 AND a.resource_id=$4`, pods, pool, out.Epoch, worker+"/"+environment, kind)
 	if err != nil {
 		return out, err
 	}
@@ -117,7 +131,7 @@ func (s *Store) RuntimePropagation(ctx context.Context, pool, worker, environmen
 			out.Unsubscribed++
 			continue
 		}
-		if incarnation != nil && *incarnation == out.Incarnation && *generation >= out.Generation {
+		if incarnation != nil && *incarnation == out.Incarnation && (*generation == out.Generation || kind == "deployment" && *generation > out.Generation) {
 			out.Applied++
 		} else {
 			out.Lagging++

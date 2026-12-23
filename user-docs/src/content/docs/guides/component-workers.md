@@ -17,6 +17,8 @@ export default {
 
 运行时使用项目配置的 compatibility date 和 flags。业务 Worker 没有默认的公网出站权限，不要依赖全局 `fetch()` 调用外部服务；需要读取静态资源或对象存储时，使用已配置的 binding。
 
+要在业务代码运行前要求访客登录、限制指定成员或允许机器调用，见 [Krun Access](/docs/guides/workers-access.html)。
+
 ## 可用的 binding
 
 通过 `fetch(request, env)` 的 `env` 参数读取配置的 binding。只有实际配置并发布的 binding 才存在。

@@ -2508,6 +2508,7 @@ function withoutSharedCache(response) {
 
 function requiresPrivateResponse(request) {
   return (
+    request.headers.has("x-krun-access-private") ||
     request.headers.has("authorization") ||
     request.headers.has("cookie") ||
     request.headers.has(versionOverrides) ||
@@ -2677,7 +2678,8 @@ async function serveWorkerRequest(
       if (
         decision.config_epoch !== epoch ||
         decision.route.host !== route.host ||
-        decision.route.worker_id !== route.worker_id
+        decision.route.worker_id !== route.worker_id ||
+        decision.route.environment !== route.environment
       ) {
         return withoutSharedCache(json({ error: "version override unavailable" }, 503));
       }
@@ -2705,6 +2707,8 @@ async function serveWorkerRequest(
     "x-internal",
     "x-krun-route",
     "x-krun-config-handle",
+    "x-krun-access-private",
+    "x-krun-access-snapshot",
     krunVersionKey,
     cloudflareVersionKey,
     versionOverrides,

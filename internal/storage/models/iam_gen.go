@@ -298,3 +298,61 @@ type PlatformLimit struct {
 	ArtifactBytes int64  `bun:"artifact_bytes"`
 	Revision      int    `bun:"revision"`
 }
+
+type AccessPolicy struct {
+	bun.BaseModel    `bun:"table:krun_access_policies,alias:krun_access_policies"`
+	WorkerID         string          `bun:"worker_id,pk"`
+	EnvName          string          `bun:"env_name,pk"`
+	Aud              string          `bun:"aud"`
+	Mode             string          `bun:"mode"`
+	Providers        []string        `bun:"providers,array"`
+	AllowRules       json.RawMessage `bun:"allow_rules,type:jsonb"`
+	ExcludeRules     json.RawMessage `bun:"exclude_rules,type:jsonb"`
+	BypassPaths      []string        `bun:"bypass_paths,array"`
+	IdentityDelivery string          `bun:"identity_delivery"`
+	IdentityFields   []string        `bun:"identity_fields,array"`
+	SessionDuration  string          `bun:"session_duration"`
+	PolicyVersion    int64           `bun:"policy_version"`
+	RevokedBeforeMs  int64           `bun:"revoked_before_ms"`
+	ReauthAfterMs    int64           `bun:"reauth_after_ms"`
+	UpdatedAt        time.Time       `bun:"updated_at"`
+}
+
+type AccessServiceToken struct {
+	bun.BaseModel `bun:"table:krun_access_service_tokens,alias:krun_access_service_tokens"`
+	ClientID      string     `bun:"client_id,pk"`
+	WorkerID      string     `bun:"worker_id"`
+	EnvName       string     `bun:"env_name"`
+	Name          string     `bun:"name"`
+	SecretHash    string     `bun:"secret_hash"`
+	ExpiresAt     time.Time  `bun:"expires_at"`
+	RevokedAt     *time.Time `bun:"revoked_at"`
+}
+
+type AccessHandoff struct {
+	bun.BaseModel   `bun:"table:krun_access_handoffs,alias:krun_access_handoffs"`
+	CodeHash        string          `bun:"code_hash,pk"`
+	StateHash       string          `bun:"state_hash"`
+	SessionID       string          `bun:"session_id"`
+	TargetHost      string          `bun:"target_host"`
+	Aud             string          `bun:"aud"`
+	WorkerID        string          `bun:"worker_id"`
+	Environment     string          `bun:"environment"`
+	PolicyVersion   int64           `bun:"policy_version"`
+	RouteGeneration int64           `bun:"route_generation"`
+	RedirectPath    string          `bun:"redirect_path"`
+	ExpiresAt       time.Time       `bun:"expires_at"`
+	ConsumedAt      *time.Time      `bun:"consumed_at"`
+	LoginContext    json.RawMessage `bun:"login_context,type:jsonb"`
+}
+
+type AccessEvent struct {
+	bun.BaseModel `bun:"table:krun_access_events,alias:krun_access_events"`
+	WorkerID      string    `bun:"worker_id"`
+	EnvName       string    `bun:"env_name"`
+	Aud           string    `bun:"aud,pk"`
+	PolicyVersion int64     `bun:"policy_version,pk"`
+	Actor         string    `bun:"actor"`
+	Action        string    `bun:"action"`
+	CreatedAt     time.Time `bun:"created_at"`
+}

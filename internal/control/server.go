@@ -65,6 +65,7 @@ type Server struct {
 	cf                 *cfcompat.Server
 	routeScopes        map[string]readScopeMode
 	internalMux        *http.ServeMux
+	accessMux          *http.ServeMux
 	providers          map[string]*identityprovider.Provider
 	trustedProxies     []*net.IPNet
 	sendEmail          func(context.Context, string, string, string) error
@@ -83,6 +84,15 @@ func (s *Server) BeginShutdown() {
 func NewServer(ctx context.Context, c appconfig.Config, store *Store) (*Server, error) {
 	if e := c.Validate(); e != nil {
 		return nil, e
+	}
+	if c.Workers != nil && !c.Access.Enabled && store != nil {
+		active, err := store.HasProtectedEnvironments(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if active {
+			return nil, errors.New("access.enabled is required while protected environments exist")
+		}
 	}
 	s := &Server{
 		Config:    c,
@@ -220,6 +230,10 @@ func (s *Server) routes() {
 	s.internalMux.HandleFunc("GET /metrics", s.metricsHandler)
 	s.internalMux.HandleFunc("GET /api/internal/metrics", s.metricsHandler)
 	if s.Config.Workers != nil {
+		s.internalMux.HandleFunc("POST /api/internal/workers/access/static", s.workerAccessStatic)
+		if s.Config.Access.Enabled {
+			s.accessRoutes()
+		}
 		s.internalMux.HandleFunc("GET /api/internal/workers/config/watch", s.workerRuntimeResourceWatch)
 		s.internalMux.HandleFunc("POST /api/internal/workers/static-assets/{prefix}/{organization}/{worker}/{digest}/credentials", s.workerRuntimeStaticAssetCredentials)
 		s.internalMux.HandleFunc("GET /api/internal/workers/versions/{version}/assets", s.workerRuntimeVersionAssets)
@@ -278,6 +292,10 @@ func (s *Server) routes() {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.accessMux != nil && sameOriginHost(strings.TrimSuffix(r.Host, ":443"), s.Config.Access.PublicURL) {
+		s.serveAccess(w, r)
+		return
+	}
 	if s.redirectServer != nil && sameOriginHost(r.Host, s.redirectServer.Config.PublicURL) {
 		s.redirectServer.ServeHTTP(w, r)
 		return

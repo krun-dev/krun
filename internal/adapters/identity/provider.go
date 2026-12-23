@@ -24,10 +24,11 @@ import (
 )
 
 type Provider struct {
-	Config appconfig.ProviderConfig
-	Oauth  *oauth2.Config
-	Oidc   *oidc.Provider
-	Client *http.Client
+	visitor *appconfig.AccessProvider
+	Config  appconfig.ProviderConfig
+	Oauth   *oauth2.Config
+	Oidc    *oidc.Provider
+	Client  *http.Client
 }
 
 type Identity = domain.ExternalIdentity
@@ -166,6 +167,17 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 			return Identity{}, e
 		}
 		id := Identity{Subject: verified.Subject, Name: claims.Name, Email: claims.Email, EmailVerified: claims.EmailVerified}
+		if p.visitor != nil {
+			var raw json.RawMessage
+			if err := verified.Claims(&raw); err != nil {
+				return Identity{}, err
+			}
+			var data any
+			if err := configfile.DecodeJSON(raw, &data); err != nil {
+				return Identity{}, err
+			}
+			return p.visitorIdentity(id, data)
+		}
 		if claim := p.Config.OIDCUserIDClaim; claim != "" {
 			var values map[string]json.RawMessage
 			if e := verified.Claims(&values); e != nil {
@@ -274,7 +286,11 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 	}
 	name, _ := Mapped(data, p.Config.NamePath, false)
 	email, _ := Mapped(data, p.Config.EmailPath, false)
-	return Identity{Subject: subject, Name: name, Email: email}, nil
+	id := Identity{Subject: subject, Name: name, Email: email}
+	if p.visitor != nil {
+		return p.visitorIdentity(id, data)
+	}
+	return id, nil
 }
 
 func Mapped(data any, path string, required bool) (string, error) {

@@ -2,7 +2,13 @@ package domain
 
 import "time"
 
+type VisitorClaims struct {
+	Groups   []string
+	AuthTime int64
+}
+
 type ExternalIdentity struct {
+	Visitor                          *VisitorClaims `json:"-"`
 	Subject, ExternalID, Name, Email string
 	EmailVerified                    bool
 	Directory                        *DirectoryClaims

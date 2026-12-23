@@ -101,3 +101,38 @@ test("a validator does not send binding requests to the broker", async () => {
   );
   assert.equal(result.status, 403);
 });
+
+test("service boundaries preserve application cookies but remove visitor identity and credentials", async () => {
+  const credentials = {
+    "X-Krun-Access-Sub": "spoof",
+    "Cf-Access-Client-Secret": "credential",
+    "CF-Access-Unknown": "untrusted",
+    "X-Krun-Access-Private": "1",
+    Cookie: "theme=dark; CF_Authorization=credential; __Host-krun_access_state=state; lang=en",
+  };
+  const check = (request) => {
+    assert.equal(request.headers.get("cookie"), "theme=dark; lang=en");
+    for (const key of Object.keys(credentials).slice(0, -1))
+      assert.equal(request.headers.get(key), null);
+  };
+  await serviceCall(
+    {
+      RUNTIME_TOKEN: "fixture",
+      PLATFORM: {
+        fetch(request) {
+          check(request);
+          return new Response();
+        },
+      },
+    },
+    { callerVersion: "one", binding: "binding" },
+    new Request("https://app.test/", { headers: credentials }),
+  );
+  check(
+    serviceRequest(
+      new Request("https://app.test/", {
+        headers: { ...credentials, "X-Krun-Service-URL": "https://app.test/" },
+      }),
+    ),
+  );
+});

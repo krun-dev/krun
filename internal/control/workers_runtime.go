@@ -108,6 +108,17 @@ func (s *Server) workerRuntimeStaticAssetCredentials(w http.ResponseWriter, r *h
 		s.writeError(w, r, forbidden())
 		return
 	}
+	if s.Config.Access.Enabled {
+		ok, err := s.Store.StaticAccessAllowed(r.Context(), r.PathValue("organization"), r.PathValue("worker"))
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		if !ok {
+			s.writeError(w, r, forbidden())
+			return
+		}
+	}
 	grant, err := s.runtimeApplication().StaticAssetCredentials(
 		r.Context(), r.PathValue("organization"), r.PathValue("worker"),
 		r.PathValue("digest"), r.PathValue("prefix"), pool,
