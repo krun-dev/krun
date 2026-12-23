@@ -345,14 +345,3 @@ type AccessHandoff struct {
 	ConsumedAt      *time.Time      `bun:"consumed_at"`
 	LoginContext    json.RawMessage `bun:"login_context,type:jsonb"`
 }
-
-type AccessEvent struct {
-	bun.BaseModel `bun:"table:krun_access_events,alias:krun_access_events"`
-	WorkerID      string    `bun:"worker_id"`
-	EnvName       string    `bun:"env_name"`
-	Aud           string    `bun:"aud,pk"`
-	PolicyVersion int64     `bun:"policy_version,pk"`
-	Actor         string    `bun:"actor"`
-	Action        string    `bun:"action"`
-	CreatedAt     time.Time `bun:"created_at"`
-}

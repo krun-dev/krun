@@ -40,11 +40,11 @@ func TestAccessMigrationPreservesExistingSessions(t *testing.T) {
 	if err := checkServingMigrationLedger(ctx, tx, migrations[:4]); err != nil {
 		t.Fatal(err)
 	}
-	var access bool
-	err = tx.QueryRow(ctx, `SELECT access_protocol FROM worker_runtime_sessions
-		WHERE pod_uid='old-pod' AND session_id='session'`).Scan(&access)
-	if err != nil || access {
-		t.Fatalf("pre-upgrade session access=%v err=%v", access, err)
+	var preserved bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM worker_runtime_sessions
+		WHERE pod_uid='old-pod' AND session_id='session')`).Scan(&preserved)
+	if err != nil || !preserved {
+		t.Fatalf("pre-upgrade session preserved=%v err=%v", preserved, err)
 	}
 }
 

@@ -893,7 +893,6 @@ CREATE OR REPLACE TRIGGER runtime_hostname_rules AFTER INSERT OR UPDATE OR DELET
 CREATE OR REPLACE TRIGGER runtime_bindings AFTER INSERT OR UPDATE OR DELETE ON worker_runtime_bindings FOR EACH ROW EXECUTE FUNCTION krun_runtime_binding_changed();
 
 CREATE TABLE IF NOT EXISTS worker_runtime_sessions (
- access_protocol boolean NOT NULL DEFAULT false,
  pod_uid text PRIMARY KEY,
  pool text NOT NULL,
  config_epoch text NOT NULL,
@@ -1025,15 +1024,3 @@ CREATE TABLE IF NOT EXISTS krun_access_handoffs (
  login_context jsonb
 );
 CREATE INDEX IF NOT EXISTS access_handoffs_expiry ON krun_access_handoffs(expires_at);
-
-CREATE TABLE IF NOT EXISTS krun_access_events (
- worker_id text NOT NULL,
- env_name text NOT NULL,
- aud text NOT NULL,
- policy_version bigint NOT NULL,
- actor text NOT NULL,
- action text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(aud,policy_version)
-);
-CREATE INDEX IF NOT EXISTS access_events_expiry ON krun_access_events(created_at);

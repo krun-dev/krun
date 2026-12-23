@@ -74,7 +74,6 @@ type RuntimeResourceAck struct {
 
 type RuntimeSession struct {
 	bun.BaseModel     `bun:"table:worker_runtime_sessions,alias:worker_runtime_sessions"`
-	AccessProtocol    bool      `bun:"access_protocol"`
 	PodUID            string    `bun:"pod_uid,pk"`
 	Pool              string    `bun:"pool"`
 	ConfigEpoch       string    `bun:"config_epoch"`
