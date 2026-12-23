@@ -67,6 +67,7 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 	t.Helper()
 	store, workers, controller, host := seedRuntimeResourceSite(t)
 	v := &visitorFixture{t: t}
+	var userInfoTokens sync.Map
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +83,8 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 		case "/.well-known/openid-configuration":
 			json.NewEncoder(w).Encode(map[string]any{
 				"issuer": origin, "authorization_endpoint": origin + "/authorize", "token_endpoint": origin + "/token",
-				"jwks_uri": origin + "/certs", "id_token_signing_alg_values_supported": []string{"RS256"},
+				"userinfo_endpoint": origin + "/userinfo",
+				"jwks_uri":          origin + "/certs", "id_token_signing_alg_values_supported": []string{"RS256"},
 			})
 		case "/certs":
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "fixture", Use: "sig", Algorithm: "RS256"}}})
@@ -123,7 +125,34 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 				w.WriteHeader(500)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"access_token": securetoken.Random(), "id_token": raw, "token_type": "Bearer"})
+			token := securetoken.Random()
+			userInfoTokens.Store("Bearer "+token, user)
+			json.NewEncoder(w).Encode(map[string]any{"access_token": token, "id_token": raw, "token_type": "Bearer"})
+		case "/userinfo":
+			user, ok := userInfoTokens.LoadAndDelete(r.Header.Get("Authorization"))
+			if !ok || r.Method != "GET" || user == "unavailable" {
+				http.Error(w, "unavailable", http.StatusUnauthorized)
+				return
+			}
+			profile := map[string]any{
+				"sub": user, "uid": "ignored", "auth_time": 1,
+				"teams": map[string]any{"path": "/engineering/platform"},
+			}
+			switch user {
+			case "mismatch":
+				profile["sub"] = "another-user"
+			case "missing":
+				delete(profile, "teams")
+			case "invalid":
+				profile["teams"] = map[string]any{"path": 42}
+			case "neighbor":
+				profile["teams"] = map[string]any{"path": "/engineering-labs/platform"}
+			case "sibling":
+				profile["teams"] = map[string]any{"path": "/engineering2/platform"}
+			case "multiple":
+				profile["teams"] = map[string]any{"path": []string{"/engineering", "/support", "/engineering"}}
+			}
+			json.NewEncoder(w).Encode(profile)
 		default:
 			http.NotFound(w, r)
 		}
@@ -270,6 +299,41 @@ func (v *visitorFixture) exchange(w *httptest.ResponseRecorder) string {
 		v.t.Fatal("return path lost")
 	}
 	return out["token"].(string)
+}
+
+func TestAccessUserInfoGroups(t *testing.T) {
+	v := newVisitorFixture(t)
+	provider := &v.server.Config.Access.Providers[0]
+	provider.GroupsSource = "userinfo"
+	provider.GroupsClaims = []string{"teams.path"}
+	for _, user := range []string{"mismatch", "missing", "invalid", "unavailable"} {
+		v.authenticate(v.begin(), user, http.StatusUnauthorized)
+	}
+	// The signed token grants /engineering/platform for all users. Only
+	// UserInfo may grant group membership when explicitly selected.
+	for _, user := range []string{"neighbor", "sibling"} {
+		v.sso = nil
+		v.authenticate(v.begin(), user, http.StatusForbidden)
+	}
+	provider.GroupMatch = "exact"
+	v.sso = nil
+	v.authenticate(v.begin(), "child", http.StatusForbidden)
+	provider.GroupMatch = "path_prefix"
+	for user, want := range map[string]string{
+		"child":    "/engineering/platform",
+		"multiple": "/engineering,/support",
+	} {
+		v.sso = nil
+		token := v.exchange(v.authenticate(v.begin(), user, http.StatusSeeOther))
+		info := v.internal("identity", accessRuntimeRequest{Token: token}, http.StatusOK)
+		var groups []string
+		for _, group := range info["groups"].([]any) {
+			groups = append(groups, group.(string))
+		}
+		if info["user_id"] != user || strings.Join(groups, ",") != want {
+			t.Fatalf("unexpected identity for %s: %v", user, info)
+		}
+	}
 }
 
 func TestAccessBrowserAndCLI(t *testing.T) {

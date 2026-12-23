@@ -64,6 +64,9 @@ access:
     - id: corp-oidc
       provider_ref: company
       user_id_claim: preferred_username
+      # OIDC 默认从 ID Token 读取组。改为 userinfo 时，仅组字段从 UserInfo 获取。
+      # 每个字段可以是单个字符串或字符串数组。OAuth2 使用原有用户资料，省略 groups_source。
+      groups_source: id_token
       groups_claims: [groups, departments]
       group_match: exact # path_prefix 以 / 为层级边界
       # OAuth2 源可设置 email_verified_claim 映射布尔字段，OIDC 固定使用 email_verified。

@@ -47,6 +47,7 @@ type AccessProvider struct {
 	ID                 string   `json:"id"`
 	ProviderRef        string   `json:"provider_ref"`
 	UserIDClaim        string   `json:"user_id_claim,omitempty"`
+	GroupsSource       string   `json:"groups_source,omitempty"`
 	GroupsClaims       []string `json:"groups_claims,omitempty"`
 	GroupMatch         string   `json:"group_match,omitempty"`
 	EmailVerifiedClaim string   `json:"email_verified_claim,omitempty"`
@@ -151,6 +152,14 @@ func (a *AccessConfig) validateProviders(available []ProviderConfig) error {
 			return errors.New("access.providers require unique IDs and enabled OIDC or OAuth2 provider_ref")
 		}
 		seen[p.ID] = true
+		if p.GroupsSource != "" {
+			if source.Type != "oidc" || (p.GroupsSource != "id_token" && p.GroupsSource != "userinfo") {
+				return errors.New("access groups_source requires OIDC and id_token or userinfo")
+			}
+			if len(p.GroupsClaims) == 0 {
+				return errors.New("access groups_source requires groups_claims")
+			}
+		}
 		if p.GroupMatch == "" {
 			p.GroupMatch = "exact"
 		}
