@@ -9,7 +9,8 @@ type ExternalIdentity struct {
 }
 
 type DirectoryClaims struct {
-	OrganizationID, OrganizationName, WorkspaceID, WorkspaceName string
+	OrganizationID, OrganizationName, OrganizationFullName string
+	WorkspaceID, WorkspaceName                             string
 }
 
 type DirectoryMapping struct {

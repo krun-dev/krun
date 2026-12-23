@@ -6,6 +6,7 @@ import { adminHref, adminNavigation, type AdminSection } from "@/lib/platform";
 import { workspaceHref } from "@/lib/workspace-resources";
 import { t, errorMessage } from "@/lib/i18n";
 import { useCollectionPage } from "@/lib/collection-page";
+import { OrganizationName } from "./organization-name";
 import { CollectionPagination, CollectionToolbar } from "./collection-controls";
 import { PageHeader, Loading, Empty } from "./common";
 import { DataTable, ErrorState } from "./management";
@@ -268,7 +269,13 @@ function Report(props: PlatformProps & { title: string }) {
                       className="grid max-w-64 gap-1 text-left font-medium text-primary hover:underline"
                       onClick={() => select(row)}
                     >
-                      <span className="truncate">{value}</span>
+                      {section === "orgs" ? (
+                        <OrganizationName
+                          organization={{ name: value, full_name: String(row.full_name || "") }}
+                        />
+                      ) : (
+                        <span className="truncate">{value}</span>
+                      )}
                       {k !== "id" && (
                         <span className="truncate font-mono text-xs text-muted-foreground">
                           {row.id}

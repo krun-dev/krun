@@ -283,3 +283,40 @@ func TestPostgresAutomaticOnlineMigration(t *testing.T) {
 		t.Fatalf("compatible rollback preflight: applied=%v err=%v", applied, err)
 	}
 }
+
+func TestOrganizationFullNameMigration(t *testing.T) {
+	ctx := t.Context()
+	schema := testpgx.NewSchema(t, "krun_org_full_name")
+	migrations, err := sqlMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := schema.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SET LOCAL search_path TO "+schema.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := createMigrationLedger(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPendingMigrations(ctx, tx, migrations[:3]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO krun_organizations(org_id, name, short_name) VALUES ('org', 'Team', 'team')`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := migratePendingSchema(ctx, tx, migrations[:4], true); err != nil || !applied {
+		t.Fatalf("upgrade from 0003: applied=%v err=%v", applied, err)
+	}
+	if err := checkServingMigrationLedger(ctx, tx, migrations[:3]); err != nil {
+		t.Fatalf("previous release cannot read upgraded schema: %v", err)
+	}
+	var preserved bool
+	if err := tx.QueryRow(ctx, `SELECT name='Team' AND short_name='team' AND full_name='' AND revision=1
+		FROM krun_organizations WHERE org_id='org'`).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("existing organization changed: preserved=%v err=%v", preserved, err)
+	}
+}

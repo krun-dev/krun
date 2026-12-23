@@ -7,15 +7,23 @@ import (
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/iam"
 	"github.com/krun-dev/krun/internal/securetoken"
 )
 
 func syncDirectory(st *domain.State, user domain.User, c config.DirectorySyncConfig, claims domain.DirectoryClaims, now time.Time) error {
-	org, orgManaged, err := directoryEntity(st, c.Namespace, "organization", c.Organization, claims.OrganizationID, claims.OrganizationName, "", user.Source)
+	org, orgManaged, err := directoryEntity(st, c.Namespace, "organization", c.Organization, directoryObject{
+		external: claims.OrganizationID,
+		name:     claims.OrganizationName,
+		fullName: claims.OrganizationFullName,
+	}, "", user.Source)
 	if err != nil {
 		return err
 	}
-	workspace, workspaceManaged, err := directoryEntity(st, c.Namespace, "workspace", c.Workspace, claims.WorkspaceID, claims.WorkspaceName, org, user.Source)
+	workspace, workspaceManaged, err := directoryEntity(st, c.Namespace, "workspace", c.Workspace, directoryObject{
+		external: claims.WorkspaceID,
+		name:     claims.WorkspaceName,
+	}, org, user.Source)
 	if err != nil {
 		return err
 	}
@@ -60,15 +68,35 @@ func syncDirectory(st *domain.State, user domain.User, c config.DirectorySyncCon
 	return nil
 }
 
-func directoryEntity(st *domain.State, namespace, kind string, cfg config.DirectoryEntityConfig, external, name, parent, source string) (string, bool, error) {
+type directoryObject struct {
+	external string
+	name     string
+	fullName string
+}
+
+func directoryEntity(
+	st *domain.State,
+	namespace, kind string,
+	cfg config.DirectoryEntityConfig,
+	object directoryObject,
+	parent, source string,
+) (string, bool, error) {
 	if cfg.FixedID != "" {
 		return cfg.FixedID, false, nil
 	}
 	if cfg.IDClaim == "" {
 		return "", false, nil
 	}
+	external := object.external
 	if external == "" {
 		return "", false, domain.Invalid("DIRECTORY_CLAIM_REQUIRED", "Directory ID claim is missing")
+	}
+
+	name := object.name
+	validName := validDirectoryName(kind, name)
+	fullName := object.fullName
+	if fullName == name || (fullName != "" && iam.ValidateOrganizationName(fullName) != nil) {
+		fullName = ""
 	}
 	key := domain.DirectoryKey(namespace, kind, external)
 	if m, ok := st.DirectoryMappings[key]; ok {
@@ -80,8 +108,9 @@ func directoryEntity(st *domain.State, namespace, kind string, cfg config.Direct
 			if !exists {
 				return "", false, domain.NotFound()
 			}
-			if validDirectoryName(name) && o.Name != name {
+			if validName && (o.Name != name || o.FullName != fullName) {
 				o.Name = name
+				o.FullName = fullName
 				o.Revision++
 				st.Organizations[o.ID] = o
 			}
@@ -90,7 +119,7 @@ func directoryEntity(st *domain.State, namespace, kind string, cfg config.Direct
 			if !exists {
 				return "", false, domain.NotFound()
 			}
-			if validDirectoryName(name) && w.Name != name {
+			if validName && w.Name != name {
 				w.Name = name
 				w.Revision++
 				st.Workspaces[w.ID] = w
@@ -98,13 +127,16 @@ func directoryEntity(st *domain.State, namespace, kind string, cfg config.Direct
 		}
 		return m.TargetID, true, nil
 	}
-	if !cfg.AutoCreate || !validDirectoryName(name) {
+	if !cfg.AutoCreate || !validName {
 		return "", false, domain.Invalid("DIRECTORY_MAPPING_REQUIRED", "Directory object requires an existing mapping")
 	}
 	var id string
 	if kind == "organization" {
 		id = securetoken.NewID("org")
-		st.Organizations[id] = domain.Organization{ID: id, Name: name, Sources: []string{source}, Revision: 1}
+		st.Organizations[id] = domain.Organization{
+			ID: id, Name: name, FullName: fullName,
+			Sources: []string{source}, Revision: 1,
+		}
 	} else {
 		if _, ok := st.Organizations[parent]; !ok {
 			return "", false, domain.NotFound()
@@ -116,6 +148,9 @@ func directoryEntity(st *domain.State, namespace, kind string, cfg config.Direct
 	return id, true, nil
 }
 
-func validDirectoryName(name string) bool {
+func validDirectoryName(kind, name string) bool {
+	if kind == "organization" {
+		return iam.ValidateOrganizationName(name) == nil
+	}
 	return len(name) <= 128 && strings.TrimSpace(name) != "" && !strings.ContainsRune(name, 0)
 }

@@ -139,3 +139,40 @@ func TestOrganizationCreationAndRevisionConflict(t *testing.T) {
 	_, err = svc.UpdateOrganization(st, target(created.ID), iam.OrganizationInput{Name: "changed", Sources: []string{"disabled-source"}, Revision: 1})
 	wantCode(t, err, "INVALID_REQUEST")
 }
+
+func TestOrganizationNameBytes(t *testing.T) {
+	svc, st, user := fixture()
+	principal := authorization.Principal{User: user}
+	name := strings.Repeat("组", 170) + "01" // 512 UTF-8 bytes
+	created, err := svc.CreateOrganization(st, principal, iam.OrganizationCreateInput{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Name != name || len(created.ShortName) > 32 {
+		t.Fatal("expected full display name and a short name of at most 32 characters")
+	}
+	renamed := strings.Repeat("部", 170) + "02"
+	updated, err := svc.UpdateOrganization(st, target(created.ID), iam.OrganizationInput{
+		Name: renamed, Revision: created.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != renamed || updated.ShortName != created.ShortName {
+		t.Fatal("rename must preserve the short name and store the full display name")
+	}
+	_, err = svc.CreateOrganization(st, principal, iam.OrganizationCreateInput{Name: name + "x"})
+	wantCode(t, err, "INVALID_REQUEST")
+	_, err = svc.UpdateOrganization(st, target(created.ID), iam.OrganizationInput{
+		Name: renamed + "x", Revision: updated.Revision,
+	})
+	wantCode(t, err, "INVALID_REQUEST")
+	_, err = svc.CreateWorkspace(st, created.ID, strings.Repeat("a", 129))
+	wantCode(t, err, "INVALID_REQUEST")
+}
+
+func TestOrganizationNameRejectsInvalidText(t *testing.T) {
+	for _, name := range []string{"", " \t\n", "team\x00name", "\xff"} {
+		wantCode(t, iam.ValidateOrganizationName(name), "INVALID_REQUEST")
+	}
+}

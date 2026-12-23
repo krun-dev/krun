@@ -63,6 +63,7 @@ type Organization struct {
 	OrgID                string          `bun:"org_id,pk"`
 	ShortName            string          `bun:"short_name"`
 	Name                 string          `bun:"name"`
+	FullName             string          `bun:"full_name"`
 	Sources              json.RawMessage `bun:"sources,type:jsonb"`
 	Revision             int             `bun:"revision"`
 	CreatedAt            time.Time       `bun:"created_at"`

@@ -104,11 +104,12 @@ func checkCLIOrganizationManagement(t *testing.T, store *Store) {
 		}
 	}
 
+	fullName := strings.Repeat("组", 170) + "01" // 512 UTF-8 bytes
 	var created Organization
-	mustRun(admin, &created, "org", "create", "--name", "CLI team", "--short-name", "cli-team")
+	mustRun(admin, &created, "org", "create", "--name", fullName, "--short-name", "cli-team")
 	var current Organization
 	mustRun(admin, &current, "org", "get", "--org", created.ID)
-	if current.ID != created.ID || current.ShortName != "cli-team" || current.Name != "CLI team" {
+	if current.ID != created.ID || current.ShortName != "cli-team" || current.Name != fullName {
 		t.Fatalf("unexpected organization: %+v", current)
 	}
 	var permissions struct {

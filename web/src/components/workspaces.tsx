@@ -3,6 +3,7 @@ import { ArrowRight, Boxes } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { OrganizationName, organizationTitle } from "./organization-name";
 import { Field, Loading, PageHeader } from "@/components/common";
 import { api, type List, type Organization } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
@@ -11,8 +12,7 @@ import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-re
 export default function WorkspacesPage({
   workspaceCatalog,
   noOrganization,
-  organizationID,
-  organizationName,
+  organization,
   organizationReference,
   organizations,
   account,
@@ -20,8 +20,7 @@ export default function WorkspacesPage({
 }: {
   workspaceCatalog: string;
   noOrganization: ReactNode;
-  organizationID?: string;
-  organizationName?: string;
+  organization?: Organization;
   organizationReference: string;
   organizations: Organization[];
   account: string;
@@ -35,6 +34,7 @@ export default function WorkspacesPage({
   const [inviteLink, setInviteLink] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const organizationID = organization?.id;
   const workspace = workspaces.find((entry) => entry.workspace_id === account);
   const creationPath =
     !account && canCreate && organizationID
@@ -165,6 +165,7 @@ export default function WorkspacesPage({
           <div className="min-w-0 space-y-5">
             <WorkspaceList
               entries={currentOrganization}
+              organization={organization}
               onSelect={openWorkspace}
             />
             {!!otherWorkspaces.length && (
@@ -191,9 +192,12 @@ export default function WorkspacesPage({
                 });
               }}
             >
-              <p className="text-sm font-medium">
+              <p
+                className="text-sm font-medium"
+                title={organization && organizationTitle(organization)}
+              >
                 {t("在 {{organization}} 创建工作空间", {
-                  organization: organizationName || organizationID,
+                  organization: organization?.name || organizationID,
                 })}
               </p>
               <Field label={t("工作空间名称")}>
@@ -265,9 +269,11 @@ export default function WorkspacesPage({
 
 function WorkspaceList({
   entries,
+  organization,
   onSelect,
 }: {
   entries: Workspace[];
+  organization?: Organization;
   onSelect: (account: string) => void;
 }) {
   if (!entries.length) {
@@ -294,9 +300,12 @@ function WorkspaceList({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block break-words text-sm font-medium">{entry.name}</span>
-              <span className="block break-words text-xs text-muted-foreground">
-                {entry.organization_name || entry.organization_id}
-              </span>
+              <OrganizationName
+                className="block text-xs text-muted-foreground"
+                organization={
+                  organization ?? { name: entry.organization_name || entry.organization_id }
+                }
+              />
             </span>
             <ArrowRight
               size={16}

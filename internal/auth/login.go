@@ -162,12 +162,11 @@ func truncateUTF8(value string, maxBytes int) string {
 }
 
 func ensurePersonalOrganization(st *domain.State, user domain.User, suffix string) error {
-	name := personalOrganizationName(user)
-	if len(name) > 128 {
-		name = strings.TrimSpace(truncateUTF8(name, 128))
-		if name == "" {
-			name = user.ID
-		}
+	// Generated personal names stay compact, independently of the display name limit.
+	const personalNameMaxBytes = 128
+	name := strings.TrimSpace(truncateUTF8(personalOrganizationName(user), personalNameMaxBytes))
+	if iam.ValidateOrganizationName(name) != nil {
+		name = user.ID
 	}
 	shortName := ""
 	if suffix != "" {

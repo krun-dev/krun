@@ -1,5 +1,6 @@
 import { adminNavigation, type AdminSection } from "@/lib/platform";
 import { LanguageSwitch } from "@/components/language";
+import { OrganizationName, OrganizationNameInput } from "@/components/organization-name";
 import { OrganizationSwitcher } from "@/components/organization-switcher";
 import { errorMessage, t } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
@@ -470,7 +471,6 @@ export default function App() {
   // Creation is allowed for system admins always, and for everyone else only
   // when the server enables self-service organizations.
   const canCreateOrg = Boolean(me?.system_admin) || orgSelfService;
-  const scopeName = system ? t("平台管理") : (org?.name ?? t("选择组织"));
   function selectWorkspaceFilter(workspaceID: string) {
     const url = new URL(location.href);
     url.searchParams.delete("account");
@@ -874,7 +874,13 @@ export default function App() {
                     href={homeHref}
                     className="block truncate hover:underline"
                   >
-                    {scopeName}
+                    {system ? (
+                      t("平台管理")
+                    ) : org ? (
+                      <OrganizationName organization={org} />
+                    ) : (
+                      t("选择组织")
+                    )}
                   </a>
                 </li>
                 <li
@@ -975,7 +981,7 @@ export default function App() {
         {managing && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/60 px-4 py-2 text-sm">
             <span className="min-w-0 break-words">
-              {t("平台管理")} · {org?.name || managedReference}
+              {t("平台管理")} · {org ? <OrganizationName organization={org} /> : managedReference}
             </span>
             <Button
               asChild
@@ -988,7 +994,7 @@ export default function App() {
         )}
         {selection && inventoryOrg && (
           <p className="mb-4 text-sm text-muted-foreground">
-            {t("所属组织")} · {inventoryOrg.name}
+            {t("所属组织")} · <OrganizationName organization={inventoryOrg} />
           </p>
         )}
         <Suspense fallback={<Loading />}>
@@ -1021,12 +1027,11 @@ export default function App() {
               workspaceCatalog={workspaceCatalog}
               key={org?.id || ""}
               noOrganization={noOrganization}
-              organizationName={org?.name}
+              organization={org}
               organizationReference={orgReference}
               organizations={orgs}
               account={workspaceAccount}
               canCreate={canCreateWorkspace}
-              organizationID={org?.id}
             />
           ) : orgs.length === 0 && !system ? (
             noOrganization
@@ -1074,8 +1079,11 @@ export default function App() {
                           <div className="rounded-lg bg-secondary p-2.5">
                             <Building2 size={18} />
                           </div>
-                          <div>
-                            <p className="text-sm font-medium">{o.name}</p>
+                          <div className="min-w-0">
+                            <OrganizationName
+                              organization={o}
+                              className="block text-sm font-medium"
+                            />
                             {o.short_name && (
                               <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                                 {o.short_name}
@@ -1273,12 +1281,9 @@ export default function App() {
             }}
           >
             <Field label={t("组织名称")}>
-              <Input
+              <OrganizationNameInput
                 value={orgName}
-                onChange={(e) => setOrgName(e.target.value)}
-                maxLength={128}
-                required
-                placeholder={t("例如：Platform Engineering")}
+                onChange={setOrgName}
               />
             </Field>
             <Field

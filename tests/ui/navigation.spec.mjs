@@ -208,14 +208,20 @@ test("organization short names follow the name until manually edited", async ({ 
   await expect(shortName).toHaveValue("a".repeat(31));
 
   await shortName.fill("platform-team");
-  await name.fill("Infrastructure Team");
+  await name.fill("   ");
+  await expect(name).toHaveJSProperty("validationMessage", "必须提供名称");
+  const fullName = "组".repeat(170) + "01";
+  await name.fill(fullName + "x");
+  await expect(name).toHaveJSProperty("validationMessage", "组织名称最多 512 字节。");
+  await name.fill(fullName);
+  await expect(name).toHaveJSProperty("validationMessage", "");
   await expect(shortName).toHaveValue("platform-team");
   const request = page.waitForRequest(
     (req) => req.method() === "POST" && req.url().endsWith("/api/v1/orgs"),
   );
   await dialog.getByRole("button", { name: "创建组织", exact: true }).click();
   expect((await request).postDataJSON()).toEqual({
-    name: "Infrastructure Team",
+    name: fullName,
     short_name: "platform-team",
   });
   await expect(dialog).toBeHidden();
@@ -672,6 +678,27 @@ test("switching organizations from a Worker opens the new organization's Worker 
 
   await page.reload();
   await expect(page.getByRole("heading", { name: "当前没有可用的工作空间" })).toBeVisible();
+});
+
+test("organization switcher shows the display name and reveals the directory path", async ({ page }) => {
+  const team = { ...organization("org-a"), name: "平台组", full_name: "星河研发中心 / 基础架构部 / 平台组" };
+  await fixture(page, { orgs: [team, organization("org-b")] });
+  await page.goto(origin + "/?page=overview&workspace=org-a");
+  const trigger = page.getByRole("button", { name: "切换组织: 平台组", exact: true });
+  await expect(trigger).toHaveText(team.name);
+  await expect(page.locator("main").getByText(team.name, { exact: true })).toHaveAttribute("title", team.full_name);
+  await expect(page.locator("header").getByText(team.name, { exact: true })).toHaveAttribute("title", team.full_name);
+  const tooltip = page.getByRole("tooltip");
+  await trigger.focus();
+  await expect(tooltip).toHaveText(team.full_name);
+  await page.keyboard.press("Tab");
+  await expect(tooltip).toBeHidden();
+  await trigger.hover();
+  await expect(tooltip).toHaveText(team.full_name);
+  await markPlatform(page, "organization-full-name", [trigger]);
+  await trigger.click();
+  await expect(page.getByRole("menuitemradio", { name: team.name })).toHaveAttribute("title", team.full_name);
+  await expect(page.getByRole("menuitemradio", { name: "org-b" })).toHaveAttribute("title", "org-b");
 });
 
 test("organization switcher supports keyboard selection and escape", async ({ page }) => {
@@ -1795,7 +1822,7 @@ test("platform dashboard loads the configured Grafana views at the selected rang
 
 test("personal and managed catalogs stay separate when searching and switching organizations", async ({ page }) => {
   const own = { ...organization("org-team"), name: "产品团队" };
-  const other = { ...organization("org-ops"), name: "数据平台", short_name: "analytics" };
+  const other = { ...organization("org-ops"), name: "数据平台", full_name: "研发中心 / 数据平台", short_name: "analytics" };
   const project = { workspace_id: "ws-own", name: "产品站点", organization_id: own.id, organization_name: own.name };
   const external = { workspace_id: "ws-external", name: "数据分析", organization_id: other.id, organization_name: other.name };
   const shared = { ...external, workspace_id: "ws-shared", name: "合作项目" };
@@ -1825,7 +1852,7 @@ test("personal and managed catalogs stay separate when searching and switching o
   await expect(search).toBeFocused();
   await search.fill("missing");
   await expect(page.getByText("没有匹配的组织")).toBeVisible();
-  for (const input of ["数据", "ORG-OPS", "Analytics"]) {
+  for (const input of ["数据", "研发中心", "ORG-OPS", "Analytics"]) {
     await search.fill(input);
     await expect(page.getByRole("menuitemradio")).toHaveCount(1);
     await expect(page.getByRole("menuitemradio")).toContainText(other.name);

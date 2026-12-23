@@ -45,6 +45,12 @@ providers:
     issuer: https://sso.example.com
     client_id: test-client
     client_secret: ${TEST_SSO_SECRET}
+    organization_sync:
+      directory_namespace: company
+      organization:
+        id_claim: org_id
+        name_claim: org_name
+        full_name_claim: org_chain
   - id: custom
     source_id: custom-test
     type: oauth2
@@ -69,6 +75,9 @@ providers:
 	c, err := appconfig.LoadConfig(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d := c.Providers[3].Directory; d == nil || d.Organization.FullNameClaim != "org_chain" {
+		t.Fatal("organization full name claim not loaded")
 	}
 	if c.DB != "postgres://test-only/krun_test" {
 		t.Fatal("db did not use the YAML value")

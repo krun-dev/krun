@@ -16,11 +16,14 @@ type User struct {
 	AuthVersion   int    `json:"auth_version"`
 }
 
+const OrganizationNameMaxBytes = 512
+
 type Organization struct {
 	Admission Admission `json:"admission"`
 	ShortName string    `json:"short_name,omitempty"`
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	FullName  string    `json:"full_name,omitempty"`
 	Sources   []string  `json:"allowed_sources"`
 	Revision  int       `json:"revision"`
 }

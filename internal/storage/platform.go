@@ -36,7 +36,7 @@ const usageSQL = `WITH accounts AS (
 ), buckets AS (
  SELECT a.org_id,count(*) AS buckets FROM krun_worker_buckets b JOIN accounts a ON a.account=b.org_id GROUP BY a.org_id
 )
-SELECT o.org_id AS id,o.name,o.short_name,
+SELECT o.org_id AS id,o.name,o.full_name,o.short_name,
  (SELECT count(*) FROM krun_members m WHERE m.org_id=o.org_id) AS members,
  (SELECT count(*) FROM krun_workspaces w WHERE w.org_id=o.org_id) AS workspaces,
  (SELECT count(*) FROM krun_resources r WHERE r.org_id=o.org_id AND kind='worker') AS workers,

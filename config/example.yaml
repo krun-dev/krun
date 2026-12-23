@@ -141,6 +141,7 @@ providers:
     #   organization:
     #     id_claim: department_id
     #     name_claim: department_name
+    #     full_name_claim: department_path # 可选，悬停显示全名。省略或与 name_claim 相同时显示同一名称。
     #     auto_create: false
     #     auto_membership: true
     #   workspace:

@@ -230,11 +230,13 @@ func TestDirectoryGrantAndWorkspaceTransfer(t *testing.T) {
 	const token = "krun_cli_directory"
 	cfg := appconfig.ProviderConfig{Source: "local", Registration: "jit", Directory: &appconfig.DirectorySyncConfig{
 		Namespace: "test-directory", Required: true,
-		Organization: appconfig.DirectoryEntityConfig{IDClaim: "enterprise"},
+		Organization: appconfig.DirectoryEntityConfig{IDClaim: "enterprise", NameClaim: "name", FullNameClaim: "path"},
 		Workspace:    appconfig.DirectoryEntityConfig{IDClaim: "team", AutoCreate: true, AutoMembership: true},
 	}}
 	first := domain.ExternalIdentity{Subject: "directory-person", Directory: &domain.DirectoryClaims{
-		OrganizationID: "company", OrganizationName: "Company", WorkspaceID: "team", WorkspaceName: "Team",
+		OrganizationID: "company", OrganizationName: "Company",
+		OrganizationFullName: strings.Repeat("组", 170) + "01",
+		WorkspaceID:          "team", WorkspaceName: "Team",
 	}}
 	login := authapp.LoginInput{Provider: cfg, Identity: first, SessionToken: "directory-browser"}
 	var problem *domain.APIError
@@ -265,6 +267,9 @@ func TestDirectoryGrantAndWorkspaceTransfer(t *testing.T) {
 		t.Fatalf("unexpected directory Workspaces: %+v", list)
 	}
 	w := list.Items[0]
+	if org := st.Organizations[w.Organization]; org.Name != "Company" || org.FullName != first.Directory.OrganizationFullName {
+		t.Fatal("organization names did not survive login persistence")
+	}
 	workspaceGrant := st.DirectoryGrants[domain.DirectoryKey(cfg.Directory.Namespace, "workspace", w.ID, user)]
 	if workspaceGrant.Role != "viewer" {
 		t.Fatalf("automatic Workspace grant = %+v", workspaceGrant)
@@ -276,7 +281,9 @@ func TestDirectoryGrantAndWorkspaceTransfer(t *testing.T) {
 	mustWorkspaceRequest(t, s, "GET", path, token, "", 200, nil)
 	second := first
 	second.Directory = &domain.DirectoryClaims{
-		OrganizationID: "company", OrganizationName: "Company", WorkspaceID: "team-2", WorkspaceName: "Team 2",
+		OrganizationID: "company", OrganizationName: "Company",
+		OrganizationFullName: "New division / Company",
+		WorkspaceID:          "team-2", WorkspaceName: "Team 2",
 	}
 	loginAgain := func(identity domain.ExternalIdentity, session string) {
 		t.Helper()
@@ -285,6 +292,11 @@ func TestDirectoryGrantAndWorkspaceTransfer(t *testing.T) {
 		}
 	}
 	loginAgain(second, "directory-browser-moved")
+	var org domain.Organization
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/orgs/"+w.Organization, "krun_cli_admin", "", 200, &org)
+	if org.Name != "Company" || org.FullName != second.Directory.OrganizationFullName || org.ID != w.Organization {
+		t.Fatalf("path-only change did not update the mapped organization: %+v", org)
+	}
 	mustWorkspaceRequest(t, s, "GET", path, token, "", 404, nil)
 	mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces", token, "", 200, &list)
 	if len(list.Items) != 1 || list.Items[0].ID == w.ID {
