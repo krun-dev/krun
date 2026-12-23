@@ -37,8 +37,11 @@ KRUN_INTERNAL_DOCS_DIR=../docs-internal npm run docs:dev
 ]
 ```
 
-文中 `{{KRUN_ORIGIN}}` 在浏览器显示和复制时替换为当前 origin，Markdown 原文保留
-占位符。Go 和 OSS 部署时不需要文档服务进程。
+使用 Go 的 `static_dir` 托管时，文档页面、`.md`、`.md.txt` 和 `llms*.txt` 中的
+`{{KRUN_ORIGIN}}` 会替换为控制台的 `public_url`。通过备用域名访问时使用
+`domain_redirect.target_url`。两种入口共用同一份静态产物。
+直接用 OSS 托管时，浏览器会在显示和复制时补全地址，直接下载的原文仍保留占位符。
+
 | 内容 | 入口 |
 | --- | --- |
 | 代码分层与模块边界 | [架构](architecture.md) |

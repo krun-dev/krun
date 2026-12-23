@@ -77,7 +77,7 @@ curl --fail --show-error https://replace-with-worker-host/health
 
 ## 给编码 Agent
 
-可以把本页的「复制 Markdown」结果交给 Agent，并附上任务、项目路径、目标组织、工作空间和环境。原文地址为 `{{KRUN_ORIGIN}}/docs/index.md.txt`；链接中的 `{{KRUN_ORIGIN}}` 需替换为控制台 origin。
+可以把本页的「复制 Markdown」结果交给 Agent，并附上任务、项目路径、目标组织、工作空间和环境。原文地址为 `{{KRUN_ORIGIN}}/docs/index.md.txt`。
 
 Agent 应先检查现有代码、项目配置和测试，按任务读取下列资料；遵循已有项目约定，完成实现和适当测试，并报告验证结果。发布需要明确目标和适当权限；无法取得凭据或访问环境时，说明阻塞和已完成的本地验证，不要索取密码或把密钥写入仓库。
 

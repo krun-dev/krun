@@ -231,7 +231,7 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 
 在 CI 的密钥配置中注入 `CLOUDFLARE_API_TOKEN`，按[准备账号](#1-准备账号)设置 API 地址和工作空间 ID，执行目标核对命令。检出要发布的提交，进入项目目录，按锁文件安装依赖并运行测试。核对 Wrangler 配置中的名称、资源 ID 和绑定后，按[构建并发布](#3-构建并发布)发布并验证业务响应。
 
-每篇文档都可以直接抓取 Markdown 原文（页面顶部「复制 Markdown」即来自该端点）：将页面 URL 末尾的 `.html` 替换为 `.md.txt`，例如 `{{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt`。`{{KRUN_ORIGIN}}` 占位符替换为控制台 origin。给编码 Agent 的入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
+每篇文档都可以直接抓取 Markdown 原文（页面顶部「复制 Markdown」即来自该端点）：将页面 URL 末尾的 `.html` 替换为 `.md.txt`，例如 `{{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt`。给编码 Agent 的入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
 
 ## 更多示例
 

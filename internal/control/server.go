@@ -253,7 +253,10 @@ func (s *Server) routes() {
 			staticRoot = consoleRoot
 		}
 	}
-	fs := http.FileServer(http.Dir(staticRoot))
+	files := http.FileServerFS(consoleFS{
+		FS:     os.DirFS(staticRoot),
+		origin: strings.TrimSuffix(s.Config.PublicURL, "/"),
+	})
 	publicOrigin, _ := url.Parse(s.Config.PublicURL)
 	redirect := s.consoleDomainRedirect(publicOrigin)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +276,7 @@ func (s *Server) routes() {
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
 		}
-		fs.ServeHTTP(w, r)
+		files.ServeHTTP(w, r)
 	})
 }
 
