@@ -127,6 +127,8 @@ key = credential.key;
 writeFileSync(generatedPath('api-key.json'), JSON.stringify({key, expires_at: credential.expires_at}), {mode: 0o600});
 chmodSync(generatedPath('api-key.json'), 0o600);
 const service = await api(scope + '/workers', 'POST', {name: 'orders-' + run}, 201);
+assert.equal(service.organization_id, org.id);
+assert.equal(service.workspace_id, workspace);
 const base = scope + '/workers/' + service.id;
 const previewsPath = '/api/v1/cloudflare/client/v4/accounts/' + workspace + '/workers/workers/' + service.id + '/previews';
 async function createPreview(name){return (await api(previewsPath,'POST',{name},200)).result;}
@@ -153,6 +155,11 @@ async function invokeAt(address,host,pathname='/',headers={},method='GET',body='
  return JSON.parse(kubectl('exec','-n','workers-mvp','deploy/tester','--','node','-e',script,pathname,host,JSON.stringify(headers),method,body));
 }
 async function invoke(host,pathname='/',headers={}){return invokeAt(gateway,host,pathname,headers)}
+// The Gateway ring hashes :authority. Vary only the port for replica probes:
+// Krun routes the same hostname while Envoy samples different ring keys.
+function probeReplica(host, attempt, pathname = '/') {
+ return invoke(host + ':' + (10000 + attempt), pathname);
+}
 function environmentHost(environment,domain='internal'){
  const direct=environment.display_hosts&&environment.display_hosts[domain];
  if(direct)return direct;
@@ -224,7 +231,7 @@ await check('authenticated real Kubernetes build finalizes S3 archive', async ()
   assert.equal(artifact.state, 'finalized');
   assert.equal(artifact.storage_location_id, 'primary');
   assert.equal(artifact.bucket, bucket);
-  assert(artifact.object_key.endsWith('/bundle.tar.gz'));
+  assert.equal(artifact.object_key, 'v1/' + workspace + '/sha256/' + artifact.archive_sha256 + '/bundle.tar.gz');
   assert(artifact.archive_size_bytes > 0);
 
   const log = await readBuildLog(b1.id);
@@ -302,7 +309,7 @@ await check('API Key is scoped to environment and cannot publish production', as
 await check('preview lifecycle: create, publish with own variables, then delete',async()=>{await createPreview('demo-preview');await api(base+'/environments/demo-preview','PATCH',{expected_revision:1,variables:{GREETING:'preview-value'}});await publish(b1.id,'demo-preview',0);const envs=(await api(base+'/environments')).items;const stage=envs.find(e=>e.name==='demo-preview');assert.equal((await invoke(environmentHost(stage))).body.greeting,'preview-value');await api(previewsPath+'/demo-preview','DELETE',undefined,200);assert.equal((await api(base+'/environments')).items.some(e=>e.name==='demo-preview'),false);const recreated=await createPreview('demo-preview');await api(previewsPath+'/demo-preview','DELETE',undefined,200);return {deleted:'demo-preview',recreated:recreated.name,baseline:envs.find(e=>e.name==='production').name};});
 await check('business network and platform credentials are absent',async()=>{const r=await invoke(hostTest,'/probe');assert.equal(r.status,200);assert.equal(r.body.blocked,true);assert.equal(r.body.tcpBlocked,true);assert(!r.body.bindings.some(n=>['PLATFORM','LOADER','RUNTIME_TOKEN','MANAGEMENT_TOKEN'].includes(n)));return r.body;});
 await check('build idempotency and content addressed Artifact deduplication',async()=>{const data={environment:'fix-auth',...source('v1-'+run),idempotency_key:randomUUID()};const a=await api(base+'/builds','POST',data,202);const b=await api(base+'/builds','POST',data);assert.equal(a.id,b.id);const done=await poll(base+'/builds/'+a.id,['succeeded']);assert.equal(done.artifact_id,b1.artifact_id);const conflict=await request(base+'/builds','POST',{...data,...source('different')});assert.equal(conflict.status,409);return {same_build:a.id,artifact:done.artifact_id};});
-await check('invalid paths and cross-service Artifact access rejected',async()=>{const r=await request(base+'/builds','POST',{environment:'fix-auth',entrypoint:'../bad.ts',files:{'../bad.ts':'x'},idempotency_key:randomUUID()});assert.equal(r.status,422);const other=await api(scope+'/workers','POST',{name:'unrelated'},201);const x=await request(scope+'/workers/'+other.id+'/artifacts/'+b1.artifact_id);assert.equal(x.status,404);return {path:r.status,other_service:x.status};});
+await check('invalid paths and cross-service Artifact access rejected',async()=>{const r=await request(base+'/builds','POST',{environment:'fix-auth',entrypoint:'../bad.ts',files:{'../bad.ts':'x'},idempotency_key:randomUUID()});assert.equal(r.status,422);const other=await api(scope+'/workers','POST',{name:'unrelated-'+run},201);const x=await request(scope+'/workers/'+other.id+'/artifacts/'+b1.artifact_id);assert.equal(x.status,404);return {path:r.status,other_service:x.status};});
 await check('publishing never restarted the runtime Pods',async()=>{const now=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp);assert.deepEqual(now.map(p=>p.metadata.uid).sort(),initialPods.map(p=>p.uid).sort());assert(now.every(p=>p.status.containerStatuses[0].restartCount===initialPods.find(x=>x.uid===p.metadata.uid).restarts));return initialPods;});
 writeFileSync(generatedPath('test-service.json'),JSON.stringify({org:org.id,workspace,service:service.id,base,hostTest,hostProd,b1:b1.id,prodFirst:prodFirst.version_id},null,2));
 await check('control restart recovers durable state and object-backed code',async()=>{kubectl('rollout','restart','deployment/backend','-n','workers-mvp');kubectl('rollout','status','deployment/backend','-n','workers-mvp','--timeout=120s');await startForward();const history=await api(base+'/environments/production/history');assert.equal(history.items.length,3);assert.equal((await invoke(hostProd)).body.version,'v1-'+run);return {history:history.items.length};});
@@ -351,7 +358,7 @@ await check('rollback recovers a committed version with stalled runtime adoption
  const previous=await api(base+'/operations/'+queued.id);assert(['superseded','available'].includes(previous.state));assert.equal((await invoke(hostProd)).body.version,'v1-'+run);
  return {previous:queued.id,previous_state:previous.state,recovery:rollback.id};
 });
-await check('replacement runtime Pod cold-loads the current object-backed Version',async()=>{const old=initialPods[0];kubectl('delete','pod',old.name,'-n','workers-mvp');kubectl('rollout','status','deployment/runtime-default','-n','workers-mvp','--timeout=120s');const pods=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp);const replacement=pods.find(p=>!initialPods.some(x=>x.uid===p.metadata.uid));assert(replacement);let r;for(let i=0;i<16;i++){r=await invoke(hostProd);if(r.headers['x-krun-pod']===replacement.metadata.uid)break;}assert.equal(r.headers['x-krun-pod'],replacement.metadata.uid);assert.equal(r.body.version,'v1-'+run);return {replaced:old.uid,replacement:replacement.metadata.uid,response:r.body};});
+await check('replacement runtime Pod cold-loads the current object-backed Version',async()=>{const old=initialPods[0];kubectl('delete','pod',old.name,'-n','workers-mvp');kubectl('rollout','status','deployment/runtime-default','-n','workers-mvp','--timeout=120s');const pods=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp);const replacement=pods.find(p=>!initialPods.some(x=>x.uid===p.metadata.uid));assert(replacement);let r;for(let i=0;i<16;i++){r=await probeReplica(hostProd,i);if(r.headers['x-krun-pod']===replacement.metadata.uid)break;}assert.equal(r.headers['x-krun-pod'],replacement.metadata.uid);assert.equal(r.body.version,'v1-'+run);return {replaced:old.uid,replacement:replacement.metadata.uid,response:r.body};});
 let assetBuild,assetVersion,assetArtifact;
 await check('full-stack example source and static assets build as one Artifact',async()=>{
  const upload=await api(base+'/source-uploads','POST',{},201);
@@ -495,10 +502,16 @@ await check('site pagination is complete and shared Gateway routes stay bounded'
 });
 await check('resource configuration separates deployment targets and reports current Ready membership',async()=>{
  const epoch=sql("SELECT value FROM krun_meta WHERE key='worker_config_epoch'");assert.match(epoch,/^[0-9a-f]{32}$/);
+ // Routes are subscribed on demand. Idle subscriptions may have expired while
+ // creating the pagination fixtures, and an empty subscriber set is current.
+ const probe = await invoke(hostProd, '/api/health');
+ assert.equal(probe.status, 200);
+ assert.equal(probe.body.service, 'krun-workers-fullstack');
+ assert.equal(probe.body.environment, 'production');
  let propagation;
  for(let attempt=0;attempt<40;attempt++){
   propagation=await api(base+'/environments/production/propagation');
-  if(propagation.state==='current')break;
+  if(propagation.state==='current' && propagation.applied > 0)break;
   await sleep(500);
  }
  assert.equal(propagation.config_epoch,epoch);
@@ -508,8 +521,11 @@ await check('resource configuration separates deployment targets and reports cur
  assert.equal(propagation.applied+propagation.unsubscribed,propagation.total);
  assert(propagation.target_generation>0);
  assert(Number(sql(`SELECT count(*) FROM worker_runtime_bindings WHERE host='${hostProd}' AND fixed_version_id=''`))>0);
- const stored=Number(sql(`SELECT generation FROM worker_runtime_generations WHERE kind='deployment' AND resource_id='${service.id}/production'`));
+ const target = JSON.parse(sql(`SELECT json_build_object('generation', generation, 'incarnation', incarnation)
+   FROM worker_runtime_generations WHERE kind='deployment' AND resource_id='${service.id}/production' AND deleted_at IS NULL`));
+ const stored = target.generation;
  assert.equal(propagation.target_generation,stored);
+ assert.equal(propagation.incarnation, target.incarnation);
  return {protocol:2,target_generation:stored,applied:propagation.applied,unsubscribed:propagation.unsubscribed,ready_members:propagation.total};
 });
 await check('background GC removes indexed artifact files and preserves live assets',async()=>{
@@ -580,7 +596,19 @@ const publishPair = (revision, percentage) => api(base + '/environments/producti
  idempotency_key: randomUUID(),
 }, 202);
 
-await check('dual-version publish stays committed while one serving Pod lags', async () => {
+const readPropagation = () => api(base + '/environments/production/propagation');
+async function waitForServingPool(size) {
+ for (let attempt = 0; attempt < 120; attempt++) {
+  const status = await readPropagation();
+  if (status.state === 'current' && status.membership_confirmed &&
+      status.total === size && status.applied > 0 &&
+      status.applied + status.unsubscribed === size) return status;
+  await sleep(500);
+ }
+ assert.fail('serving pool did not converge');
+}
+
+await check('available publish reports incomplete propagation while one serving Pod lags', async () => {
  const before = await production();
  const routes = servingRoutes();
  const pods = runtimePods();
@@ -588,7 +616,7 @@ await check('dual-version publish stays committed while one serving Pod lags', a
  const slow = pods[0];
  let warm = false;
  for (let attempt = 0; attempt < 16 && !warm; attempt++) {
-  const response = await invoke(hostProd, '/api/health');
+  const response = await probeReplica(hostProd, attempt, '/api/health');
   warm = response.headers['x-krun-pod'] === slow.metadata.uid &&
    response.body?.service === 'krun-workers-fullstack';
  }
@@ -610,11 +638,12 @@ await check('dual-version publish stays committed while one serving Pod lags', a
   firewall('-I', 'INPUT', '--sport');
   inboundBlocked = true;
   operation = await publishPair(before.deployment_revision, 0);
-  await poll(base + '/operations/' + operation.id, ['committed']);
+  // Availability requires one prepared Pod. Propagation tracks all Ready members.
+  await poll(base + '/operations/' + operation.id, ['available']);
   let oldResponse;
   let newResponse;
   for (let attempt = 0; attempt < 20 && (!oldResponse || !newResponse); attempt++) {
-   const response = await invoke(hostProd, '/api/health');
+   const response = await probeReplica(hostProd, attempt, '/api/health');
    if (response.headers['x-krun-pod'] === slow.metadata.uid && response.body?.service === 'krun-workers-fullstack') {
     oldResponse = response;
    }
@@ -625,7 +654,12 @@ await check('dual-version publish stays committed while one serving Pod lags', a
   }
   assert(oldResponse, 'lagging Pod should still serve its previous version');
   assert(newResponse, 'healthy Pod should adopt the new release');
-  assert.equal((await api(base + '/operations/' + operation.id)).state, 'committed');
+  const partial = await readPropagation();
+  assert.equal(partial.membership_confirmed, true);
+  assert.equal(partial.total, pods.length);
+  assert.notEqual(partial.state, 'current');
+  assert.equal(partial.applied, 1);
+  assert.equal(partial.lagging + partial.unknown, 1);
  } finally {
   try {
    if (inboundBlocked) firewall('-D', 'INPUT', '--sport');
@@ -634,6 +668,8 @@ await check('dual-version publish stays committed while one serving Pod lags', a
   }
  }
  await poll(base + '/operations/' + operation.id, ['available']);
+ const recovered = await waitForServingPool(pods.length);
+ assert.equal(recovered.applied, pods.length);
  const after = await production();
  assert.equal(environmentHost(after), hostProd);
  assert.deepEqual(servingRoutes(), routes);
@@ -657,8 +693,9 @@ await check('scaling a serving pool keeps the split and weight changes reuse the
   const current = await production();
   const weighted = await publishPair(current.deployment_revision, 100);
   await poll(base + '/operations/' + weighted.id, ['available']);
+  await waitForServingPool(initial.length + 1);
   for (let attempt = 0; attempt < 24 && observed.size < initial.length + 1; attempt++) {
-   const response = await invoke(hostProd);
+   const response = await probeReplica(hostProd, attempt);
    assert.equal(response.status, 200);
    assert.equal(response.body.version, 'v2-' + run);
    observed.add(response.headers['x-krun-pod']);
@@ -673,8 +710,9 @@ await check('scaling a serving pool keeps the split and weight changes reuse the
  const environment = await production();
  const weighted = await publishPair(environment.deployment_revision, 0);
  await poll(base + '/operations/' + weighted.id, ['available']);
+ await waitForServingPool(remaining.size);
  for (let attempt = 0; attempt < 8; attempt++) {
-  const response = await invoke(hostProd);
+  const response = await probeReplica(hostProd, attempt);
   assert.equal(response.body.version, 'v1-' + run);
   assert(remaining.has(response.headers['x-krun-pod']), 'removed Pod must receive no new requests');
  }

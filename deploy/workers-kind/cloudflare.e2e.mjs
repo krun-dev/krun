@@ -921,8 +921,25 @@ function gradualFixture(workerName, marker) {
   );
   return asset;
 }
+// The Gateway hashes :authority. Keep one stable authority per replica so
+// version and cache checks can revisit both Pods without changing the path.
+async function discoverReplicaHosts(gateway) {
+  const hosts = new Map();
+  for (let attempt = 0; attempt < 32 && hosts.size < 2; attempt++) {
+    const host = attempt === 0 ? gateway.host : gateway.host + ":" + (10000 + attempt);
+    const response = await gatewayRequest({ ...gateway, host }, "/version");
+    assert.equal(response.status, 200, response.body);
+    const pod = response.headers["x-krun-pod"];
+    assert(pod, "response should identify the serving Pod");
+    if (!hosts.has(pod)) hosts.set(pod, host);
+  }
+  assert.equal(hosts.size, 2, "expected both serving Pods");
+  gateway.replicaHosts = [...hosts.values()];
+  gateway.nextReplica = 0;
+}
 async function gatewayVersion(gateway, headers = {}, url = "/version") {
-  const response = await gatewayRequest(gateway, url, headers);
+  const host = gateway.replicaHosts[gateway.nextReplica++ % gateway.replicaHosts.length];
+  const response = await gatewayRequest({ ...gateway, host }, url, headers);
   assert.equal(response.status, 200, response.body);
   const value = JSON.parse(response.body);
   assert.equal(response.headers["x-krun-version"], value.version);
@@ -996,6 +1013,7 @@ await check("Wrangler stages a second version without changing production traffi
   assert.equal(view.id, candidate.id);
   assert.equal(view.annotations["workers/tag"], "gradual-v2");
   await deployGradual(100, 0, "Stage candidate");
+  await discoverReplicaHosts(gradualGateway);
   await uniformVersion(old.id);
   const candidateAsset = await gatewayRequest(gradualGateway, "/assets/" + gradualAssets[1].file);
   assert(!candidateAsset.body.includes(gradualAssets[1].content));
@@ -1253,6 +1271,7 @@ await check(
       );
       assert.equal(crossWorker.success, false);
 
+      await discoverReplicaHosts(gateway);
       const keys = new Map();
       // A deployment can be available while a second Pod still serves the
       // previous version. Confirm each assignment on both Pods before warming.
