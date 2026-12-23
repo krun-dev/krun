@@ -176,7 +176,21 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 			if err := configfile.DecodeJSON(raw, &data); err != nil {
 				return Identity{}, err
 			}
-			return p.visitorIdentity(id, data)
+			groupData := data
+			if p.visitor.GroupsSource == "userinfo" {
+				endpoint, err := url.Parse(p.Oidc.UserInfoEndpoint())
+				issuer, _ := url.Parse(p.Config.Issuer)
+				if err != nil || endpoint.Scheme != "https" || issuer == nil || endpoint.Host != issuer.Host {
+					return Identity{}, errors.New("Access UserInfo must use HTTPS on the configured issuer host")
+				}
+				if err := p.userInfoClaims(ctx, token, verified.Subject, &raw); err != nil {
+					return Identity{}, err
+				}
+				if err := configfile.DecodeJSON(raw, &groupData); err != nil {
+					return Identity{}, err
+				}
+			}
+			return p.visitorIdentity(id, data, groupData)
 		}
 		if claim := p.Config.OIDCUserIDClaim; claim != "" {
 			var values map[string]json.RawMessage
@@ -192,12 +206,7 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 			var values map[string]json.RawMessage
 			var err error
 			if sync.ClaimsSource == "userinfo" {
-				info, infoErr := p.Oidc.UserInfo(ctx, oauth2.StaticTokenSource(token))
-				if infoErr != nil || info.Subject != verified.Subject {
-					err = errors.New("OIDC UserInfo unavailable or subject mismatch")
-				} else {
-					err = info.Claims(&values)
-				}
+				err = p.userInfoClaims(ctx, token, verified.Subject, &values)
 			} else {
 				err = verified.Claims(&values)
 			}
@@ -288,9 +297,17 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 	email, _ := Mapped(data, p.Config.EmailPath, false)
 	id := Identity{Subject: subject, Name: name, Email: email}
 	if p.visitor != nil {
-		return p.visitorIdentity(id, data)
+		return p.visitorIdentity(id, data, data)
 	}
 	return id, nil
+}
+
+func (p *Provider) userInfoClaims(ctx context.Context, token *oauth2.Token, subject string, dst any) error {
+	info, err := p.Oidc.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	if err != nil || info.Subject != subject {
+		return errors.New("OIDC UserInfo unavailable or subject mismatch")
+	}
+	return info.Claims(dst)
 }
 
 func Mapped(data any, path string, required bool) (string, error) {

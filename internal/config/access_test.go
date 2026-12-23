@@ -40,6 +40,17 @@ func TestAccessLoadsThroughMainConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := cfg.Access
+	if a.Providers[0].GroupsSource != "id_token" {
+		t.Fatal("expected ID token groups in example")
+	}
+	withUserInfo := strings.Replace(text, "groups_source: id_token", "groups_source: userinfo", 1)
+	if err := os.WriteFile(file, []byte(withUserInfo), 0600); err != nil {
+		t.Fatal(err)
+	}
+	userInfoConfig, err := LoadConfig(file)
+	if err != nil || userInfoConfig.Access.Providers[0].GroupsSource != "userinfo" {
+		t.Fatalf("failed to configure UserInfo groups: %v", err)
+	}
 	var jwks jose.JSONWebKeySet
 	if !a.Enabled || len(a.RuleTypes) != 5 || json.Unmarshal(a.JWKS(), &jwks) != nil ||
 		len(jwks.Keys) != 1 || !jwks.Keys[0].IsPublic() || jwks.Keys[0].KeyID == "" || jwks.Keys[0].Algorithm != "RS256" {
@@ -82,6 +93,12 @@ func TestAccessLoadsThroughMainConfig(t *testing.T) {
 		"duplicate provider": func(a *AccessConfig) { a.Providers = []AccessProvider{a.Providers[0], a.Providers[0]} },
 		"empty claim": func(a *AccessConfig) {
 			a.Providers = []AccessProvider{{ID: "p", ProviderRef: "company", GroupsClaims: []string{""}}}
+		},
+		"unknown groups source": func(a *AccessConfig) {
+			a.Providers = []AccessProvider{{ID: "p", ProviderRef: "company", GroupsSource: "other", GroupsClaims: []string{"teams"}}}
+		},
+		"missing group mapping": func(a *AccessConfig) {
+			a.Providers = []AccessProvider{{ID: "p", ProviderRef: "company", GroupsSource: "userinfo"}}
 		},
 		"unsupported rule": func(a *AccessConfig) { a.RuleTypes = []AccessRuleType{{Type: "invalid"}} },
 		"ttl":              func(a *AccessConfig) { a.CenterSessionTTL = "-1m" },

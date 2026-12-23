@@ -52,12 +52,12 @@ func TestAccessOAuthMapping(t *testing.T) {
 		t.Fatal("Access mutated the console provider")
 	}
 	bad := map[string]any{"profile": map[string]any{"id": "42", "verified": "true"}}
-	user, err := provider.visitorIdentity(Identity{Subject: "u42"}, bad)
+	user, err := provider.visitorIdentity(Identity{Subject: "u42"}, bad, bad)
 	if err != nil || user.EmailVerified {
 		t.Fatal("non-boolean verification accepted")
 	}
 	bad["groups"] = []any{map[string]any{"name": "infra"}}
-	if _, err := provider.visitorIdentity(Identity{Subject: "u42"}, bad); err == nil {
+	if _, err := provider.visitorIdentity(Identity{Subject: "u42"}, bad, bad); err == nil {
 		t.Fatal("invalid groups accepted")
 	}
 }

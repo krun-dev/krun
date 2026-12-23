@@ -21,7 +21,7 @@ func (p *Provider) ForAccess(mapping appconfig.AccessProvider, callback string) 
 	return &visitor
 }
 
-func (p *Provider) visitorIdentity(id Identity, data any) (Identity, error) {
+func (p *Provider) visitorIdentity(id Identity, data, groupData any) (Identity, error) {
 	cfg := p.visitor
 	id.Visitor = &domain.VisitorClaims{Groups: []string{}}
 	if p.Oidc != nil {
@@ -48,12 +48,20 @@ func (p *Provider) visitorIdentity(id Identity, data any) (Identity, error) {
 	}
 	seen := map[string]bool{}
 	for _, claim := range cfg.GroupsClaims {
-		raw, err := Lookup(data, claim)
+		raw, err := Lookup(groupData, claim)
 		if err != nil {
+			if cfg.GroupsSource == "userinfo" {
+				return Identity{}, errors.New("missing UserInfo groups claim")
+			}
 			continue
 		}
-		values, ok := raw.([]any)
-		if !ok {
+		var values []any
+		switch v := raw.(type) {
+		case string:
+			values = []any{v}
+		case []any:
+			values = v
+		default:
 			return Identity{}, errors.New("invalid visitor groups claim")
 		}
 		for _, item := range values {

@@ -11,6 +11,14 @@ Access 默认关闭。业务负责人按 Worker 环境配置访问权限，平�
 5. 使用密钥管理系统向所有 Go 副本注入同一份专用 RSA 私钥，示例变量为 `KRUN_ACCESS_SIGNING_KEY`。使用 PEM 编码的 PKCS#8 或 PKCS#1，长度 2048 到 4096 位。服务池和应用仅接收公钥。日常签发使用一把私钥，轮换期间可以同时信任多把公钥。
 6. 在所有控制面副本启用 `access.enabled`，确认所有服务池与新控制面重新建立配置连接，再向业务开放策略管理。配置连接会协商 `X-Krun-Access-Protocol: 1`。每个受保护主机须独占根路径前缀 `/`。任一环境受保护时，该 Worker 的共享静态域直链会被拒绝，改用受保护的业务域访问资源。
 
+## OIDC 组映射
+
+默认从已验证的 ID Token 读取组。若身份源仅通过 UserInfo 提供分组，在 `access.providers[]` 中设置 `groups_source: userinfo`，并在 `groups_claims` 中列出所需字段。每个字段可以是单个非空字符串或字符串数组，支持点分路径。Krun 合并并去重各字段的值，保留每条完整路径。OAuth2 登录继续使用用户资料，省略 `groups_source`。
+
+UserInfo 模式在 OIDC 登录回调时额外请求一次与签发者同主机的 HTTPS 端点，校验 `sub` 一致后只读取配置的组字段。账号、邮箱、邮箱验证状态和认证时间仍来自 ID Token。UserInfo 请求失败、主体不一致、配置的字段缺失或类型无效时，回调返回 401。请检查身份源是否返回全部配置字段，无组用户应返回空数组。切换来源后，已有会话保留登录时的组信息，需要立即更新时请强制重新认证。
+
+例如字段值为 `/engineering/platform` 时，`group_match: path_prefix` 下的组规则 `/engineering` 会覆盖该用户，同时不会匹配 `/engineering-labs`。允许和排除规则都按此边界匹配，排除优先。路径开头的斜杠和大小写须与身份源一致。保存策略后，用已授权访客登录并在启用组身份字段的应用中请求 `GET /cdn-cgi/access/get-identity`，确认返回的 `groups` 数组包含完整路径。
+
 ## 签名密钥轮换
 
 `access.signing_key` 是唯一用于签发入口凭据和业务断言的私钥。其公钥自动加入 JWKS。`access.verification_keys` 可选，列表中的每项为一把 2048 到 4096 位 RSA 公钥，采用 PEM 编码的 PKIX（`PUBLIC KEY`）或 PKCS#1（`RSA PUBLIC KEY`）。这些公钥只能用于验签。Krun 按公钥生成 `kid`，合并重复项并按 `kid` 排序，因此新旧副本可以发布相同的 JWKS。
