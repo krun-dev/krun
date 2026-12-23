@@ -186,3 +186,49 @@ func TestORMAndNativeQueriesShareThePool(t *testing.T) {
 		t.Fatalf("pool has %d borrowed connections", acquired)
 	}
 }
+
+func TestOrganizationColumnRoundTrip(t *testing.T) {
+	store := postgresTestStore(t)
+	ctx := t.Context()
+	first := domain.Organization{
+		ID: "org1", ShortName: "team", Name: "Team", FullName: "Division / Team",
+		Sources: []string{"sso"}, Revision: 1,
+		Admission: domain.Admission{RequireOrgMembership: true, DisableMachineKeys: true},
+	}
+	second := domain.Organization{
+		ID: "org2", ShortName: "other", Name: "Other", Sources: []string{"local"}, Revision: 1,
+		Admission: domain.Admission{DisablePersonalKeys: true},
+	}
+	if err := store.Update(ctx, PartitionIAM, func(st *domain.State) error {
+		st.Organizations[first.ID] = first
+		st.Organizations[second.ID] = second
+		st.Revision++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(ctx, PartitionIAM, func(st *domain.State) error {
+		if !reflect.DeepEqual(st.Organizations[first.ID], first) || !reflect.DeepEqual(st.Organizations[second.ID], second) {
+			t.Fatal("organization fields changed during insert or read")
+		}
+		org := st.Organizations[first.ID]
+		org.ShortName = "ignored"
+		org.FullName = ""
+		org.Sources = nil
+		org.Admission = domain.Admission{}
+		org.Revision++
+		st.Organizations[first.ID] = org
+		st.Revision++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, PartitionIAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.Organization{ID: first.ID, Name: first.Name, ShortName: first.ShortName, Revision: 2, Sources: []string{}}
+	if !reflect.DeepEqual(st.Organizations[first.ID], want) || !reflect.DeepEqual(st.Organizations[second.ID], second) {
+		t.Fatalf("unexpected organization update: %+v", st.Organizations)
+	}
+}

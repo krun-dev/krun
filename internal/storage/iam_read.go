@@ -25,7 +25,7 @@ func queueIAMReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader
 		}
 	}
 	add("krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`, readUsers)
-	add("krun_organizations", `SELECT org_id, short_name, name, full_name, sources, revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_organizations`, readOrganizations)
+	add("krun_organizations", selectOrganizationsSQL, readOrganizations)
 	add("krun_members", `SELECT org_id, user_id FROM krun_members`, readMembers)
 	add("krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`, readWorkspaces)
 	add("krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`, readWorkspaceMembers)
@@ -57,35 +57,6 @@ func readUsers(results pgx.BatchResults, st *domain.State) error {
 			return err
 		}
 		st.Users[u.ID] = u
-	}
-	return rows.Err()
-}
-
-func readOrganizations(results pgx.BatchResults, st *domain.State) error {
-	rows, err := results.Query()
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var o domain.Organization
-		var sourcesRaw []byte
-		if err = rows.Scan(
-			&o.ID, &o.ShortName, &o.Name, &o.FullName, &sourcesRaw, &o.Revision,
-			&o.Admission.RequireOrgMembership, &o.Admission.DisablePersonalKeys, &o.Admission.DisableMachineKeys,
-		); err != nil {
-			return err
-		}
-		o.Sources = []string{}
-		if len(sourcesRaw) > 0 {
-			if err = json.Unmarshal(sourcesRaw, &o.Sources); err != nil {
-				return err
-			}
-			if o.Sources == nil {
-				o.Sources = []string{}
-			}
-		}
-		st.Organizations[o.ID] = o
 	}
 	return rows.Err()
 }

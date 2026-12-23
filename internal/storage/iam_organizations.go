@@ -3,10 +3,42 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage/models"
 )
+
+// Reads and inserts use the same columns. The ID and short name are immutable,
+// and created_at is assigned by PostgreSQL.
+var organizationUpdateColumns = []string{
+	"name", "full_name", "sources", "revision",
+	"require_org_membership", "disable_personal_keys", "disable_machine_keys",
+}
+var organizationColumns = append([]string{"org_id", "short_name"}, organizationUpdateColumns...)
+var selectOrganizationsSQL = "SELECT " + strings.Join(organizationColumns, ", ") + " FROM krun_organizations"
+
+func readOrganizations(results pgx.BatchResults, st *domain.State) error {
+	rows, err := results.Query()
+	if err != nil {
+		return err
+	}
+	var org domain.Organization
+	_, err = pgx.ForEachRow(rows, []any{
+		&org.ID, &org.ShortName, &org.Name, &org.FullName, &org.Sources, &org.Revision,
+		&org.Admission.RequireOrgMembership, &org.Admission.DisablePersonalKeys, &org.Admission.DisableMachineKeys,
+	}, func() error {
+		if org.Sources == nil {
+			org.Sources = []string{}
+		}
+		st.Organizations[org.ID] = org
+		// Don't let the JSON decoder reuse a previous organization's slice.
+		org.Sources = nil
+		return nil
+	})
+	return err
+}
 
 func writeOrganizations(ctx context.Context, tx ormTransaction, before, after map[string]domain.Organization) error {
 	for id, organization := range after {
@@ -33,19 +65,15 @@ func writeOrganizations(ctx context.Context, tx ormTransaction, before, after ma
 			DisableMachineKeys:   organization.Admission.DisableMachineKeys,
 		}
 		if !existed {
-			insert := tx.orm.NewInsert().Model(&row).Column(
-				"org_id", "short_name", "name", "full_name", "sources", "revision",
-				"require_org_membership", "disable_personal_keys", "disable_machine_keys",
-			).On("CONFLICT DO NOTHING").Returning("NULL")
+			insert := tx.orm.NewInsert().Model(&row).Column(organizationColumns...).
+				On("CONFLICT DO NOTHING").Returning("NULL")
 			if err := insertLocator(ctx, "Organization short name already exists", insert); err != nil {
 				return err
 			}
 			continue
 		}
-		update := tx.orm.NewUpdate().Model(&row).Column(
-			"name", "full_name", "sources", "revision",
-			"require_org_membership", "disable_personal_keys", "disable_machine_keys",
-		).WherePK().Where("revision = ?", previous.Revision)
+		update := tx.orm.NewUpdate().Model(&row).Column(organizationUpdateColumns...).
+			WherePK().Where("revision = ?", previous.Revision)
 		if err := ormCAS(ctx, "Organization changed", update); err != nil {
 			return err
 		}
