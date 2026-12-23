@@ -5,7 +5,7 @@ sidebar:
   order: 0
 ---
 
-krun 是一个自托管应用平台。它使用 Cloudflare 开源的 [workerd](https://github.com/cloudflare/workerd) 运行 Workers，并提供构建、发布、环境和资源管理。你可以用控制台部署，也可以使用官方 Wrangler 将代码直接发布到 krun。
+krun 是一个自托管应用平台。它使用 Cloudflare 开源的 [workerd](https://github.com/cloudflare/workerd) 运行 Workers，并提供构建、发布、环境和资源管理。推荐用 Cloudflare 的 Wrangler 打包并发布，用 Cloudflare CLI（`cf`）查看版本和构建日志。
 
 ## 适用场景
 
@@ -56,18 +56,20 @@ export default {
 npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
 ```
 
-选择一种发布路径：
+**推荐用 Wrangler 直接发布。** 按[连接 krun 兼容 API](/docs/guides/cloudflare-workers.html#1-准备账号)设置控制台 API 地址、工作空间 ID 和 API Key。已有工作空间 Key 时无需安装 krun CLI。先核对 Worker 名称和目标工作空间，确认有权发布到生产环境后再执行下面的命令。
 
-- **krun CLI**：用登录会话选择工作空间，执行 `krun deploy --path` 上传目录或 ZIP，验证版本和响应。[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)
-- **控制台上传**：在 Workers 中创建 Worker，选择目标环境，打开 **构建 → 部署项目 → 上传部署**，上传项目目录或 ZIP，构建成功后确认发布。[上传部署步骤](/docs/guides/deploy-local-project.html)
-- **Git 仓库**：将项目提交到仓库，在控制台连接仓库并选择项目目录和 ref，构建后发布。项目有依赖时提交锁文件。[仓库构建步骤](/docs/guides/git-repositories.html)
-- **Wrangler / CI**：准备控制台地址、工作空间 ID（`CLOUDFLARE_ACCOUNT_ID`）和有发布权限的 API Key，配置兼容 API 后运行 `npx wrangler@4.173.1 deploy`。[连接及部署步骤](/docs/guides/cloudflare-workers.html)
+```sh
+: "${CLOUDFLARE_API_BASE_URL:?请先配置 krun 的 Cloudflare 兼容 API 地址}"
+: "${CLOUDFLARE_ACCOUNT_ID:?缺少工作空间 ID}"
+: "${CLOUDFLARE_API_TOKEN:?缺少工作空间 API Key}"
+npx wrangler@4.173.1 deploy
+```
 
-控制台仓库构建的变量、Secret 和资源绑定在目标环境配置；不要假设仓库配置会创建资源或自动导入这些设置。凭据不写入代码仓库。
+Wrangler 会随代码提交项目配置中的绑定。使用 PostgreSQL 时，先[配置 Hyperdrive](/docs/guides/workers-hyperdrive.html)，确认预演输出包含 `DB`。如需平台构建，可选[控制台上传](/docs/guides/deploy-local-project.html)或 [Git 仓库](/docs/guides/git-repositories.html)，并在目标环境配置变量、Secret 和资源绑定。
 
 ## 3. 验证结果
 
-在控制台目标环境的 **版本与流量** 确认新版本已生效，复制该环境的访问地址，替换下面的占位地址：
+用 [`cf workers versions list`](/docs/guides/cloudflare-workers.html#4-管理版本和预览)核对上传版本，运行 `npx wrangler@4.173.1 deployments status` 确认流量已切到目标版本。将下面的地址替换为发布结果中的 Worker 地址。
 
 ```sh
 curl --fail --show-error https://replace-with-worker-host/health
@@ -83,10 +85,10 @@ Agent 应先检查现有代码、项目配置和测试，按任务读取下列�
 
 | 任务 | 应读取的 Markdown 原文 |
 | --- | --- |
-| 用 krun CLI 操作 | [从登录到验收](/docs/guides/agent/cli-quickstart.md.txt) · [资源 ID 对照](/docs/guides/agent/resource-model.md.txt) · [常用操作](/docs/guides/agent/cli-recipes.md.txt) · [排障](/docs/guides/agent/troubleshooting.md.txt) |
+| 用 Wrangler 发布、用 cf 检查版本和日志 | [部署与验收](/docs/guides/cloudflare-workers.md.txt) · [Workers 观测](/docs/guides/workers-observability.md.txt) |
 | 编码前的能力边界和 Agent 指引 | [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.md.txt) · [Workers 组件](/docs/guides/component-workers.md.txt) |
-| 项目配置与发布 | [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.md.txt) · [部署概览](/docs/guides/deploy-project.md.txt) · [Wrangler 部署](/docs/guides/cloudflare-workers.md.txt) |
+| 项目配置与发布 | [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.md.txt) · [部署概览](/docs/guides/deploy-project.md.txt) |
 | 文件与数据库 | [对象存储](/docs/guides/component-object-storage.md.txt) · [PostgreSQL / Hyperdrive](/docs/guides/workers-hyperdrive.md.txt) |
-| 示例与排查 | [示例总览](/docs/guides/worker-examples.md.txt) · [Workers 观测](/docs/guides/workers-observability.md.txt) |
+| 参考项目 | [示例总览](/docs/guides/worker-examples.md.txt) |
 
 更多项目参考：[Hono](/docs/guides/examples-hono.html)、[Astro](/docs/guides/examples-astro.html)、[静态页面](/docs/guides/examples-static-site.html)、[Workers + R2](/docs/guides/examples-r2-workers.html)和 [Workers + PostgreSQL](/docs/guides/examples-postgres-todo.html)。[基础概念](/docs/guides/concepts.html)介绍组织、环境和版本；[文档索引](/docs/llms.txt)列出更多内容。krun CLI 是可选的管理工具，安装和用法见 [krun CLI 指南](/docs/guides/krun-cli.html)。

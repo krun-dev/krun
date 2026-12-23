@@ -1,51 +1,30 @@
 ---
 title: 使用 Cloudflare 兼容 API 发布 Workers
-description: 核对工作空间，用 curl 或 Wrangler 发布 Worker 到 krun，查询部署版本并验证响应。
+description: 用 Wrangler 打包并发布 Worker，用 Cloudflare CLI（cf）核对版本和构建日志，验证生产流量和业务响应。
 sidebar:
   order: 2
 ---
 
-krun 提供 Cloudflare Workers 兼容 API。下面用同一个 HTTP Worker 演示两种调用方式。单个 JavaScript 模块可以直接用 curl 上传。TypeScript、多模块、静态资源或带绑定的项目建议用 Wrangler 打包。
+在项目目录使用 **Wrangler** 读取配置、打包依赖并把代码和资源绑定一起发布到 krun。使用 **Cloudflare CLI（`cf`）** 查询上传的版本和[平台构建日志](/docs/guides/workers-observability.html#用-cf-查看构建日志)。两个工具共用 krun 的兼容 API 地址、工作空间 ID 和工作空间 API Key，无需安装 krun CLI。
 
 迁移已有应用时，先核对 [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html)和 [Workers 支持的 API](/docs/guides/component-workers.html)。实时日志和日志专用 Key 见 [Workers 观测](/docs/guides/workers-observability.html#配置日志-cli)。
 
 ## 1. 准备账号
 
-准备目标控制台地址、curl 和 jq。使用 Wrangler 时还需 Node.js 和 npm。若还要运行下文的 `cf@1.1.0`，使用满足其 engines 的 Node.js（例如 24.22.0 至 24.x）。可用 `node -v` 和 `npm view cf@1.1.0 engines` 核对。账号查询与签发 Key 的示例使用 [krun CLI](/docs/guides/krun-cli.html)。已有凭据时，确认目标工作空间 ID 和 Key 的权限。首次使用可运行 `krun login`，再用 `krun workspace list` 查找 `workspace_id`。如果列表为空，请组织管理员创建工作空间并邀请你加入。
+准备 Node.js（推荐 24.22.0 至 24.x）、npm、curl 和 jq。示例使用 `npx` 调用 Wrangler 4.173.1 和 cf 1.1.0。用 `node -v` 和 `npm view cf@1.1.0 engines` 检查兼容性。
+
+从目标工作空间获取 ID 和有发布权限的 API Key。没有 Key 时请管理员按[部署策略](#创建可部署的-api-key)签发。已有凭据可直接按下文核对目标。
 
 控制台创建 Worker 时也要确认目标工作空间 ①。
 
 ![① 创建资源时选中的工作空间](/docs/images/workspace-resource-create.png)
 
-把下面的工作空间 ID 换成真实值。通过密钥管理系统注入环境变量 `CLOUDFLARE_API_TOKEN`，没有 Key 时先完成下一节。项目配置里如果有 `account_id`，它也应指向同一个工作空间。
+把下面的工作空间 ID 换成真实值。通过密钥管理系统注入环境变量 `CLOUDFLARE_API_TOKEN`。项目配置里如果有 `account_id`，它也应指向同一个工作空间。
 
 ```sh
 export CLOUDFLARE_API_BASE_URL={{KRUN_ORIGIN}}/api/v1/cloudflare/client/v4
 export CLOUDFLARE_ACCOUNT_ID=replace-with-workspace-id
 ```
-
-### 创建可部署的 API Key
-
-工作空间管理员可以签发下面的机器 Key，用于首次创建和发布 Worker。运行前将 `ORG_ID` 和 `WORKSPACE_ID` 替换为目标组织和工作空间的 ID。仅更新已有 Worker 时，移除 `worker.create`，并把 `all_in_workspace: true` 换成 `ids: [WORKER_ID]`，限定到指定的 Worker。
-
-```sh
-cat > deploy-policy.yaml <<'EOF'
-name: wrangler-deploy
-expires_in: 86400
-policy:
-  schema_version: 1
-  statements:
-    - effect: allow
-      resource: {kind: workspace, ids: [WORKSPACE_ID]}
-      actions: [workspace.read, worker.list, worker.create, worker.hostname.read, worker.hostname.manage]
-    - effect: allow
-      resource: {kind: worker, all_in_workspace: true}
-      actions: [worker.read, worker.update, worker.version.read, worker.version.create, worker.publish]
-EOF
-krun workspace-keys create --org ORG_ID --workspace WORKSPACE_ID --file deploy-policy.yaml
-```
-
-把只显示一次的 `key` 设为 `CLOUDFLARE_API_TOKEN`，请勿提交到代码仓库。工作空间 Key 要显式列出动作。组织级 Key 的通配符无法授权工作空间资源。
 
 ### 核对 API 目标
 
@@ -96,7 +75,7 @@ export default {
 
 ## 3. 构建并发布
 
-以下两种方式**只执行一种**。它们都会发布到生产环境。将 `WORKER_NAME` 设为上面配置中的名称，先检查工作空间内是否有可见的同名 Worker。返回的 `tag` 是 Worker ID。若要更新已有 Worker 却查不到它，先检查权限和工作空间。
+推荐使用 Wrangler。仅首次发布无绑定的单文件示例时，也可用下方的 curl 命令。两种方式**只执行一种**，都会发布到生产环境。将 `WORKER_NAME` 设为上面配置中的名称，先检查工作空间内是否有可见的同名 Worker。返回的 `tag` 是 Worker ID。若要更新已有 Worker 却查不到它，先检查权限和工作空间。
 
 ```sh
 WORKER_NAME=hello-worker
@@ -105,21 +84,9 @@ curl -fsS "$ACCOUNT_URL/workers/scripts" -H "Authorization: Bearer $CLOUDFLARE_A
   jq -e --arg name "$WORKER_NAME" 'select(.success) | [.result[] | select(.id == $name) | {id, tag}]'
 ```
 
-### 直接调用 Workers API
-
-首次发布上面的单文件示例时，使用 `PUT /accounts/{account_id}/workers/scripts/{script}`。表单里的 `main_module` 与文件字段名一致。此示例没有配置绑定或静态资源，请勿直接套用于已有业务。
-
-```sh
-curl -fsS -X PUT "$SCRIPT_URL" \
-  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-  -F 'metadata={"main_module":"index.js","compatibility_date":"2026-09-28"};type=application/json' \
-  -F 'index.js=@src/index.js;type=application/javascript+module' |
-  jq -e 'select(.success and .result.version_id) | .result | {version_id, urls}'
-```
-
 ### 使用 Wrangler
 
-在项目根目录预演打包，检查 `dist` 下的产物。
+在项目根目录预演打包，检查 `dist` 下的产物和终端列出的绑定。使用 PostgreSQL 时，先[核对 Hyperdrive 配置 ID](/docs/guides/workers-hyperdrive.html#使用-wrangler)，确认绑定名与代码中的 `env.DB` 一致。
 
 ```sh
 npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
@@ -134,9 +101,21 @@ npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
 npx wrangler@4.173.1 deploy --name "${WORKER_NAME:?missing Worker name}"
 ```
 
+### 直接调用 Workers API
+
+首次发布上面的单文件示例时，使用 `PUT /accounts/{account_id}/workers/scripts/{script}`。表单里的 `main_module` 与文件字段名一致。此示例没有配置绑定或静态资源，请勿直接套用于已有业务。
+
+```sh
+curl -fsS -X PUT "$SCRIPT_URL" \
+  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  -F 'metadata={"main_module":"index.js","compatibility_date":"2026-09-28"};type=application/json' \
+  -F 'index.js=@src/index.js;type=application/javascript+module' |
+  jq -e 'select(.success and .result.version_id) | .result | {version_id, urls}'
+```
+
 ### 验证生产部署
 
-查询最近一次已提交的部署。若发布请求超时，先核对记录，避免重复提交。
+在项目目录运行 `npx wrangler@4.173.1 deployments status` 查看当前流量分配。需要在脚本中核对版本 ID 时，用以下命令查询最近一次已提交的部署。若发布请求超时，先核对记录，避免重复提交。
 
 ```sh
 curl -fsS "$SCRIPT_URL/deployments" \
@@ -154,6 +133,15 @@ test "$(curl -fsS "$WORKER_URL")" = 'Hello from krun!'
 
 ## 4. 管理版本和预览
 
+沿用前面的环境变量，用 `cf` 列出已上传版本。这里的 `--worker-id` 传 Worker 名称。将要检查的版本 ID 设为 `VERSION_ID`，用第二条命令读取详情。版本已上传不代表它正在接收流量。
+
+```sh
+npx --yes --package=cf@1.1.0 cf workers versions list --worker-id "$WORKER_NAME" --page 1 --per-page 10
+npx --yes --package=cf@1.1.0 cf workers versions get "${VERSION_ID:?缺少版本 ID}" --worker-id "$WORKER_NAME"
+```
+
+使用平台构建服务时，可用 [`cf builds logs`](/docs/guides/workers-observability.html#用-cf-查看构建日志) 按构建 ID 查日志。Wrangler 直接部署时在本地终端查看打包输出。
+
 如果希望先上传版本、稍后再发布：
 
 ```sh
@@ -163,14 +151,6 @@ npx wrangler@4.173.1 versions deploy VERSION_ID@100% --yes
 ```
 
 上传版本不会改变当前生产流量；部署命令将流量全部切换到指定版本。
-
-使用前面配置的环境变量，可以用 Wrangler 或 Cloudflare CLI 查询生产环境的已上传版本。将 `hello-worker` 换成自己的 Worker 名称，将 `VERSION_ID` 换成查询结果中的版本 ID。
-
-```sh
-npx wrangler@4.173.1 versions list
-npx --yes --package=cf@1.1.0 cf workers versions list --worker-id hello-worker --page 1 --per-page 10
-npx --yes --package=cf@1.1.0 cf workers versions get VERSION_ID --worker-id hello-worker
-```
 
 将下面的 `STABLE_VERSION` 和 `CANDIDATE_VERSION` 换成同一 Worker 的两个版本 ID：
 
@@ -222,9 +202,10 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 
 | Wrangler 报错 | 平台原因 | 处理 |
 | --- | --- | --- |
-| `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID 和 Key。已有 Worker 可用 `krun check --kind worker --id ORG_ID/workspaces/WORKSPACE_ID/workers/WORKER_ID --action worker.publish --env production` 验证策略 |
-| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该工作空间 | 运行 `krun workspace list`，核对 `CLOUDFLARE_ACCOUNT_ID` 和 Worker 名称 |
+| `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID、Key、目标 Worker 的 `worker.publish` 权限和环境范围 |
+| `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该工作空间 | 重新[查询目标工作空间](#核对-api-目标)，核对 `CLOUDFLARE_ACCOUNT_ID` 和 Worker 名称 |
 | `code 10021`（创建 R2 桶等资源） | 兼容接口不会按 `wrangler.jsonc` 自动创建桶等资源 | 先在 krun 创建资源并绑定，再把配置中的 `bucket_name` 指向实际桶名 |
+| 应用返回 HTTP 503 `database_not_bound` | 当前版本缺少应用预期的 `DB` 绑定 | 核对 `hyperdrive[].binding` 和 `id`，用 Wrangler 重新发布，确认目标版本接收流量后验证实际读写 |
 | `HYPERDRIVE_NOT_CONFIGURED` | 控制面未配置 Workers 密钥环 | 请平台管理员配置 Workers 密钥环 |
 
 ## 7. 无浏览器自动化部署（Agent / CI）
@@ -232,6 +213,29 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 在 CI 的密钥配置中注入 `CLOUDFLARE_API_TOKEN`，按[准备账号](#1-准备账号)设置 API 地址和工作空间 ID，执行目标核对命令。检出要发布的提交，进入项目目录，按锁文件安装依赖并运行测试。核对 Wrangler 配置中的名称、资源 ID 和绑定后，按[构建并发布](#3-构建并发布)发布并验证业务响应。
 
 每篇文档都可以直接抓取 Markdown 原文（页面顶部「复制 Markdown」即来自该端点）：将页面 URL 末尾的 `.html` 替换为 `.md.txt`，例如 `{{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt`。给编码 Agent 的入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
+
+## 创建可部署的 API Key
+
+以下步骤仅供工作空间管理员使用。登录 [krun CLI](/docs/guides/krun-cli.html) 后签发机器 Key，用于首次创建和发布 Worker。运行前将 `ORG_ID` 和 `WORKSPACE_ID` 替换为目标组织和工作空间的 ID。仅更新已有 Worker 时，移除 `worker.create`，并把 `all_in_workspace: true` 换成 `ids: [WORKER_ID]`，限定到指定的 Worker。
+
+```sh
+cat > deploy-policy.yaml <<'EOF'
+name: wrangler-deploy
+expires_in: 86400
+policy:
+  schema_version: 1
+  statements:
+    - effect: allow
+      resource: {kind: workspace, ids: [WORKSPACE_ID]}
+      actions: [workspace.read, worker.list, worker.create, worker.hostname.read, worker.hostname.manage]
+    - effect: allow
+      resource: {kind: worker, all_in_workspace: true}
+      actions: [worker.read, worker.update, worker.version.read, worker.version.create, worker.publish]
+EOF
+krun workspace-keys create --org ORG_ID --workspace WORKSPACE_ID --file deploy-policy.yaml
+```
+
+把只显示一次的 `key` 设为 `CLOUDFLARE_API_TOKEN`，请勿提交到代码仓库。工作空间 Key 要显式列出动作。组织级 Key 的通配符无法授权工作空间资源。
 
 ## 更多示例
 

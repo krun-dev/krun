@@ -116,22 +116,22 @@ export default defineConfig({
         {
           label: "命令行工具",
           items: [
+            {
+              label: "Wrangler 使用指南",
+              items: [
+                { label: "Wrangler 发布与 cf 查询", slug: "guides/cloudflare-workers" },
+                { label: "配置兼容范围", slug: "guides/wrangler-configuration" },
+              ],
+            },
             "guides/krun-cli",
             {
               label: "Agent 与自动化",
+              collapsed: true,
               items: [
                 "guides/agent/cli-quickstart",
                 "guides/agent/resource-model",
                 "guides/agent/cli-recipes",
                 "guides/agent/troubleshooting",
-              ],
-            },
-            {
-              label: "Wrangler 使用指南",
-              collapsed: true,
-              items: [
-                { label: "部署 Workers", slug: "guides/cloudflare-workers" },
-                { label: "配置兼容范围", slug: "guides/wrangler-configuration" },
               ],
             },
           ],
