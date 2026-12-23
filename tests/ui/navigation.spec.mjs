@@ -208,6 +208,8 @@ test("organization short names follow the name until manually edited", async ({ 
   await expect(shortName).toHaveValue("a".repeat(31));
 
   await shortName.fill("platform-team");
+  await name.fill("   ");
+  await expect(name).toHaveJSProperty("validationMessage", "必须提供名称");
   const fullName = "组".repeat(170) + "01";
   await name.fill(fullName + "x");
   await expect(name).toHaveJSProperty("validationMessage", "组织名称最多 512 字节。");
@@ -684,8 +686,14 @@ test("organization switcher shows the display name and reveals the directory pat
   await page.goto(origin + "/?page=overview&workspace=org-a");
   const trigger = page.getByRole("button", { name: "切换组织: 平台组", exact: true });
   await expect(trigger).toHaveText(team.name);
-  await trigger.hover();
+  await expect(page.locator("main").getByText(team.name, { exact: true })).toHaveAttribute("title", team.full_name);
+  await expect(page.locator("header").getByText(team.name, { exact: true })).toHaveAttribute("title", team.full_name);
   const tooltip = page.getByRole("tooltip");
+  await trigger.focus();
+  await expect(tooltip).toHaveText(team.full_name);
+  await page.keyboard.press("Tab");
+  await expect(tooltip).toBeHidden();
+  await trigger.hover();
   await expect(tooltip).toHaveText(team.full_name);
   await markPlatform(page, "organization-full-name", [trigger]);
   await trigger.click();

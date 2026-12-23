@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import * as Tooltip from "radix-ui/tooltip";
+import { OrganizationName, organizationTitle } from "./organization-name";
 import * as DropdownMenu from "radix-ui/dropdown-menu";
 import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -27,8 +27,9 @@ export function OrganizationSwitcher({
         [id, name, full_name, short_name].some((value) => value?.toLowerCase().includes(query)),
       )
     : organizations;
-  const organization = organizations.find((item) => item.id === value);
-  const name = organization?.name ?? t(organizations.length ? "选择组织" : "未加入组织");
+  const organization = organizations.find((item) => item.id === value) ?? {
+    name: t(organizations.length ? "选择组织" : "未加入组织"),
+  };
 
   return (
     <DropdownMenu.Root
@@ -36,43 +37,31 @@ export function OrganizationSwitcher({
         if (!open) setSearch("");
       }}
     >
-      <Tooltip.Provider delayDuration={300}>
-        <Tooltip.Root>
-          <Tooltip.Trigger asChild>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label={`${t("切换组织")}: ${name}`}
-                disabled={organizations.length === 0}
-                className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-[state=open]:bg-secondary"
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background">
-                  <Building2
-                    size={16}
-                    aria-hidden="true"
-                  />
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
-                <ChevronsUpDown
-                  size={14}
-                  className="shrink-0 text-muted-foreground"
+      <OrganizationName organization={organization}>
+        {(name) => (
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              aria-label={`${t("切换组织")}: ${name}`}
+              disabled={organizations.length === 0}
+              className="flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-[state=open]:bg-secondary"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background">
+                <Building2
+                  size={16}
                   aria-hidden="true"
                 />
-              </button>
-            </DropdownMenu.Trigger>
-          </Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content
-              side="right"
-              sideOffset={8}
-              collisionPadding={12}
-              className="z-50 max-w-[min(24rem,calc(100vw-24px))] break-words rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md"
-            >
-              {organization?.full_name || name}
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+              <ChevronsUpDown
+                size={14}
+                className="shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </button>
+          </DropdownMenu.Trigger>
+        )}
+      </OrganizationName>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           data-searchable={searchable}
@@ -121,7 +110,7 @@ export function OrganizationSwitcher({
                 ref={index === 0 ? firstResult : undefined}
                 key={item.id}
                 value={item.id}
-                title={item.full_name || item.name}
+                title={organizationTitle(item)}
                 onSelect={() => onChange(item.id)}
                 className="flex min-h-10 cursor-default items-center gap-2 rounded-sm px-2 py-2 text-sm outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
