@@ -40,9 +40,9 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 2. 用「按工作空间筛选」缩小范围。切换资源页或刷新时会保留筛选，切换组织后会回到所有工作空间。列表的「工作空间」列和资源详情顶部均显示实际归属。可在「工作空间」详情查看 Wrangler 与 Cloudflare API 使用的 Account ID。
 3. 创建资源时，如果你在当前 Workspace 有创建权限，表单会默认选中它。确认或更换 Workspace 后，再填写资源配置。如果当前没有可用的 Workspace，先从提示进入「创建工作空间」，或请组织管理员创建并授予访问权限。
 
-![① 打开 Workers，② 按工作空间筛选，③ 查看列表中每条资源的归属](images/workspace-collaboration.png)
+![① 打开 Workers，② 按工作空间筛选，③ 查看列表中每条资源的归属](../user-docs/public/images/workspace-collaboration.png)
 
-![① 创建资源时自动选中的工作空间](images/workspace-resource-create.png)
+![① 创建资源时自动选中的工作空间](../user-docs/public/images/workspace-resource-create.png)
 
 Workspace 管理员可以打开「工作空间」，选中一个 Workspace，展开「工作空间协作者」，填入已有用户的 ID 并生成邀请链接。接收者登录自己的账号后打开链接并接受邀请。
 

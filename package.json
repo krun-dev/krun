@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc -b && vite build && astro build --root user-docs && node scripts/package-starlight.mjs && ./scripts/build-cli-downloads.sh",
+    "build": "tsc -b && vite build && astro build --root user-docs && node scripts/package-starlight.mjs && npm run docs:check && ./scripts/build-cli-downloads.sh",
     "check": "tsc -b",
     "test": "go test ./...",
     "test:permissions": "node --experimental-strip-types --test web/src/lib/permissions.test.mjs",
@@ -15,6 +15,7 @@
     "check:web-format": "prettier --check \"web/src/**/*.{ts,tsx,mjs,css,json}\"",
     "format:workers": "prettier --write \"workers/runtime/**/*.js\" \"workers/runtime/test/*.mjs\" deploy/workers-dev/storage.e2e.mjs deploy/workers-kind/cloudflare.e2e.mjs deploy/workers-kind/workspace-move.e2e.mjs deploy/workers-kind/cli.e2e.mjs workers/runtime/package.json \"deploy/workers-dev/fixtures/*.{js,ts}\"",
     "check:workers-format": "prettier --check \"workers/runtime/**/*.js\" \"workers/runtime/test/*.mjs\" deploy/workers-dev/storage.e2e.mjs deploy/workers-kind/cloudflare.e2e.mjs deploy/workers-kind/workspace-move.e2e.mjs deploy/workers-kind/cli.e2e.mjs workers/runtime/package.json \"deploy/workers-dev/fixtures/*.{js,ts}\"",
+    "docs:check": "node scripts/check-docs.mjs",
     "docs:dev": "astro dev --ignore-lock --root user-docs",
     "docs:build": "astro build --root user-docs"
   },
@@ -39,6 +40,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "astro": "^7.4.7",
+    "mdast-util-from-markdown": "^2.1.0",
     "parse5": "^8.1.1",
     "prettier": "3.8.0",
     "starlight-llms-txt": "^0.12.0",

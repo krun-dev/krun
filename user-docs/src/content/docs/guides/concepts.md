@@ -23,6 +23,7 @@ krun CLI 是操作 krun 自身的命令行工具，用于登录、管理组织�
 
 | 需要做什么 | 使用方式 |
 | --- | --- |
+| 使用登录会话上传目录或从仓库发布 | [原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)和[仓库发布](/docs/guides/agent/cli-recipes.html) |
 | 在项目目录构建并直接发布已有 Wrangler 项目 | 配置 krun 兼容 API 地址和凭据后使用 `wrangler deploy`；支持范围见 [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html) |
 | 首次发布单文件 JavaScript Worker | 用 curl 调用 [Workers API](/docs/guides/cloudflare-workers.html#直接调用-workers-api) |
 | 发布本地静态产物 | 用 Wrangler 的 `--assets` 指定目录。见[部署本地项目](/docs/guides/deploy-local-project.html) |

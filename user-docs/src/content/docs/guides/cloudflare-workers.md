@@ -11,11 +11,11 @@ krun 提供 Cloudflare Workers 兼容 API。下面用同一个 HTTP Worker 演�
 
 ## 1. 准备账号
 
-准备目标控制台地址、curl 和 jq。使用 Wrangler 时还需 Node.js 22 或更新版本和 npm。账号查询与签发 Key 的示例使用 [krun CLI](/docs/guides/krun-cli.html)。已有凭据时，确认目标工作空间 ID 和 Key 的权限。首次使用可运行 `krun login`，再用 `krun workspace list` 查找 `workspace_id`。如果列表为空，请组织管理员创建工作空间并邀请你加入。
+准备目标控制台地址、curl 和 jq。使用 Wrangler 时还需 Node.js 和 npm。若还要运行下文的 `cf@1.1.0`，使用满足其 engines 的 Node.js（例如 24.22.0 至 24.x）。可用 `node -v` 和 `npm view cf@1.1.0 engines` 核对。账号查询与签发 Key 的示例使用 [krun CLI](/docs/guides/krun-cli.html)。已有凭据时，确认目标工作空间 ID 和 Key 的权限。首次使用可运行 `krun login`，再用 `krun workspace list` 查找 `workspace_id`。如果列表为空，请组织管理员创建工作空间并邀请你加入。
 
 控制台创建 Worker 时也要确认目标工作空间 ①。
 
-![① 创建资源时选中的工作空间](../../../../../docs/images/workspace-resource-create.png)
+![① 创建资源时选中的工作空间](/docs/images/workspace-resource-create.png)
 
 把下面的工作空间 ID 换成真实值。通过密钥管理系统注入环境变量 `CLOUDFLARE_API_TOKEN`，没有 Key 时先完成下一节。项目配置里如果有 `account_id`，它也应指向同一个工作空间。
 
@@ -222,7 +222,7 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 
 | Wrangler 报错 | 平台原因 | 处理 |
 | --- | --- | --- |
-| `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID 和 Key。已有 Worker 可用 `krun check --kind worker --id WORKER_ID --action worker.publish --env production` 验证策略 |
+| `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID 和 Key。已有 Worker 可用 `krun check --kind worker --id ORG_ID/workspaces/WORKSPACE_ID/workers/WORKER_ID --action worker.publish --env production` 验证策略 |
 | `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该工作空间 | 运行 `krun workspace list`，核对 `CLOUDFLARE_ACCOUNT_ID` 和 Worker 名称 |
 | `code 10021`（创建 R2 桶等资源） | 兼容接口不会按 `wrangler.jsonc` 自动创建桶等资源 | 先在 krun 创建资源并绑定，再把配置中的 `bucket_name` 指向实际桶名 |
 | `HYPERDRIVE_NOT_CONFIGURED` | 控制面未配置 Workers 密钥环 | 请平台管理员配置 Workers 密钥环 |
@@ -231,7 +231,7 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 
 在 CI 的密钥配置中注入 `CLOUDFLARE_API_TOKEN`，按[准备账号](#1-准备账号)设置 API 地址和工作空间 ID，执行目标核对命令。检出要发布的提交，进入项目目录，按锁文件安装依赖并运行测试。核对 Wrangler 配置中的名称、资源 ID 和绑定后，按[构建并发布](#3-构建并发布)发布并验证业务响应。
 
-每篇文档都可以直接抓取 Markdown 原文（页面顶部「复制 Markdown」即来自该端点）：在页面 URL 后加 `.md.txt`，例如 `{{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt`。`{{KRUN_ORIGIN}}` 占位符替换为控制台 origin。给编码 Agent 的入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
+每篇文档都可以直接抓取 Markdown 原文（页面顶部「复制 Markdown」即来自该端点）：将页面 URL 末尾的 `.html` 替换为 `.md.txt`，例如 `{{KRUN_ORIGIN}}/docs/guides/cloudflare-workers.md.txt`。`{{KRUN_ORIGIN}}` 占位符替换为控制台 origin。给编码 Agent 的入口清单见 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html#给编码-agent-的列表)。
 
 ## 更多示例
 

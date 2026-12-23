@@ -13,7 +13,7 @@ krun 是一个自托管应用平台。它使用 Cloudflare 开源的 [workerd](h
 
 ## 从需求到运行
 
-1. 明确应用要做什么、目标组织和环境，选择已有项目或下面的最小示例。
+1. 明确应用要做什么、目标组织、工作空间和环境，选择已有项目或下面的最小示例。
 2. 编写模块格式的 JavaScript / TypeScript Worker，按需要配置静态资源和 binding。先检查 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)；krun 只支持其中列出的能力。
 3. 本地验证代码和构建，再选择 [Git 仓库或上传部署](/docs/guides/deploy-project.html)，或者用 [Wrangler](/docs/guides/cloudflare-workers.html)直接发布。
 4. 在目标环境确认版本生效，访问应用并验证业务行为；检查构建日志、发布状态和 [Workers 观测](/docs/guides/workers-observability.html)。构建成功并不等于运行验证通过。
@@ -58,9 +58,10 @@ npx wrangler@4.173.1 deploy --dry-run --outdir ./dist
 
 选择一种发布路径：
 
+- **krun CLI**：用登录会话选择工作空间，执行 `krun deploy --path` 上传目录或 ZIP，验证版本和响应。[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)
 - **控制台上传**：在 Workers 中创建 Worker，选择目标环境，打开 **构建 → 部署项目 → 上传部署**，上传项目目录或 ZIP，构建成功后确认发布。[上传部署步骤](/docs/guides/deploy-local-project.html)
 - **Git 仓库**：将项目提交到仓库，在控制台连接仓库并选择项目目录和 ref，构建后发布。项目有依赖时提交锁文件。[仓库构建步骤](/docs/guides/git-repositories.html)
-- **Wrangler / CI**：准备控制台地址、组织短名或 ID 和有发布权限的 API Key，配置兼容 API 后运行 `npx wrangler@4.173.1 deploy`。[连接及部署步骤](/docs/guides/cloudflare-workers.html)
+- **Wrangler / CI**：准备控制台地址、工作空间 ID（`CLOUDFLARE_ACCOUNT_ID`）和有发布权限的 API Key，配置兼容 API 后运行 `npx wrangler@4.173.1 deploy`。[连接及部署步骤](/docs/guides/cloudflare-workers.html)
 
 控制台仓库构建的变量、Secret 和资源绑定在目标环境配置；不要假设仓库配置会创建资源或自动导入这些设置。凭据不写入代码仓库。
 
@@ -76,12 +77,13 @@ curl --fail --show-error https://replace-with-worker-host/health
 
 ## 给编码 Agent
 
-可以把本页的「复制 Markdown」结果交给 Agent，并附上任务、项目路径、目标组织和环境。原文地址为 `{{KRUN_ORIGIN}}/docs/index.md.txt`；链接中的 `{{KRUN_ORIGIN}}` 需替换为控制台 origin。
+可以把本页的「复制 Markdown」结果交给 Agent，并附上任务、项目路径、目标组织、工作空间和环境。原文地址为 `{{KRUN_ORIGIN}}/docs/index.md.txt`；链接中的 `{{KRUN_ORIGIN}}` 需替换为控制台 origin。
 
 Agent 应先检查现有代码、项目配置和测试，按任务读取下列资料；遵循已有项目约定，完成实现和适当测试，并报告验证结果。发布需要明确目标和适当权限；无法取得凭据或访问环境时，说明阻塞和已完成的本地验证，不要索取密码或把密钥写入仓库。
 
 | 任务 | 应读取的 Markdown 原文 |
 | --- | --- |
+| 用 krun CLI 操作 | [从登录到验收](/docs/guides/agent/cli-quickstart.md.txt) · [资源 ID 对照](/docs/guides/agent/resource-model.md.txt) · [常用操作](/docs/guides/agent/cli-recipes.md.txt) · [排障](/docs/guides/agent/troubleshooting.md.txt) |
 | 编码前的能力边界和 Agent 指引 | [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.md.txt) · [Workers 组件](/docs/guides/component-workers.md.txt) |
 | 项目配置与发布 | [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.md.txt) · [部署概览](/docs/guides/deploy-project.md.txt) · [Wrangler 部署](/docs/guides/cloudflare-workers.md.txt) |
 | 文件与数据库 | [对象存储](/docs/guides/component-object-storage.md.txt) · [PostgreSQL / Hyperdrive](/docs/guides/workers-hyperdrive.md.txt) |

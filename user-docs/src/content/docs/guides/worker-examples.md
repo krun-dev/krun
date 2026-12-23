@@ -35,8 +35,8 @@ description: 按 Workers + R2、PostgreSQL、Hono、Astro 和静态页面选择�
 
 ## 无浏览器自动化部署（Agent / CI）
 
-在控制台或由管理员准备具有目标组织和部署权限的 API Key，按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html)配置兼容 API 地址、组织和凭据。不要将 Key 写入仓库或聊天记录。克隆示例仓库，进入所选项目目录，安装依赖并使用 Wrangler 构建和部署。部署前检查目标环境及权限。
+在控制台或由管理员准备具有目标工作空间部署权限的 API Key，按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html)配置兼容 API 地址、工作空间 ID 和凭据。不要将 Key 写入仓库或聊天记录。示例依赖以各项目锁文件为准，`npm run check` 可能使用 Wrangler 4.155.0。复现本指南的打包验证时另用 `npx --yes wrangler@4.173.1 deploy --dry-run --outdir .worker-build`。克隆示例仓库，进入所选项目目录，安装依赖并使用 Wrangler 构建和部署。部署前检查目标环境及权限。
 
 R2 和 PostgreSQL 示例需要先创建相应资源、配置 binding，并将项目中的桶名或 Hyperdrive 配置 ID 替换为实际值；具体步骤见各示例页。部署后访问目标环境的地址验证业务行为。
 
-每篇指南都提供 Markdown 原文，页面 URL 后加 `.md.txt` 即可读取。给编码 Agent 的入口见 [Quick Start](/docs/)。krun CLI 可用于资源管理，详见 [CLI 指南](/docs/guides/krun-cli.html)。
+每篇指南都提供 Markdown 原文，将页面 URL 末尾的 `.html` 替换为 `.md.txt` 即可读取。给编码 Agent 的入口见 [Quick Start](/docs/)。krun CLI 可用于资源管理，详见 [CLI 指南](/docs/guides/krun-cli.html)。

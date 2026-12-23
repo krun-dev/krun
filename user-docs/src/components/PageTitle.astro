@@ -16,12 +16,14 @@ const workerPages = [
 const deploymentPages = ["guides/deploy-project", "guides/git-repositories", "guides/deploy-local-project", "guides/workers-gradual-deployments"];
 const gitProviderPages = ["guides/gitlab-integration", "guides/github-integration"];
 const wranglerPages = ["guides/cloudflare-workers", "guides/wrangler-configuration"];
+const isAgentGuide = id.startsWith("guides/agent/");
+const cliSection = isAgentGuide ? ["命令行工具", "Agent 与自动化"] : ["命令行工具"];
 const section = isInternal
   ? ["内部文档"]
   : wranglerPages.includes(id)
     ? ["命令行工具", "Wrangler 使用指南"]
-    : id === "guides/krun-cli"
-      ? ["命令行工具"]
+    : id === "guides/krun-cli" || isAgentGuide
+      ? cliSection
       : gitProviderPages.includes(id)
         ? ["组件", "计算 · Workers", "项目部署", "Git 仓库"]
         : deploymentPages.includes(id)

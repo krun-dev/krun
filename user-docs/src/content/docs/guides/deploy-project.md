@@ -22,4 +22,6 @@ WORKER_URL=https://replace-with-worker-host
 curl --fail --show-error "$WORKER_URL/"
 ```
 
+使用原生 CLI 时，按[首次发布](/docs/guides/agent/cli-quickstart.html)上传目录，或按[常用操作](/docs/guides/agent/cli-recipes.html)从 ZIP 或 Git 构建。
+
 需要命令行查询发布状态时，可选择 [krun CLI](/docs/guides/krun-cli.html) 或 [Wrangler 发布状态](/docs/guides/cloudflare-workers.html#4-管理版本和预览)。
