@@ -13,7 +13,7 @@ import (
 )
 
 const organizationHelp = `Usage: krun org COMMAND
-  list                                  List accessible organizations
+  list [--mine]                         List accessible organizations; --mine excludes system administrator grants
   create --name NAME [--short-name ORG]  Create an organization
   get [--org ORG]                       Show organization settings
   permissions [--org ORG]               Show your effective global organization permissions

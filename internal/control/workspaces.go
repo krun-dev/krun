@@ -100,7 +100,12 @@ func (s *Server) resourceContainer(st *State, r *http.Request) (Target, error) {
 }
 
 func (s *Server) workspaceList(st *State, p Principal, r *http.Request) (any, int, error) {
-	values, err := s.iam().VisibleWorkspaces(st, p)
+	query := r.URL.Query()
+	catalog := p
+	if query.Get("view") == "mine" {
+		catalog = authorization.ForPersonalCatalog(st, p)
+	}
+	values, err := s.iam().VisibleWorkspaces(st, catalog)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -110,7 +115,11 @@ func (s *Server) workspaceList(st *State, p Principal, r *http.Request) (any, in
 		ManageMembers    bool   `json:"manage_members"`
 	}
 	out := make([]summary, 0, len(values))
+	organization := query.Get("organization_id")
 	for _, w := range values {
+		if organization != "" && w.Organization != organization {
+			continue
+		}
 		t, err := resolve(st, "workspace", w.ID, "global")
 		if err != nil {
 			continue

@@ -1,24 +1,40 @@
+import { useRef, useState } from "react";
 import * as DropdownMenu from "radix-ui/dropdown-menu";
 import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Organization } from "@/lib/api";
 import { t } from "@/lib/i18n";
+import { Input } from "./ui/input";
 
 export function OrganizationSwitcher({
   organizations,
+  searchable = false,
   value,
   onChange,
 }: {
-  organizations: Pick<Organization, "id" | "name">[];
+  organizations: Pick<Organization, "id" | "name" | "short_name">[];
+  searchable?: boolean;
   value: string;
   onChange: (id: string) => void;
 }) {
   useTranslation();
+  const [search, setSearch] = useState("");
+  const firstResult = useRef<HTMLDivElement>(null);
+  const query = search.trim().toLowerCase();
+  const matches = query
+    ? organizations.filter(({ id, name, short_name }) =>
+        [id, name, short_name].some((value) => value?.toLowerCase().includes(query)),
+      )
+    : organizations;
   const organization = organizations.find((item) => item.id === value);
   const name = organization?.name ?? t(organizations.length ? "选择组织" : "未加入组织");
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root
+      onOpenChange={(open) => {
+        if (!open) setSearch("");
+      }}
+    >
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
@@ -43,23 +59,64 @@ export function OrganizationSwitcher({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
+          data-searchable={searchable}
           align="start"
           sideOffset={6}
           collisionPadding={12}
-          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] w-[var(--radix-dropdown-menu-trigger-width)] data-[searchable=true]:w-[min(20rem,calc(100vw-24px))] overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <DropdownMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">
-            {t("切换组织")}
-          </DropdownMenu.Label>
+          {searchable ? (
+            <div className="sticky top-0 z-10 bg-popover p-1">
+              <Input
+                autoFocus
+                type="search"
+                placeholder={t("搜索组织名称、短名或 ID")}
+                aria-label={t("搜索组织名称、短名或 ID")}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") return;
+                  event.stopPropagation();
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === "ArrowDown" || event.key === "Enter") {
+                    event.preventDefault();
+                    if (event.key === "Enter") firstResult.current?.click();
+                    else firstResult.current?.focus();
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <DropdownMenu.Label className="px-2 py-1.5 text-xs text-muted-foreground">
+              {t("切换组织")}
+            </DropdownMenu.Label>
+          )}
+          {!matches.length && (
+            <p
+              role="status"
+              className="px-3 py-4 text-sm text-muted-foreground"
+            >
+              {t("没有匹配的组织")}
+            </p>
+          )}
           <DropdownMenu.RadioGroup value={value}>
-            {organizations.map((item) => (
+            {matches.map((item, index) => (
               <DropdownMenu.RadioItem
+                ref={index === 0 ? firstResult : undefined}
                 key={item.id}
                 value={item.id}
                 onSelect={() => onChange(item.id)}
                 className="flex min-h-10 cursor-default items-center gap-2 rounded-sm px-2 py-2 text-sm outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
               >
-                <span className="min-w-0 flex-1 break-words">{item.name}</span>
+                <span className="min-w-0 flex-1 break-words">
+                  {item.name}
+                  {searchable && (
+                    <span className="block truncate font-mono text-xs text-muted-foreground">
+                      {item.short_name ? item.short_name + " · " : ""}
+                      {item.id}
+                    </span>
+                  )}
+                </span>
                 <span className="flex size-4 shrink-0 items-center justify-center">
                   <DropdownMenu.ItemIndicator>
                     <Check

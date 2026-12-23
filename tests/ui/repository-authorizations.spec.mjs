@@ -262,10 +262,10 @@ test("denying GitLab authorization restores the Worker without opening the picke
 
 test("existing workspaces suppress the create prompt after GitHub authorization", async ({ page }) => {
   await fixture(page, "connected", "github", false, { canCreate: true, shortName: "team" });
-  await page.route("**/api/v1/me/workspaces", (route) => route.fulfill({
+  await page.route("**/api/v1/me/workspaces?view=mine", (route) => route.fulfill({
     json: { items: [{ workspace_id: "ws-team", organization_id: "org-repos", name: "Team" }] },
   }));
-  const catalog = page.waitForResponse("**/api/v1/me/workspaces");
+  const catalog = page.waitForResponse("**/api/v1/me/workspaces?view=mine");
   await page.goto(origin + "/?page=git-authorizations&workspace=team");
   await catalog;
   await expect(page.getByText("已授权", { exact: true })).toBeVisible();

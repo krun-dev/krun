@@ -72,9 +72,11 @@ export default function ResourceInventoryPage({
                 const org = organizations.find((org) => org.id === row.organization_id);
                 const params = row.workspace_id
                   ? new URLSearchParams({
+                      view: "manage",
                       page: "workspaces",
                       account: row.workspace_id,
                       return_inventory: section,
+                      return_workspace: workspace,
                       return_q: page.search,
                       return_size: String(page.pageSize),
                       return_after: page.after,
@@ -87,7 +89,8 @@ export default function ResourceInventoryPage({
                       inventory_org: row.organization_id,
                       inventory_resource: row.id,
                     });
-                if (workspace) params.set("workspace", workspace);
+                if (row.workspace_id) params.set("workspace", row.organization_id);
+                else if (workspace) params.set("workspace", workspace);
                 return (
                   <div className="min-w-36">
                     {org || row.workspace_id ? (

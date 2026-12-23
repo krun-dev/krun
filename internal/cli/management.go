@@ -149,6 +149,10 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	}
 	operation := args[0]
 	f := flags(command, c.Err)
+	var mine bool
+	if operation == "list" && (command == "org" || command == "workspace") {
+		f.BoolVar(&mine, "mine", false, "List access independent of the system administrator role")
+	}
 	org := c.orgFlag(f)
 	workspace := f.String("workspace", "", "Workspace ID")
 	system := f.Bool("system", false, "System scope")
@@ -223,6 +227,12 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		"{user}", url.PathEscape(*user),
 		"{group}", url.PathEscape(*group),
 	).Replace(route.path)
+	if mine {
+		if *system {
+			return errors.New("--mine and --system cannot be combined")
+		}
+		path += "?view=mine"
+	}
 	if strings.Contains(route.path, "{account}") {
 		// CF addresses a workspace directly. Keep the CLI's parent organization check.
 		if err := c.request(ctx, http.MethodGet, workspaceBase, nil, nil, false); err != nil {

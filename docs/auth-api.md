@@ -137,7 +137,7 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | --- | --- | --- |
 | GET /roles | S K | 读取固定角色和动作目录 |
 | POST /authz/check | S K | 检查当前主体 action/resource_kind/resource_id/environment；不接受自定义 principal |
-| GET /orgs | S K | 过滤未授权组织 |
+| GET /orgs | S K | 默认列出当前凭据可读的组织。加 `?view=mine` 时忽略系统管理员角色，只列出仍可读的组织，对应 `krun org list --mine` |
 | POST /orgs | S | 开启 organization_self_service 时所有已登录用户可创建组织，否则仅系统管理员；创建者获得该组织的组织管理员 |
 | GET /orgs/:org | S K | organization.read |
 | GET /orgs/:org/permissions | S K | 当前主体在该组织 global 环境下的实际权限，返回 organization_id/actions/revision；要求 organization.read，无权或不存在统一 404 |

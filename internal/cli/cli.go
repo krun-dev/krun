@@ -562,7 +562,7 @@ Organizations and access
     update: same grant options + --id ID --revision N
     revoke: --id ID
     System groups/roles: replace --org ID with --system
-  krun workspace list | create | get | update | members | invitations | invite | accept | remove | block | unblock
+  krun workspace list [--mine] | create | get | update | members | invitations | invite | accept | remove | block | unblock
   krun workspace-workers list | create | get | update | delete --org ID --workspace ID
   krun models list --org ID --workspace ID
   krun personal-keys list | create | get | update | rotate | revoke

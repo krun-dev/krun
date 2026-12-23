@@ -86,7 +86,11 @@ export function workspaceHref(
   query: Record<string, string> = {},
 ) {
   const params = new URLSearchParams({ page: "workspaces", ...query });
-  if (organization) params.set("workspace", organization);
+  if (organization) {
+    params.set("workspace", organization);
+    const view = new URLSearchParams(location.search).get("view");
+    if (view === "manage" || view === "system") params.set("view", "manage");
+  }
   if (resource) params.set("workspace_resource", resource);
   return `/?${params}`;
 }

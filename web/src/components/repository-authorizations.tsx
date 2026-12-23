@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 export default function RepositoryAuthorizations({
+  workspaceCatalog,
   organizationBase,
   organizationID,
   organizationReference,
@@ -25,6 +26,7 @@ export default function RepositoryAuthorizations({
   refresh,
   notify,
 }: {
+  workspaceCatalog: string;
   organizationBase: string;
   organizationID: string;
   organizationReference: string;
@@ -74,7 +76,7 @@ export default function RepositoryAuthorizations({
 
   const sources = providers?.filter((provider) => provider.oauth) ?? [];
   const connected = sources.some((provider) => provider.connected);
-  const catalog = useData<List<Workspace>>(connected ? "/api/v1/me/workspaces" : "", refresh);
+  const catalog = useData<List<Workspace>>(connected ? workspaceCatalog : "", refresh);
   const needsWorkspace =
     connected &&
     catalog.data &&
