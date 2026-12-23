@@ -3,7 +3,7 @@ title: 项目部署概览
 description: 选择 Git 仓库或上传部署，构建项目并发布到 krun Workers。
 ---
 
-打开一个 Worker，进入 **构建 → 部署项目**。选择代码所在的位置，再把构建结果发布到目标环境。
+命令行发布推荐使用 [Wrangler](/docs/guides/cloudflare-workers.html)，可随代码提交项目配置中的绑定。使用平台构建服务时，打开一个 Worker，进入 **构建 → 部署项目**。选择代码所在的位置，再把构建结果发布到目标环境。
 
 | 部署方式 | 什么时候用 | 需要准备什么 |
 | --- | --- | --- |
@@ -22,6 +22,4 @@ WORKER_URL=https://replace-with-worker-host
 curl --fail --show-error "$WORKER_URL/"
 ```
 
-使用原生 CLI 时，按[首次发布](/docs/guides/agent/cli-quickstart.html)上传目录，或按[常用操作](/docs/guides/agent/cli-recipes.html)从 ZIP 或 Git 构建。
-
-需要命令行查询发布状态时，可选择 [krun CLI](/docs/guides/krun-cli.html) 或 [Wrangler 发布状态](/docs/guides/cloudflare-workers.html#4-管理版本和预览)。
+用 [Cloudflare CLI 查询版本和 Wrangler 核对流量](/docs/guides/cloudflare-workers.html#4-管理版本和预览)。如果使用 krun 的构建服务，也可以按[原生 CLI 指南](/docs/guides/agent/cli-quickstart.html)上传目录，或从 [ZIP 或 Git](/docs/guides/agent/cli-recipes.html) 构建。

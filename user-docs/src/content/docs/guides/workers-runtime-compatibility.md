@@ -35,7 +35,7 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 
 ## 给编码 Agent 的列表
 
-复制下面整段 Markdown 给 Agent。平台链接使用当前控制台地址；如果查看原文时仍看到 `{{KRUN_ORIGIN}}`，请先替换为你的控制台 origin。也可以使用页面顶部的「复制 Markdown」复制本页，平台地址会自动补全。
+将下面的代码块复制给 Agent，或使用页面顶部的「复制 Markdown」发送整页内容。
 
 下列 Cloudflare 官方链接直接指向各篇文档的 `index.md` 原文，适合 LLM 按任务读取；无需抓取网页导航或完整 `llms.txt`。官方 Markdown 同样包含 krun 未支持的能力，读取时必须遵守下面的编码约束。
 

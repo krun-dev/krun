@@ -3,21 +3,23 @@ title: krun CLI 使用指南
 description: 安装 krun CLI，管理身份、工作空间、Worker 配置与对象存储。
 ---
 
+如果只需发布 Worker 和查版本，可以直接使用 [Wrangler 和 Cloudflare CLI](/docs/guides/cloudflare-workers.html)。
+
 krun CLI 用于登录控制台、管理组织与工作空间、构建与发布 Worker 和操作对象存储。先读[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)、[资源 ID 对照](/docs/guides/agent/resource-model.html)、[常用操作](/docs/guides/agent/cli-recipes.html)和[排障](/docs/guides/agent/troubleshooting.html)。使用 Wrangler 时参考[使用 Cloudflare 兼容 API 发布 Workers](/docs/guides/cloudflare-workers.html)。
 
 ## 安装
 
 Windows AMD64 用户可直接[下载 krun-windows-amd64.exe](/downloads/krun-windows-amd64.exe)，重命名为 `krun.exe` 并放入 PATH 中的目录。
 
-macOS ARM64（Apple 芯片）和 Linux AMD64（x86-64）用户可在装有 curl 和 Python 3 的终端运行以下命令。
+macOS ARM64（Apple 芯片）和 Linux AMD64（x86-64）用户可在装有 curl 和 Python 3 的 Bash 或 zsh 终端运行以下命令。
 
 ```sh
 (
   set -eu
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT
-  status=$(curl -q -fsS -o "$installer" -w '%{http_code}' "{{KRUN_ORIGIN}}/install.sh")
-  [ "$status" = 200 ]
+  http_status=$(curl -q -fsS -o "$installer" -w '%{http_code}' "{{KRUN_ORIGIN}}/install.sh")
+  [ "$http_status" = 200 ]
   sh "$installer" "{{KRUN_ORIGIN}}"
 )
 ```
@@ -279,6 +281,36 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
 | `workers network list/set` | 查看和选择网络 profile |
 
 更新环境的 `--vars-file` 接收 JSON 或 YAML 对象，`--r2-bindings-file` 接收 binding 名到桶名的映射。提供文件会替换对应的整组配置，空对象清空该组，省略则保留。版本元数据 binding 使用 `--version-metadata NAME`。环境更新用于准备后续版本。
+
+已有 Hyperdrive 配置时，`workers environments update`、`workers previews-base update` 和 `workers configurations create` 都接受 `--hyperdrive-bindings-file`。文件是绑定名到配置 ID 的 JSON 或 YAML 映射，省略保留原绑定，`{}` 清空整组。若用 [Wrangler 直接部署](/docs/guides/workers-hyperdrive.html#使用-wrangler)，在项目配置里声明绑定即可。
+
+### 绑定已有 Hyperdrive 配置
+
+以下示例只写入一个 `DB` 绑定。需要保留其他 Hyperdrive 绑定时，先把它们一起写入文件。设置目标组织、工作空间、Worker、环境和已有配置的 32 位 ID，在 Bash 或 zsh 中执行。
+
+```sh
+: "${ORG_ID:?}" "${WORKSPACE_ID:?}" "${WORKER_ID:?}" "${ENV_NAME:?}" "${HYPERDRIVE_ID:?}"
+bindings=$(mktemp -d)/hyperdrive.json
+printf '{"DB":"%s"}\n' "$HYPERDRIVE_ID" >"$bindings"
+```
+
+选择下面一种方式。要更新环境草稿，执行以下命令。
+
+```sh
+krun workers environments update --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --worker "$WORKER_ID" --env "$ENV_NAME" --hyperdrive-bindings-file "$bindings"
+```
+
+要单独保存快照，改用以下命令。
+
+```sh
+krun workers configurations create --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --worker "$WORKER_ID" --env "$ENV_NAME" --name db --hyperdrive-bindings-file "$bindings"
+```
+
+核对返回的 `hyperdrive_bindings.DB`。更新环境后用新配置发布版本。创建快照后用返回的 `id` 作为 `CONFIG_ID`，按[配置快照发布步骤](/docs/guides/agent/cli-recipes.html#r2-与配置快照)选择代码版本并发布。验证接收流量的 Worker 能通过 `env.DB` 读写数据库。
+
+### 管理 Secret
 
 ```sh
 krun secret put API_TOKEN --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production < ./secret.txt
