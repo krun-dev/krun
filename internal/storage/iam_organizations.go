@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
@@ -17,7 +16,6 @@ var organizationUpdateColumns = []string{
 	"require_org_membership", "disable_personal_keys", "disable_machine_keys",
 }
 var organizationColumns = append([]string{"org_id", "short_name"}, organizationUpdateColumns...)
-var selectOrganizationsSQL = "SELECT " + strings.Join(organizationColumns, ", ") + " FROM krun_organizations"
 
 func readOrganizations(results pgx.BatchResults, st *domain.State) error {
 	rows, err := results.Query()

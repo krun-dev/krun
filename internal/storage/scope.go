@@ -42,6 +42,9 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 		b.Queue(query)
 		return true
 	}
+	if scope.ActorOnly && !scope.OrganizationWide && catalogSQL.queue(b, scope, table) {
+		return true
+	}
 	pred := scopePredicate(table, scope)
 	if pred == "false" {
 		return false
@@ -127,27 +130,6 @@ func scopePredicate(table string, scope ReadScope) string {
 	}
 	actor := `(subject_kind='user' AND subject_id=$1 OR subject_kind='group' AND subject_id IN(SELECT group_id FROM krun_group_members WHERE user_id=$1))`
 	actorResources := `SELECT scope_id FROM krun_assignments WHERE ` + actor + ` AND scope_kind IN('worker','model')`
-	if scope.WorkspaceDiscovery {
-		visible := `SELECT w.workspace_id FROM krun_workspaces w WHERE
-			EXISTS(SELECT 1 FROM krun_api_keys k WHERE k.key_id=$4 AND k.scope_kind='workspace' AND k.workspace_id=w.workspace_id)
-			OR EXISTS(SELECT 1 FROM krun_directory_grants g WHERE g.user_id=$1 AND g.kind='workspace' AND g.target_id=w.workspace_id AND g.expires_at>now())
-			OR EXISTS(SELECT 1 FROM krun_workspace_members m WHERE m.workspace_id=w.workspace_id AND m.user_id=$1)
-			OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND
-				(scope_kind='system' AND role='system_admin' OR scope_kind='organization' AND scope_id=w.org_id AND role='org_admin'
-				AND EXISTS(SELECT 1 FROM krun_members m WHERE m.org_id=w.org_id AND m.user_id=$1)))`
-		switch table {
-		case "krun_workspaces":
-			return `workspace_id IN (` + visible + `)`
-		case "krun_workspace_members":
-			return `user_id=$1`
-		case "krun_organizations":
-			return `(org_id IN(SELECT org_id FROM krun_workspaces WHERE workspace_id IN (` + visible + `))
-				OR org_id IN (SELECT org_id FROM krun_members WHERE user_id=$1)
-				OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
-		case "krun_members":
-			return `user_id=$1`
-		}
-	}
 	if table == "krun_api_keys" && scope.Workspace == "" && !scope.WorkspaceDiscovery {
 		return `key_id=$4 OR owner_user_id=$1 AND scope_kind='personal'`
 	}
@@ -180,17 +162,14 @@ func scopePredicate(table string, scope ReadScope) string {
 				pred += ` AND (scope_kind='system' OR scope_id=$2)`
 			}
 		}
+	case "krun_workspace_members":
+		if scope.WorkspaceDiscovery {
+			pred = `user_id=$1`
+		}
 	case "krun_members":
 		pred = `user_id=$1`
-		if !scope.AllOrganizations {
+		if !crossOrg {
 			pred += ` AND org_id=$2`
-		}
-	case "krun_organizations":
-		if scope.AllOrganizations {
-			pred = `(org_id IN(SELECT org_id FROM krun_members WHERE user_id=$1)
-				OR org_id IN(SELECT target_id FROM krun_directory_grants
-					WHERE user_id=$1 AND kind='organization' AND expires_at>now())
-				OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
 		}
 	}
 	return pred

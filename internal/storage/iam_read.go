@@ -25,9 +25,9 @@ func queueIAMReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader
 		}
 	}
 	add("krun_users", `SELECT user_id, source, subject, external_id, name, email, email_verified, status, auth_version FROM krun_users`, readUsers)
-	add("krun_organizations", selectOrganizationsSQL, readOrganizations)
+	add("krun_organizations", catalogSQL.organizations, readOrganizations)
 	add("krun_members", `SELECT org_id, user_id FROM krun_members`, readMembers)
-	add("krun_workspaces", `SELECT workspace_id, org_id, name, revision, ownership_revision,require_org_membership,disable_personal_keys,disable_machine_keys FROM krun_workspaces`, readWorkspaces)
+	add("krun_workspaces", catalogSQL.workspaces, readWorkspaces)
 	add("krun_workspace_members", `SELECT workspace_id, user_id, role FROM krun_workspace_members`, readWorkspaceMembers)
 	add("krun_workspace_invitations", `SELECT invitation_id, workspace_id, user_id, inviter_user_id, role, expires_at FROM krun_workspace_invitations`, readWorkspaceInvitations)
 	add("krun_directory_mappings", `SELECT namespace,kind,external_id,target_id,active,revision FROM krun_directory_mappings`, readDirectoryMappings)
