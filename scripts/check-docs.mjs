@@ -52,6 +52,9 @@ for (const file of files) {
     walk(fromMarkdown(md), node => {
       if (node.url) references.push([file, node.url]);
       if (node.type !== "code" || !["sh", "bash"].includes(node.lang)) return;
+      if (/^\s*status=/m.test(node.value)) {
+        failures.add(file + ":" + node.position.start.line + " → status is read-only in zsh");
+      }
       // Syntax only. Never execute documentation examples or contact a control plane.
       if (file.startsWith("guides/agent/")) {
         const check = spawnSync("bash", ["-n"], { input: node.value, encoding: "utf8" });

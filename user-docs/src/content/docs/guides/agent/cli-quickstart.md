@@ -119,8 +119,8 @@ krun_agent workers environments get "${TARGET[@]}" --env "$ENV_NAME" |
   jq -e --arg host "$WORKER_HOST" '.hosts | index($host) != null'
 headers=$(mktemp)
 body=$(mktemp)
-status=$(curl -sS --max-time 10 -D "$headers" -o "$body" -w '%{http_code}' "https://$WORKER_HOST/health")
-test "$status" = 200
+http_status=$(curl -sS --max-time 10 -D "$headers" -o "$body" -w '%{http_code}' "https://$WORKER_HOST/health")
+test "$http_status" = 200
 test "$(cat "$body")" = ok
 actual=$(awk 'tolower($1)=="x-krun-version:" {sub(/\r$/,"",$2); print $2}' "$headers")
 test "$actual" = "$VERSION_ID"

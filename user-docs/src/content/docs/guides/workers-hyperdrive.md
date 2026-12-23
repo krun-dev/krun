@@ -1,6 +1,6 @@
 ---
 title: PostgreSQL 托管接入
-description: 用控制台或原版 Wrangler 配置 Hyperdrive，让 Worker 通过标准驱动访问 PostgreSQL。
+description: 用 Wrangler 绑定 Hyperdrive 配置并发布到 krun，让 Worker 通过标准驱动访问 PostgreSQL。
 ---
 
 Hyperdrive 由 krun 加密保存源库凭据。绑定了数据库的 Worker 获取源库连接串，通过 workerd 按池的出网规则直接连接 PostgreSQL。请为 Worker 使用最小权限的数据库账号。
@@ -50,32 +50,40 @@ Neon 正逐步停用 `neon.new`。如果接口已下线，可在 [Claimable Neon
 创建临时 PostgreSQL，复制直连连接串后继续配置。需要建表和发布一个完整应用时，见
 [Workers + PG](/docs/guides/examples-postgres-todo.html)。
 
-## 使用控制台
-
-1. 进入组织的「数据库 → Hyperdrive」，点击「创建 Hyperdrive 配置」。
-2. 填写配置名称、源库域名、端口、库名和登录凭据。
-3. 打开目标 Worker，选择环境，在「配置版本 → 管理环境草稿 → Hyperdrive 绑定」选择刚创建的配置。
-   填写绑定名 `DB`，保存后发布新版本。
-4. 需要更换源库密码时，在 Hyperdrive 列表点击「轮换源库密码」。先在源库修改密码，再更新 Hyperdrive 配置并发布新版本，使 Worker 获取新连接串。
-
-配置属于当前组织。删除配置会停止发放连接串。撤销已发放的凭据和已建连接需要在源库操作。需要更换源库地址、库名或用户名时，
-创建一个新配置，更新 Worker 绑定并发布。
-
 ## 使用 Wrangler
 
-按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html) 配置 krun API 地址和登录。
+按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html) 配置 krun 的兼容 API 地址、工作空间 ID 和 API Key。
 使用工作空间 Key 时，列出配置需要 `worker.list`，创建、修改和删除配置需要工作空间上的 `worker.create`。创建时若返回 `code 10000`，请检查 [部署策略](/docs/guides/cloudflare-workers.html#创建可部署的-api-key) 的工作空间动作。`hyperdrive.manage` 是内部鉴权动作，直接写入工作空间 Key 策略会返回 `POLICY_INVALID`。如果部署 Key 只负责更新已有 Worker，建议由管理员预先创建配置，部署时只引用配置 ID。
 
-使用 `wrangler@4.173.1`。如果已按上文申请临时库，直接复用 `ORIGIN_DSN`。使用已有源库时，
-将其连接串从安全渠道存入同一个变量。
+### 绑定已有配置
+
+在项目目录执行以下命令，按名称和源库核对目标配置。没有列举权限时，向管理员获取配置 ID。
+
+~~~sh
+: "${CLOUDFLARE_API_BASE_URL:?缺少兼容 API 地址}"
+: "${CLOUDFLARE_ACCOUNT_ID:?缺少工作空间 ID}"
+: "${CLOUDFLARE_API_TOKEN:?缺少工作空间 API Key}"
+npx wrangler@4.173.1 hyperdrive list
+~~~
+
+将以下字段合并到 `wrangler.jsonc`。保留已有绑定和兼容标志，把 `HYPERDRIVE_ID` 替换为目标配置的 32 位 ID。代码使用 `env.DB` 时，绑定名必须为 `DB`。
+
+~~~jsonc
+{
+  "compatibility_flags": ["nodejs_compat"],
+  "hyperdrive": [{ "binding": "DB", "id": "HYPERDRIVE_ID" }]
+}
+~~~
+
+### 没有配置时创建
+
+已有配置可跳过此步。如果已按上文申请临时库，直接复用 `ORIGIN_DSN`。使用已有源库时，将其连接串从安全渠道存入同一个变量。
 
 ~~~sh
 npx wrangler@4.173.1 hyperdrive create orders-db \
   --connection-string "$ORIGIN_DSN" \
   --binding DB \
   --update-config
-
-npx wrangler@4.173.1 deploy
 ~~~
 
 源库连接串接受 `postgres://` 和 `postgresql://`，例如
@@ -93,6 +101,37 @@ id = "<hyperdrive-config-id>"
 
 配置可以用 `wrangler hyperdrive list`、`get`、`update` 和 `delete` 管理。使用 `update` 轮换密码时，
 传 `--password`。请通过 Hyperdrive 配置接口管理源库凭据。连接串仅交付给运行相应版本的 Worker。
+
+### 发布并验证绑定
+
+在项目目录预演打包。用 `pg` 或 `postgres.js` 时确保已加入 `nodejs_compat`。
+
+~~~sh
+npx wrangler@4.173.1 deploy --dry-run --outdir .worker-build
+~~~
+
+检查输出中的 `env.DB`、配置 ID 和类型 `Hyperdrive Config`。确认工作空间、Worker 名称和发布权限后，再发布并查询流量分配。
+
+~~~sh
+: "${CLOUDFLARE_API_BASE_URL:?缺少兼容 API 地址}"
+: "${CLOUDFLARE_ACCOUNT_ID:?缺少工作空间 ID}"
+: "${CLOUDFLARE_API_TOKEN:?缺少工作空间 API Key}"
+npx wrangler@4.173.1 deploy
+npx wrangler@4.173.1 deployments status
+~~~
+
+核对实际接收流量的版本，再通过业务接口读写测试数据。若应用返回 HTTP 503 `database_not_bound` 或 `env.DB` 未定义，检查该版本的绑定名和配置 ID。Wrangler 直接部署会提交项目中的绑定。仓库构建或源码上传需要在目标环境另行配置并重新发布。排查时不要输出 `connectionString`。
+
+## 使用控制台
+
+1. 进入组织的「数据库 → Hyperdrive」，点击「创建 Hyperdrive 配置」。
+2. 填写配置名称、源库域名、端口、库名和登录凭据。
+3. 打开目标 Worker，选择环境，在「配置版本 → 管理环境草稿 → Hyperdrive 绑定」选择刚创建的配置。
+   填写绑定名 `DB`，保存后发布新版本。
+4. 需要更换源库密码时，在 Hyperdrive 列表点击「轮换源库密码」。先在源库修改密码，再更新 Hyperdrive 配置并发布新版本，使 Worker 获取新连接串。
+
+配置属于当前组织。删除配置会停止发放连接串。撤销已发放的凭据和已建连接需要在源库操作。需要更换源库地址、库名或用户名时，
+创建一个新配置，更新 Worker 绑定并发布。
 
 ## 使用数据库驱动
 

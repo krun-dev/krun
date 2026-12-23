@@ -55,10 +55,10 @@ trap 'rm -rf "$staging"' EXIT
 trap 'exit 1' HUP INT TERM
 
 download() {
-  status=$(curl -q -fsS --globoff --proto "=$protocol" --max-filesize "$3" \
+  http_status=$(curl -q -fsS --globoff --proto "=$protocol" --max-filesize "$3" \
     --output "$2" --write-out '%{http_code}' -- "$origin/downloads/$1")
-  if [ "$status" != 200 ]; then
-    echo "Download of $1 returned HTTP $status. Only HTTP 200 is accepted." >&2
+  if [ "$http_status" != 200 ]; then
+    echo "Download of $1 returned HTTP $http_status. Only HTTP 200 is accepted." >&2
     exit 1
   fi
 }

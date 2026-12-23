@@ -1,15 +1,15 @@
 ---
 title: 上传部署
-description: 使用 krun CLI、浏览器或 Wrangler 发布本地静态站点和 Worker 项目，无需 Git 仓库。
+description: 使用 Wrangler、浏览器或 krun CLI 发布本地静态站点和 Worker 项目，无需 Git 仓库。
 ---
 
 静态站点和 Worker 项目都可以从本地目录发布到 krun Workers。
 
 | 入口 | 适用场景 |
 | --- | --- |
+| [官方 Wrangler CLI](/docs/guides/cloudflare-workers.html) | 使用已有的 Wrangler 项目或 CI，在本机打包并上传到 krun |
 | Workers 控制台 | 从浏览器拖入目录或 ZIP，查看识别和构建结果后发布 |
 | [krun CLI](/docs/guides/agent/cli-quickstart.html) | 指定组织、工作空间、Worker 和环境，上传目录或 [ZIP 子目录](/docs/guides/agent/cli-recipes.html) |
-| 官方 Wrangler CLI | 使用已有的 Wrangler 项目或 CI，在本机打包并上传到 krun |
 
 ## 准备上传内容
 

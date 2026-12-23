@@ -14,16 +14,18 @@ import (
 )
 
 type bindingsFlags struct {
-	variables *string
-	buckets   *string
-	metadata  *string
+	variables  *string
+	buckets    *string
+	hyperdrive *string
+	metadata   *string
 }
 
 func workerBindingsFlags(f *flag.FlagSet) bindingsFlags {
 	return bindingsFlags{
-		variables: f.String("vars-file", "", "JSON or YAML variable map (replaces all variables)"),
-		buckets:   f.String("r2-bindings-file", "", "JSON or YAML map of binding names to bucket names (replaces all R2 bindings)"),
-		metadata:  f.String("version-metadata", "", "Version metadata binding name (empty removes it)"),
+		variables:  f.String("vars-file", "", "JSON or YAML variable map (replaces all variables)"),
+		buckets:    f.String("r2-bindings-file", "", "JSON or YAML map of binding names to bucket names (replaces all R2 bindings)"),
+		hyperdrive: f.String("hyperdrive-bindings-file", "", "JSON or YAML map of binding names to Hyperdrive configuration IDs (replaces all Hyperdrive bindings)"),
+		metadata:   f.String("version-metadata", "", "Version metadata binding name (empty removes it)"),
 	}
 }
 
@@ -69,6 +71,21 @@ func (b bindingsFlags) input(f *flag.FlagSet) (map[string]any, error) {
 			return nil, errors.New("--r2-bindings-file must contain an object")
 		}
 		input["r2_buckets"] = value
+	}
+	if flagSet(f, "hyperdrive-bindings-file") {
+		var bindings map[string]string
+		if err := decodeInputFile(*b.hyperdrive, &bindings); err != nil {
+			return nil, fmt.Errorf("--hyperdrive-bindings-file: %w", err)
+		}
+		if bindings == nil {
+			return nil, errors.New("--hyperdrive-bindings-file must contain an object")
+		}
+		for name, id := range bindings {
+			if strings.TrimSpace(name) == "" || len(id) != 32 {
+				return nil, errors.New("--hyperdrive-bindings-file requires binding names and 32-character Hyperdrive configuration IDs")
+			}
+		}
+		input["hyperdrive_bindings"] = bindings
 	}
 	if flagSet(f, "version-metadata") {
 		input["version_metadata"] = *b.metadata

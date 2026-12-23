@@ -30,7 +30,12 @@ test("quick start is public and uses the current origin", async ({ page, context
   expect(view.headers()["content-type"]).toContain("text/plain");
   const raw = await page.request.get("/docs/index.md");
   expect(raw.status()).toBe(200);
-  expect(await raw.text()).toContain("{{KRUN_ORIGIN}}");
+  const sourceURL = `${new URL(page.url()).origin}/docs/index.md.txt`;
+  for (const source of [view, raw]) {
+    const text = await source.text();
+    expect(text).toContain(sourceURL);
+    expect(text).not.toContain("{{KRUN_ORIGIN}}");
+  }
   expect(markdown).not.toContain("{{KRUN_ORIGIN}}");
   await expect(page.locator(".sl-markdown-content")).toContainText(
     "给编码 Agent",
