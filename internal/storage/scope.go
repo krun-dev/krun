@@ -187,7 +187,10 @@ func scopePredicate(table string, scope ReadScope) string {
 		}
 	case "krun_organizations":
 		if scope.AllOrganizations {
-			pred = `(org_id IN(SELECT org_id FROM krun_members WHERE user_id=$1) OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
+			pred = `(org_id IN(SELECT org_id FROM krun_members WHERE user_id=$1)
+				OR org_id IN(SELECT target_id FROM krun_directory_grants
+					WHERE user_id=$1 AND kind='organization' AND expires_at>now())
+				OR EXISTS(SELECT 1 FROM krun_assignments WHERE ` + actor + ` AND scope_kind='system' AND role='system_admin'))`
 		}
 	}
 	return pred
