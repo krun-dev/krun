@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
@@ -27,15 +28,17 @@ func (s Service) Organizations(st *domain.State, p authorization.Principal) ([]d
 	return out, nil
 }
 
-func validateOrganizationName(name string) error {
-	if name == "" || len(name) > domain.OrganizationNameMaxBytes {
+// ValidateOrganizationName applies to both display names and directory full names.
+func ValidateOrganizationName(name string) error {
+	if len(name) > domain.OrganizationNameMaxBytes || !utf8.ValidString(name) ||
+		strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) {
 		return domain.Invalid("INVALID_REQUEST", "Organization name required (max 512 bytes)")
 	}
 	return nil
 }
 
 func (s Service) CreateOrganization(st *domain.State, p authorization.Principal, in OrganizationCreateInput) (domain.Organization, error) {
-	if err := validateOrganizationName(in.Name); err != nil {
+	if err := ValidateOrganizationName(in.Name); err != nil {
 		return domain.Organization{}, err
 	}
 	id := securetoken.NewID("org")
@@ -66,7 +69,7 @@ func (s Service) CreateOrganization(st *domain.State, p authorization.Principal,
 }
 
 func (s Service) UpdateOrganization(st *domain.State, t authorization.Target, in OrganizationInput) (domain.Organization, error) {
-	if err := validateOrganizationName(in.Name); err != nil {
+	if err := ValidateOrganizationName(in.Name); err != nil {
 		return domain.Organization{}, err
 	}
 	for _, src := range in.Sources {

@@ -7,6 +7,7 @@ import (
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/iam"
 	"github.com/krun-dev/krun/internal/securetoken"
 )
 
@@ -92,9 +93,9 @@ func directoryEntity(
 	}
 
 	name := object.name
-	// Only store a distinct full name. An absent or invalid path falls back to the display name.
+	validName := validDirectoryName(kind, name)
 	fullName := object.fullName
-	if fullName == name || !validDirectoryName(kind, fullName) {
+	if fullName == name || (fullName != "" && iam.ValidateOrganizationName(fullName) != nil) {
 		fullName = ""
 	}
 	key := domain.DirectoryKey(namespace, kind, external)
@@ -107,7 +108,7 @@ func directoryEntity(
 			if !exists {
 				return "", false, domain.NotFound()
 			}
-			if validDirectoryName(kind, name) && (o.Name != name || o.FullName != fullName) {
+			if validName && (o.Name != name || o.FullName != fullName) {
 				o.Name = name
 				o.FullName = fullName
 				o.Revision++
@@ -118,7 +119,7 @@ func directoryEntity(
 			if !exists {
 				return "", false, domain.NotFound()
 			}
-			if validDirectoryName(kind, name) && w.Name != name {
+			if validName && w.Name != name {
 				w.Name = name
 				w.Revision++
 				st.Workspaces[w.ID] = w
@@ -126,7 +127,7 @@ func directoryEntity(
 		}
 		return m.TargetID, true, nil
 	}
-	if !cfg.AutoCreate || !validDirectoryName(kind, name) {
+	if !cfg.AutoCreate || !validName {
 		return "", false, domain.Invalid("DIRECTORY_MAPPING_REQUIRED", "Directory object requires an existing mapping")
 	}
 	var id string
@@ -148,9 +149,8 @@ func directoryEntity(
 }
 
 func validDirectoryName(kind, name string) bool {
-	maxBytes := 128
 	if kind == "organization" {
-		maxBytes = domain.OrganizationNameMaxBytes
+		return iam.ValidateOrganizationName(name) == nil
 	}
-	return len(name) <= maxBytes && strings.TrimSpace(name) != "" && !strings.ContainsRune(name, 0)
+	return len(name) <= 128 && strings.TrimSpace(name) != "" && !strings.ContainsRune(name, 0)
 }

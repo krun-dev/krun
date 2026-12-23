@@ -170,3 +170,9 @@ func TestOrganizationNameBytes(t *testing.T) {
 	_, err = svc.CreateWorkspace(st, created.ID, strings.Repeat("a", 129))
 	wantCode(t, err, "INVALID_REQUEST")
 }
+
+func TestOrganizationNameRejectsInvalidText(t *testing.T) {
+	for _, name := range []string{"", " \t\n", "team\x00name", "\xff"} {
+		wantCode(t, iam.ValidateOrganizationName(name), "INVALID_REQUEST")
+	}
+}
