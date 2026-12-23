@@ -127,7 +127,7 @@ func validateLiveReadCandidate(t *testing.T, ctx context.Context, endpoint, toke
 	}
 }
 
-func verifyLiveReadRestrictions(t *testing.T, ctx context.Context, c *config.WorkersConfig, grant domain.StorageReadGrant, artifactKey string) {
+func verifyLiveReadRestrictions(t *testing.T, ctx context.Context, c *config.WorkersConfig, grant domain.StorageReadGrant, adjacentAsset string) {
 	t.Helper()
 	endpoint, err := url.Parse(grant.Endpoint)
 	if err != nil {
@@ -181,7 +181,6 @@ func verifyLiveReadRestrictions(t *testing.T, ctx context.Context, c *config.Wor
 		break
 	}
 	denied("LIST", listError)
-	digest := strings.Split(artifactKey, "/")[3]
-	_, err = client.StatObject(ctx, grant.Bucket, c.S3Key("int/org-a/svc-a/"+digest+"/index.html"), minio.StatObjectOptions{})
+	_, err = client.StatObject(ctx, grant.Bucket, c.S3Key(adjacentAsset), minio.StatObjectOptions{})
 	denied("adjacent asset read", err)
 }
