@@ -17,6 +17,7 @@ type DirectorySyncConfig struct {
 type DirectoryEntityConfig struct {
 	IDClaim        string `json:"id_claim"`
 	NameClaim      string `json:"name_claim"`
+	FullNameClaim  string `json:"full_name_claim,omitempty"`
 	FixedID        string `json:"fixed_id"`
 	AutoCreate     bool   `json:"auto_create"`
 	AutoMembership bool   `json:"auto_membership"`
@@ -44,6 +45,14 @@ func ValidateDirectorySync(provider string, c *DirectorySyncConfig) error {
 		}
 		if e.IDClaim == "" && e.FixedID == "" && (e.AutoCreate || e.AutoMembership) {
 			return errors.New("directory ID claim is required for automatic provisioning")
+		}
+	}
+	if c.Workspace.FullNameClaim != "" {
+		return errors.New("full_name_claim is only supported for organizations")
+	}
+	if claim := c.Organization.FullNameClaim; claim != "" {
+		if !claimName.MatchString(claim) || c.Organization.NameClaim == "" || c.Organization.IDClaim == "" {
+			return errors.New("organization full_name_claim must be a valid claim and requires id_claim and name_claim")
 		}
 	}
 	if c.Workspace.DefaultRole != "" && c.Workspace.DefaultRole != "viewer" {

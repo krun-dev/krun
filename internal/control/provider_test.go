@@ -61,6 +61,7 @@ func TestGenericOAuthPKCEAndMappedUserInfo(t *testing.T) {
 }
 
 func TestOIDCVerifiesSignatureIssuerAudienceExpiryAndNonce(t *testing.T) {
+	const orgPath = "Example / Directory Example"
 	key, e := rsa.GenerateKey(rand.Reader, 2048)
 	if e != nil {
 		t.Fatal(e)
@@ -92,7 +93,10 @@ func TestOIDCVerifiesSignatureIssuerAudienceExpiryAndNonce(t *testing.T) {
 				w.WriteHeader(401)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"sub": infoSubject, "org_id": "directory-org", "org_name": "Directory Example"})
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"sub": infoSubject, "org_id": "directory-org",
+				"org_name": "Directory Example", "org_chain": orgPath,
+			})
 		default:
 			w.WriteHeader(404)
 		}
@@ -116,9 +120,16 @@ func TestOIDCVerifiesSignatureIssuerAudienceExpiryAndNonce(t *testing.T) {
 		t.Fatalf("missing signed directory claims: %+v", identity.Directory)
 	}
 	p.Config.Directory.ClaimsSource = "userinfo"
+	p.Config.Directory.Organization.FullNameClaim = "org_chain"
 	identity, e = p.Complete(context.Background(), "code", "verifier", "nonce")
-	if e != nil || identity.Directory == nil || identity.Directory.OrganizationID != "directory-org" {
+	if e != nil || identity.Directory == nil || identity.Directory.OrganizationID != "directory-org" ||
+		identity.Directory.OrganizationName != "Directory Example" || identity.Directory.OrganizationFullName != orgPath {
 		t.Fatalf("missing UserInfo claims: %+v, %v", identity.Directory, e)
+	}
+	p.Config.Directory.Organization.FullNameClaim = "org_name"
+	identity, e = p.Complete(context.Background(), "code", "verifier", "nonce")
+	if e != nil || identity.Directory == nil || identity.Directory.OrganizationFullName != "Directory Example" {
+		t.Fatalf("shared name claim: %+v, %v", identity.Directory, e)
 	}
 	infoSubject = "other-user"
 	if _, e = p.Complete(context.Background(), "code", "verifier", "nonce"); e == nil {

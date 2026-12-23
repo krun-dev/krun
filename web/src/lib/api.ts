@@ -198,6 +198,7 @@ export type Me = {
 };
 export type Organization = {
   id: string;
+  full_name?: string;
   short_name?: string;
   name: string;
   allowed_sources: string[];

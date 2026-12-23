@@ -194,10 +194,11 @@ func (p *Provider) Complete(ctx context.Context, code, verifier, nonce string) (
 			}
 			if err == nil {
 				id.Directory = &domain.DirectoryClaims{
-					OrganizationID:   directoryID(values, sync.Organization.IDClaim),
-					OrganizationName: directoryClaim(values, sync.Organization.NameClaim),
-					WorkspaceID:      directoryID(values, sync.Workspace.IDClaim),
-					WorkspaceName:    directoryClaim(values, sync.Workspace.NameClaim),
+					OrganizationID:       directoryID(values, sync.Organization.IDClaim),
+					OrganizationName:     directoryClaim(values, sync.Organization.NameClaim),
+					OrganizationFullName: directoryClaim(values, sync.Organization.FullNameClaim),
+					WorkspaceID:          directoryID(values, sync.Workspace.IDClaim),
+					WorkspaceName:        directoryClaim(values, sync.Workspace.NameClaim),
 				}
 			}
 		}

@@ -268,7 +268,12 @@ function Report(props: PlatformProps & { title: string }) {
                       className="grid max-w-64 gap-1 text-left font-medium text-primary hover:underline"
                       onClick={() => select(row)}
                     >
-                      <span className="truncate">{value}</span>
+                      <span
+                        className="truncate"
+                        title={section === "orgs" ? String(row.full_name || value) : undefined}
+                      >
+                        {value}
+                      </span>
                       {k !== "id" && (
                         <span className="truncate font-mono text-xs text-muted-foreground">
                           {row.id}

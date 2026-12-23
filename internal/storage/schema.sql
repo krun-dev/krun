@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS krun_organizations (
 	org_id     text PRIMARY KEY,
 	short_name text NOT NULL DEFAULT '',
 	name       text NOT NULL,
+	full_name  text NOT NULL DEFAULT '',
 	sources    jsonb NOT NULL DEFAULT '[]'::jsonb,
 	revision   integer NOT NULL DEFAULT 1,
 	created_at timestamptz NOT NULL DEFAULT now()

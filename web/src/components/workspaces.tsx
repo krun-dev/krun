@@ -35,6 +35,9 @@ export default function WorkspacesPage({
   const [inviteLink, setInviteLink] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const organizationFullName = organizations.find(
+    (entry) => entry.id === organizationID,
+  )?.full_name;
   const workspace = workspaces.find((entry) => entry.workspace_id === account);
   const creationPath =
     !account && canCreate && organizationID
@@ -165,6 +168,7 @@ export default function WorkspacesPage({
           <div className="min-w-0 space-y-5">
             <WorkspaceList
               entries={currentOrganization}
+              organizationFullName={organizationFullName}
               onSelect={openWorkspace}
             />
             {!!otherWorkspaces.length && (
@@ -191,7 +195,10 @@ export default function WorkspacesPage({
                 });
               }}
             >
-              <p className="text-sm font-medium">
+              <p
+                className="text-sm font-medium"
+                title={organizationFullName}
+              >
                 {t("在 {{organization}} 创建工作空间", {
                   organization: organizationName || organizationID,
                 })}
@@ -265,9 +272,11 @@ export default function WorkspacesPage({
 
 function WorkspaceList({
   entries,
+  organizationFullName,
   onSelect,
 }: {
   entries: Workspace[];
+  organizationFullName?: string;
   onSelect: (account: string) => void;
 }) {
   if (!entries.length) {
@@ -294,7 +303,10 @@ function WorkspaceList({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block break-words text-sm font-medium">{entry.name}</span>
-              <span className="block break-words text-xs text-muted-foreground">
+              <span
+                className="block break-words text-xs text-muted-foreground"
+                title={organizationFullName}
+              >
                 {entry.organization_name || entry.organization_id}
               </span>
             </span>

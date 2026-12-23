@@ -58,6 +58,7 @@
   "Logged out.": "已退出登录。",
   "Login CSRF verification failed": "登录 CSRF 验证失败",
   "Name and expires_in 0 (never) or between 60 seconds and 90 days required": "必须提供名称，expires_in 为 0（长期有效）或 60 秒到 90 天之间",
+  "Organization name required (max 512 bytes)": "必须提供组织名称，最多 512 字节",
   "Name required": "必须提供名称",
   "Name required (max 128 bytes)": "必须提供名称，最多 128 字节",
   "OIDC discovery failed for %s": "%s 的 OIDC 发现请求失败",

@@ -16,6 +16,7 @@ export const labels: Record<string, string> = {
   kind: "类型",
   name: "名称",
   short_name: "组织短名",
+  full_name: "组织全名",
   members: "成员",
   workspaces: "工作空间",
   workers: "Workers",

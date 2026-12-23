@@ -57,9 +57,12 @@ Workspace 管理员可以打开「工作空间」，选中一个 Workspace，展
 | 配置 | 行为 |
 | --- | --- |
 | `organization.id_claim` / `workspace.id_claim` | 读取稳定的外部 ID。系统用目录命名空间、对象类型和外部 ID 查找映射。 |
-| `organization.name_claim` / `workspace.name_claim` | 读取显示名。外部 ID 保持稳定时，下次登录同步改名。 |
+| `organization.name_claim` / `workspace.name_claim` | 读取显示名。组织名称最多 512 字节，Workspace 名称最多 128 字节，均按 UTF-8 计算。外部 ID 保持稳定时，下次登录同步改名。 |
+| `organization.full_name_claim` | 可选。读取组织全名或完整路径，最多 512 个 UTF-8 字节。可与 `name_claim` 指向同一字段。仅用于组织，需同时配置 `id_claim` 和 `name_claim`。 |
 | `organization.auto_create` / `workspace.auto_create` | 分别控制是否在首次登录时创建未映射的组织和 Workspace。默认关闭。 |
 | `organization.auto_membership` / `workspace.auto_membership` | 分别控制是否授予组织成员或 Workspace 只读成员资格。默认关闭。 |
+
+例如，设置 `name_claim: org_name` 和 `full_name_claim: org_chain` 后，控制台默认显示部门名称，鼠标移到左上角组织名称上时显示完整路径。目录按外部 ID 匹配组织，只有路径变化时也会在下次登录同步。未配置全名、全名为空、超限或与显示名相同时，组织接口省略 `full_name`，客户端显示 `name`。组织短名 `short_name` 仍用于寻址。
 
 可以关闭自动建组织，将外部组织 ID 事先映射到现有组织，再开启自动创建 Workspace 和自动加入。单一组织的 Provider 也可以配置 `organization.fixed_id` 指向现有组织。
 

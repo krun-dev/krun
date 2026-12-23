@@ -11,7 +11,9 @@ import (
 func writeOrganizations(ctx context.Context, tx ormTransaction, before, after map[string]domain.Organization) error {
 	for id, organization := range after {
 		previous, existed := before[id]
-		if existed && previous.Name == organization.Name && previous.Revision == organization.Revision && previous.Admission == organization.Admission && sameStrings(previous.Sources, organization.Sources) {
+		if existed && previous.Name == organization.Name && previous.FullName == organization.FullName &&
+			previous.Revision == organization.Revision && previous.Admission == organization.Admission &&
+			sameStrings(previous.Sources, organization.Sources) {
 			continue
 		}
 		sources := organization.Sources
@@ -22,12 +24,29 @@ func writeOrganizations(ctx context.Context, tx ormTransaction, before, after ma
 		if err != nil {
 			return err
 		}
-		row := models.Organization{OrgID: id, ShortName: organization.ShortName, Name: organization.Name, Sources: sourcesJSON, Revision: organization.Revision, RequireOrgMembership: organization.Admission.RequireOrgMembership, DisablePersonalKeys: organization.Admission.DisablePersonalKeys, DisableMachineKeys: organization.Admission.DisableMachineKeys}
+		row := models.Organization{
+			OrgID: id, ShortName: organization.ShortName,
+			Name: organization.Name, FullName: organization.FullName,
+			Sources: sourcesJSON, Revision: organization.Revision,
+			RequireOrgMembership: organization.Admission.RequireOrgMembership,
+			DisablePersonalKeys:  organization.Admission.DisablePersonalKeys,
+			DisableMachineKeys:   organization.Admission.DisableMachineKeys,
+		}
 		if !existed {
-			if err := insertLocator(ctx, "Organization short name already exists", tx.orm.NewInsert().Model(&row).Column("org_id", "short_name", "name", "sources", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").On("CONFLICT DO NOTHING").Returning("NULL")); err != nil {
+			insert := tx.orm.NewInsert().Model(&row).Column(
+				"org_id", "short_name", "name", "full_name", "sources", "revision",
+				"require_org_membership", "disable_personal_keys", "disable_machine_keys",
+			).On("CONFLICT DO NOTHING").Returning("NULL")
+			if err := insertLocator(ctx, "Organization short name already exists", insert); err != nil {
 				return err
 			}
-		} else if err := ormCAS(ctx, "Organization changed", tx.orm.NewUpdate().Model(&row).Column("name", "sources", "revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").WherePK().Where("revision = ?", previous.Revision)); err != nil {
+			continue
+		}
+		update := tx.orm.NewUpdate().Model(&row).Column(
+			"name", "full_name", "sources", "revision",
+			"require_org_membership", "disable_personal_keys", "disable_machine_keys",
+		).WherePK().Where("revision = ?", previous.Revision)
+		if err := ormCAS(ctx, "Organization changed", update); err != nil {
 			return err
 		}
 	}

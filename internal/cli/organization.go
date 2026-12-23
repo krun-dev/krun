@@ -23,6 +23,8 @@ const organizationHelp = `Usage: krun org COMMAND
   unblock [--org ORG] --user USER       Unblock a user in the organization
   invitations --help                    Manage organization invitation links
 
+Organization names can be up to 512 UTF-8 bytes.
+List and get include full_name when the directory supplies a distinct full name.
 Organization commands use the profile default unless --org is specified.
 `
 

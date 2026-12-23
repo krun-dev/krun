@@ -873,6 +873,7 @@ export default function App() {
                   <a
                     href={homeHref}
                     className="block truncate hover:underline"
+                    title={system ? undefined : org?.full_name || scopeName}
                   >
                     {scopeName}
                   </a>
@@ -974,7 +975,10 @@ export default function App() {
         )}
         {managing && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/60 px-4 py-2 text-sm">
-            <span className="min-w-0 break-words">
+            <span
+              className="min-w-0 break-words"
+              title={org?.full_name}
+            >
               {t("平台管理")} · {org?.name || managedReference}
             </span>
             <Button
@@ -987,7 +991,10 @@ export default function App() {
           </div>
         )}
         {selection && inventoryOrg && (
-          <p className="mb-4 text-sm text-muted-foreground">
+          <p
+            className="mb-4 text-sm text-muted-foreground"
+            title={inventoryOrg.full_name}
+          >
             {t("所属组织")} · {inventoryOrg.name}
           </p>
         )}
@@ -1069,13 +1076,14 @@ export default function App() {
                         <button
                           className="mb-2 flex w-full items-center gap-4 rounded-lg border p-4 text-left hover:bg-secondary/50"
                           key={o.id}
+                          title={o.full_name || o.name}
                           onClick={() => selectOrganization(o.id)}
                         >
                           <div className="rounded-lg bg-secondary p-2.5">
                             <Building2 size={18} />
                           </div>
-                          <div>
-                            <p className="text-sm font-medium">{o.name}</p>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">{o.name}</p>
                             {o.short_name && (
                               <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                                 {o.short_name}
@@ -1276,7 +1284,13 @@ export default function App() {
               <Input
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
-                maxLength={128}
+                ref={(input) => {
+                  input?.setCustomValidity(
+                    new TextEncoder().encode(orgName).length > 512
+                      ? t("组织名称最多 512 字节。")
+                      : "",
+                  );
+                }}
                 required
                 placeholder={t("例如：Platform Engineering")}
               />

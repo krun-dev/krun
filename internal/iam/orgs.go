@@ -27,9 +27,16 @@ func (s Service) Organizations(st *domain.State, p authorization.Principal) ([]d
 	return out, nil
 }
 
+func validateOrganizationName(name string) error {
+	if name == "" || len(name) > domain.OrganizationNameMaxBytes {
+		return domain.Invalid("INVALID_REQUEST", "Organization name required (max 512 bytes)")
+	}
+	return nil
+}
+
 func (s Service) CreateOrganization(st *domain.State, p authorization.Principal, in OrganizationCreateInput) (domain.Organization, error) {
-	if !nameValid(in.Name) {
-		return domain.Organization{}, domain.Invalid("INVALID_REQUEST", "Name required (max 128 bytes)")
+	if err := validateOrganizationName(in.Name); err != nil {
+		return domain.Organization{}, err
 	}
 	id := securetoken.NewID("org")
 	shortName, err := resourcename.Make(firstName(in.ShortName, in.Name), 1, resourcename.OrganizationMax)
@@ -59,8 +66,8 @@ func (s Service) CreateOrganization(st *domain.State, p authorization.Principal,
 }
 
 func (s Service) UpdateOrganization(st *domain.State, t authorization.Target, in OrganizationInput) (domain.Organization, error) {
-	if !nameValid(in.Name) {
-		return domain.Organization{}, domain.Invalid("INVALID_REQUEST", "Name required")
+	if err := validateOrganizationName(in.Name); err != nil {
+		return domain.Organization{}, err
 	}
 	for _, src := range in.Sources {
 		if !s.sourceEnabled(src) {
