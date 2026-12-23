@@ -2,6 +2,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -52,4 +53,21 @@ type RateLimit struct {
 	KeyHash       string    `bun:"key_hash,pk"`
 	WindowStart   time.Time `bun:"window_start,pk"`
 	Count         int       `bun:"count"`
+}
+
+type AccessSession struct {
+	bun.BaseModel     `bun:"table:krun_access_sessions,alias:krun_access_sessions"`
+	ID                string          `bun:"id,pk"`
+	IDHash            string          `bun:"id_hash"`
+	ProviderID        string          `bun:"provider_id"`
+	Subject           string          `bun:"subject"`
+	Sub               string          `bun:"sub"`
+	UserID            string          `bun:"user_id"`
+	Email             string          `bun:"email"`
+	EmailVerified     bool            `bun:"email_verified"`
+	Name              string          `bun:"name"`
+	Groups            json.RawMessage `bun:"groups,type:jsonb"`
+	AuthenticatedAtMs int64           `bun:"authenticated_at_ms"`
+	ExpiresAt         time.Time       `bun:"expires_at"`
+	RevokedAt         *time.Time      `bun:"revoked_at"`
 }

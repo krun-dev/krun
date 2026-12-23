@@ -7,6 +7,20 @@
 `krun workspace list` 查看 `workspace_id`，然后设为 `CLOUDFLARE_ACCOUNT_ID`。
 控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。所有 Worker 操作都需要工作空间。组织级旧 Worker 不能继续读取、上传或发布。使用组织 ID 或短名创建新 Worker（包括 Wrangler 首次上传时隐式创建）会返回 HTTP 403。
 
+## Access 的兼容范围
+
+上述入口未实现 Zero Trust 的 `/accounts/{account_id}/access/apps`。因此，`cf zero-trust access applications` 不能管理 Krun 的访问策略。Krun 支持使用 `CF_Authorization`、`cf-access-token` 和 Service Token 请求头传递 Krun 凭据。两套系统的密钥、令牌和管理权限相互独立。
+
+| 公开路径 | Cloudflare Access | Krun Access |
+| --- | --- | --- |
+| 设置入口 | 应用的 Destinations → Public path overrides | Worker 的目标环境 → 访问控制 → 放行路径 |
+| 管理命令 | `cf zero-trust access applications update` | `krun access set` |
+| 字段 | `destinations[].overrides[]` 下的 `behavior: public` 和 `path_pattern` | 顶层 `bypass_paths` 数组 |
+| 范围 | 选中的目标 | 同一环境的所有域名 |
+| 匹配 | 见 [Cloudflare 公开路径文档](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/#make-specific-paths-public) | 精确路径或末尾 `/*`。`/webhook/*` 不包含 `/webhook` |
+
+迁移时先检查每个域名应开放的范围。若只有一个域名允许匿名访问，不能直接将这条规则复制到多域名共用的 Krun 环境。按域名拆分环境后再按[业务指南](../user-docs/src/content/docs/guides/workers-access.md)追加路径。Cloudflare 管理方式见[官方 CLI 文档](https://developers.cloudflare.com/cloudflare-one/access-controls/cli-commands/)和[应用更新 API](https://developers.cloudflare.com/api/zero-trust/access/applications/methods/update/)。
+
 ## 客户端迁移
 
 控制台、krun CLI 和自动化脚本使用下列接口。表中的新路径相对于 `/api/v1/cloudflare/client/v4/accounts/{account_id}`。

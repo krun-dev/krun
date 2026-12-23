@@ -12,11 +12,16 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/runtimeconfig"
 	"github.com/krun-dev/krun/internal/securetoken"
+	"github.com/krun-dev/krun/internal/storage"
 )
 
 func (s *Server) runtimeResources() *runtimeconfig.ResourceHub {
 	s.runtimeHubOnce.Do(func() {
-		s.runtimeHub = runtimeconfig.NewResourceHub(s.Store, s.Config.Workers.RuntimeConfig)
+		var source runtimeconfig.ResourceStore = s.Store
+		if a := s.Config.Access; a.Enabled {
+			source = storage.AccessRuntimeStore{Store: s.Store, Issuer: a.PublicURL, JWKS: a.JWKS()}
+		}
+		s.runtimeHub = runtimeconfig.NewResourceHub(source, s.Config.Workers.RuntimeConfig)
 		ctx, cancel := context.WithCancel(context.Background())
 		go func() {
 			select {
@@ -85,6 +90,13 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 	if !ok || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+pool.RuntimeToken)) != 1 {
 		s.writeError(w, r, forbidden())
 		return
+	}
+	if s.Config.Access.Enabled {
+		if r.Header.Get("X-Krun-Access-Protocol") != "1" {
+			s.writeError(w, r, problem(403, "ACCESS_PROTOCOL_REQUIRED", "Upgrade the runtime before enabling Access"))
+			return
+		}
+		w.Header().Set("X-Krun-Access-Protocol", "1")
 	}
 	hub := s.runtimeResources()
 	if !hub.TryConnect() {
@@ -281,7 +293,7 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 		for _, resource := range resources {
 			previous, had := known[resource.Key()]
 			client, resumed := clientVersions[resource.Key()]
-			matchesClient := resumed && client.Incarnation == resource.Incarnation && client.Generation == resource.Generation && !resource.Deleted
+			matchesClient := resumed && resource.Kind != "access_policy" && !(s.Config.Access.Enabled && resource.Kind == "route") && client.Incarnation == resource.Incarnation && client.Generation == resource.Generation && !resource.Deleted
 			if request.RequestID != 0 || (!had && !matchesClient) || had && (previous.Incarnation != resource.Incarnation || previous.Generation != resource.Generation || previous.Deleted != resource.Deleted) {
 				changed = append(changed, resource)
 			}

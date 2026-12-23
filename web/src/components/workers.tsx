@@ -1,6 +1,7 @@
 import { readBuildLog } from "../lib/build-logs";
 import { BuildInspector, type BuildArtifact } from "./workers/build-inspector";
 import { LocalUpload } from "./workers/local-upload";
+import { AccessPanel } from "./workers/access";
 import { ConfigurationsPanel } from "./workers/configurations";
 import { PreviewBasePanel } from "./workers/preview-base";
 import { VersionsPanel } from "./workers/versions";
@@ -432,7 +433,15 @@ function WorkerDetail({
   );
   const [tab, setTab] = useState(() => {
     const value = new URLSearchParams(location.search).get("worker_tab") || "delivery";
-    const tabs = ["delivery", "versions", "source", "routing", "configurations", "observability"];
+    const tabs = [
+      "delivery",
+      "versions",
+      "source",
+      "routing",
+      "configurations",
+      "access",
+      "observability",
+    ];
     if (value === "metrics") return "observability";
     return tabs.includes(value) ? value : "delivery";
   });
@@ -918,6 +927,7 @@ function WorkerDetail({
               <TabsTrigger value="source">{t("代码源")}</TabsTrigger>
               <TabsTrigger value="routing">{t("路由与域名")}</TabsTrigger>
               <TabsTrigger value="configurations">{t("配置版本")}</TabsTrigger>
+              <TabsTrigger value="access">{t("访问控制")}</TabsTrigger>
               <TabsTrigger value="observability">{t("可观测")}</TabsTrigger>
             </TabsList>
           </div>
@@ -1226,6 +1236,17 @@ function WorkerDetail({
                 />
               </div>
             </details>
+          </TabsContent>
+          <TabsContent
+            value="access"
+            className="mt-5 min-w-0"
+          >
+            <AccessPanel
+              key={base + "/" + env.name}
+              path={base + "/environments/" + encodeURIComponent(env.name) + "/access"}
+              environment={env.name}
+              notify={notify}
+            />
           </TabsContent>
           <TabsContent
             value="observability"

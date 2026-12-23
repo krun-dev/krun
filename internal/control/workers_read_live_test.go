@@ -83,9 +83,9 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	}
 	at := now()
 	artifact := WorkerArtifact{
-		ID: "art-live-reads", Organization: "org-a", State: "finalized", Profile: code.Profile,
+		ID: "art-live-reads", Organization: workerTestWS, State: "finalized", Profile: code.Profile,
 		StorageLocation: w.ArtifactStorage.LocationID, Bucket: w.ArtifactStorage.Bucket,
-		ObjectKey:     "v1/org-a/sha256/" + code.ArchiveDigest + "/bundle.tar.gz",
+		ObjectKey:     "v1/" + workerTestWS + "/sha256/" + code.ArchiveDigest + "/bundle.tar.gz",
 		ArchiveDigest: code.ArchiveDigest, ManifestDigest: manifestDigest, ModuleDigest: code.Digest,
 		CompatibilityDate: code.CompatibilityDate, CompatibilityFlags: code.CompatibilityFlags,
 		Size: len(archive), Created: at,
@@ -245,7 +245,8 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	if err != nil || grant.Credentials.SessionToken == "" {
 		t.Fatal("artifact did not use temporary credentials")
 	}
-	verifyLiveReadRestrictions(t, ctx, &w, grant, artifact.ObjectKey)
+	adjacentAsset := workerapp.WorkerAssetObjectKey("int", version.Organization, version.Worker, version.ArchiveDigest, "index.html")
+	verifyLiveReadRestrictions(t, ctx, &w, grant, adjacentAsset)
 	payload := map[string]any{"version": version, "artifact": map[string]any{"object_key": "bundle.tar.gz", "size": artifact.Size, "archive_sha256": artifact.ArchiveDigest, "storage": runtimeclient.ReadGrantPayload(grant)}}
 	validateLiveReadCandidate(t, ctx, management, w.RuntimePools[0].ManagementToken, payload)
 	_, validator := startLiveReadRuntime(t, ctx, &w, backend.Listener.Addr().String(), true)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/krun-dev/krun/internal/config"
@@ -44,5 +45,19 @@ func TestExistingWorkerRouteReceivesRequestTimeout(t *testing.T) {
 	timeouts := rules[0].(map[string]any)["timeouts"].(map[string]any)
 	if timeouts["request"] != "300s" {
 		t.Fatalf("unexpected timeout: %v", timeouts)
+	}
+}
+
+func TestGatewayPreservesAccessCredentialInputs(t *testing.T) {
+	removed := workerIngressRemovals()
+	for _, name := range []string{"cf-access-token", "cf-access-client-id", "cf-access-client-secret", "cookie"} {
+		if slices.Contains(removed, name) {
+			t.Errorf("Supervisor cannot authenticate %s", name)
+		}
+	}
+	for _, name := range []string{"cf-access-jwt-assertion", "x-krun-access-sub", "x-krun-access-private", "x-krun-access-snapshot"} {
+		if !slices.Contains(removed, name) {
+			t.Errorf("missing gateway removal %s", name)
+		}
 	}
 }

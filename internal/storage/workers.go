@@ -261,6 +261,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				if err := supersedeEnvironmentOperations(ctx, tx, id, name, "Environment deleted"); err != nil {
 					return err
 				}
+				if err := deleteWorkerAccess(ctx, tx, id, name); err != nil {
+					return err
+				}
 				if err := deleteEnvironmentConfigurations(ctx, tx, id, name); err != nil {
 					return err
 				}
@@ -276,6 +279,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_environments WHERE worker_id=$1`, id); err != nil {
+			return err
+		}
+		if err := deleteWorkerAccess(ctx, tx, id, ""); err != nil {
 			return err
 		}
 		if err := supersedeEnvironmentOperations(ctx, tx, id, "", "Worker deleted"); err != nil {

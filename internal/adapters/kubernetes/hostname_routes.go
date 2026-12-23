@@ -115,7 +115,7 @@ func hostnameRouteSpecs(host string, gateway config.WorkerGateway, rules []Hostn
 				backend["namespace"] = rule.Namespace
 			}
 			entry["backendRefs"] = []any{backend}
-			remove := []string{"x-krun-scope", "x-krun-version", "x-forwarded-host", "x-internal", "x-krun-route"}
+			remove := workerIngressRemovals()
 			modifier := map[string]any{"remove": remove}
 			if rule.Worker != "" {
 				entry["timeouts"] = map[string]string{"request": requestTimeout}

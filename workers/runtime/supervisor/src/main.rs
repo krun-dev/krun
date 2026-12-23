@@ -1,3 +1,4 @@
+mod access;
 mod admission;
 mod config_agent;
 mod demotion;
@@ -182,7 +183,7 @@ impl WatchdogConfig {
     fn from_env() -> Self {
         Self {
             interval: Duration::from_millis(
-                count("POOL_WATCHDOG_INTERVAL_MS", 1_000, 0, 60_000) as u64,
+                count("POOL_WATCHDOG_INTERVAL_MS", 1_000, 0, 60_000) as u64
             ),
             failures: count("POOL_WATCHDOG_FAILURES", 3, 1, 60),
         }
@@ -665,6 +666,7 @@ struct RequestContext {
     stream_ingress: Option<StreamPermit>,
     started: Instant,
     config_bundle: Option<Arc<config_agent::Bundle>>,
+    identity: access::Identity,
 }
 
 async fn respond(session: &mut Session, status: u16, body: String, rejected: bool) -> Result<()> {
@@ -701,10 +703,11 @@ impl ProxyHttp for Proxy {
             stream_ingress: None,
             started: Instant::now(),
             config_bundle: None,
+            identity: Vec::new(),
         }
     }
 
-    async fn request_filter(&self, session: &mut Session, _ctx: &mut Self::CTX) -> Result<bool> {
+    async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
         if self.listener == Listener::Metrics {
             let (status, body) = if session.req_header().uri.path() == "/metrics" {
                 let mut metrics = self.pool.metrics();
@@ -805,6 +808,11 @@ impl ProxyHttp for Proxy {
                 return Ok(true);
             }
         }
+        if self.listener != Listener::Management
+            && let Some(agent) = &self.config_agent
+        {
+            return access::filter(session, agent, self.listener, ctx).await;
+        }
         Ok(false)
     }
 
@@ -826,39 +834,16 @@ impl ProxyHttp for Proxy {
         ] {
             request.remove_header(field);
         }
+        let remote = if matches!(ctx.target, Some(Target::Remote(_))) {
+            ctx.config_bundle.as_deref()
+        } else {
+            None
+        };
+        access::prepare(request, &ctx.identity, remote)?;
         match ctx.target.as_ref().expect("upstream selected") {
             Target::Local(lease) => {
-                if let Some(agent) = &self.config_agent {
-                    let host = request
-                        .headers
-                        .get("host")
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or_default()
-                        .split(':')
-                        .next()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    if agent.is_static_host(&host) {
-                        if !agent.authorized() {
-                            return Err(Error::explain(
-                                ErrorType::HTTPStatus(503),
-                                "configuration unavailable",
-                            ));
-                        }
-                    } else {
-                        let bundle =
-                            agent
-                                .resolve(&host, request.uri.path())
-                                .await
-                                .map_err(|status| {
-                                    Error::explain(
-                                        ErrorType::HTTPStatus(status),
-                                        "configuration unavailable",
-                                    )
-                                })?;
-                        request.insert_header(config_agent::CONFIG_HEADER, &bundle.handle)?;
-                        ctx.config_bundle = Some(bundle);
-                    }
+                if let Some(bundle) = &ctx.config_bundle {
+                    request.insert_header(config_agent::CONFIG_HEADER, &bundle.handle)?;
                 }
                 if let Some(permit) = &lease.load {
                     request.insert_header(LOAD_HEADER, if permit.may_load { "1" } else { "0" })?;
@@ -880,6 +865,7 @@ impl ProxyHttp for Proxy {
         response: &mut pingora_http::ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        access::protect(response, &ctx.identity)?;
         let headroom = response.remove_header(HEADROOM_HEADER);
         let accepted = response.status.is_success() || response.status.as_u16() == 101;
         match ctx.target.as_ref() {
@@ -1490,8 +1476,14 @@ fn serving_timeouts_apply_only_to_short_traffic() {
         write: Some(Duration::from_secs(20)),
     };
     let short_peer = execution_peer(addr, true, Traffic::Short, timeouts);
-    assert_eq!(short_peer.options.read_timeout, Some(Duration::from_secs(15)));
-    assert_eq!(short_peer.options.write_timeout, Some(Duration::from_secs(20)));
+    assert_eq!(
+        short_peer.options.read_timeout,
+        Some(Duration::from_secs(15))
+    );
+    assert_eq!(
+        short_peer.options.write_timeout,
+        Some(Duration::from_secs(20))
+    );
 
     let stream_peer = execution_peer(addr, true, Traffic::Stream, timeouts);
     assert_eq!(stream_peer.options.read_timeout, None);

@@ -137,6 +137,9 @@ func (s *Store) saveManagedHostnames(ctx context.Context, items []domain.Managed
 		items[i] = item
 	}
 	for _, item := range items {
+		if err = checkManagedAccess(ctx, tx, item); err != nil {
+			return item, err
+		}
 		if err = writeManagedHostnameRoutes(ctx, tx, item); err != nil {
 			return item, err
 		}

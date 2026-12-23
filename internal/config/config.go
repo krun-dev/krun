@@ -67,6 +67,7 @@ type SMTPConfig struct {
 }
 
 type Config struct {
+	Access         AccessConfig      `json:"access,omitempty"`
 	Deployment     *DeploymentConfig `json:"deployment,omitempty"`
 	Workers        *WorkersConfig    `json:"workers,omitempty"`
 	SMTP           SMTPConfig        `json:"smtp"`
@@ -315,7 +316,7 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	return nil
+	return c.validateAccess()
 }
 
 func Namespace(p ProviderConfig) string {

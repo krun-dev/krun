@@ -105,6 +105,7 @@ export default defineConfig({
                   ],
                 },
                 "guides/workers-runtime-compatibility",
+                "guides/workers-access",
                 "guides/workers-observability",
               ],
             },

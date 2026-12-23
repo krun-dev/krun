@@ -128,12 +128,14 @@ pub struct Settings {
 }
 
 struct Stored {
+    policy: Option<Arc<crate::access::Policy>>,
     wire: Resource,
     value: Value,
     loaded: Instant,
 }
 
 pub struct Bundle {
+    pub access: Option<crate::access::Snapshot>,
     pub handle: String,
     pub body: Vec<u8>,
     host: String,
@@ -153,6 +155,7 @@ impl Bundle {
 }
 
 struct State {
+    access_required: bool,
     head_sequence: u64,
     verify_millis: u64,
     epoch: String,
@@ -204,6 +207,7 @@ struct Pending {
 }
 
 pub struct Agent {
+    pub control: crate::access::Control,
     settings: Settings,
     token: String,
     pod: String,
@@ -217,6 +221,18 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub fn access_endpoint(&self) -> (&str, &str, &str) {
+        (&self.settings.control_url, &self.settings.pool, &self.token)
+    }
+
+    pub fn static_access_required(&self) -> std::result::Result<bool, u16> {
+        let state = self.state.lock().unwrap();
+        if !state.authorized {
+            return Err(503);
+        }
+        Ok(state.access_required)
+    }
+
     pub fn is_static_host(&self, host: &str) -> bool {
         self.settings.static_hosts.iter().any(|h| h == host)
     }
@@ -249,11 +265,13 @@ impl Agent {
         let (commands, receiver) = mpsc::channel(settings.limits.pod_cold_concurrency);
         let verify_millis = settings.limits.verify_millis;
         Arc::new(Self {
+            control: crate::access::Control::new(),
             settings,
             token,
             pod,
             session_proof: Mutex::new(String::new()),
             state: Mutex::new(State {
+                access_required: false,
                 head_sequence: 0,
                 verify_millis,
                 epoch: String::new(),
@@ -277,6 +295,7 @@ impl Agent {
         })
     }
 
+    #[cfg(test)]
     pub fn authorized(&self) -> bool {
         self.state.lock().unwrap().authorized
     }
@@ -351,6 +370,17 @@ impl Agent {
         }
     }
 
+    // A verified credential can arrive before its policy update. Ask for
+    // this host through the normal coalescing queue; the current request
+    // returns 503 rather than authorizing with an older policy.
+    pub fn refresh(&self, host: &str) {
+        let (reply, _) = oneshot::channel();
+        let _ = self.commands.try_send(Resolve {
+            host: host.into(),
+            reply,
+        });
+    }
+
     fn build_bundle(
         &self,
         host: &str,
@@ -389,7 +419,18 @@ impl Agent {
         let route_object = route.as_object_mut().ok_or(503u16)?;
         let worker = text(binding, "worker_id");
         let environment = text(binding, "environment");
+        let route_generation = root.wire.version.as_ref().ok_or(503u16)?.generation;
         let mut needed = vec![root_key];
+        let policy_key = format!("access_policy:{worker}/{environment}");
+        let policy = if root.wire.dependencies.iter().any(|r| r.key() == policy_key) {
+            let resource = state.resources.get(&policy_key).ok_or(503u16)?;
+            needed.push(policy_key);
+            Some(resource.policy.clone().ok_or(503u16)?)
+        } else if state.access_required {
+            return Err(503);
+        } else {
+            None
+        };
         let scope_key = format!("scope:{worker}");
         let Some(scope) = state.resources.get(&scope_key) else {
             return Ok(None);
@@ -494,10 +535,16 @@ impl Agent {
         for key in &dependencies {
             let resource = &state.resources[key];
             let version = resource.wire.version.as_ref().ok_or(503u16)?;
-            identity.insert(
-                key.clone(),
-                format!("{}/{}", version.incarnation, version.generation),
-            );
+            let mut id = format!("{}/{}", version.incarnation, version.generation);
+            if version.kind == "access_policy" {
+                // The configured issuer and JWKS can rotate on restart without
+                // any edit to the environment policy in PostgreSQL.
+                id.push_str(&format!(
+                    "/{:x}",
+                    Sha256::digest(&resource.wire.payload_json)
+                ));
+            }
+            identity.insert(key.clone(), id);
         }
         let identity = serde_json::to_vec(&(state.epoch.as_str(), host, route_index, identity))
             .map_err(|_| 503u16)?;
@@ -529,6 +576,12 @@ impl Agent {
             }
         }
         let bundle = Arc::new(Bundle {
+            access: policy.map(|policy| crate::access::Snapshot {
+                policy,
+                host: host.into(),
+                route_generation,
+                handle: handle.clone(),
+            }),
             handle: handle.clone(),
             body,
             host: host.into(),
@@ -703,9 +756,15 @@ impl Agent {
             {
                 return Err("invalid route bindings".into());
             }
+            let policy = if version.kind == "access_policy" && !resource.deleted {
+                Some(crate::access::Policy::parse(&value, &version.id)?)
+            } else {
+                None
+            };
             staged.insert(
                 key,
                 Stored {
+                    policy,
                     wire: resource.clone(),
                     value,
                     loaded: Instant::now(),
@@ -763,7 +822,9 @@ impl Agent {
         let mut acks = Vec::new();
         for (key, value) in staged {
             let changed = state.resources.get(&key).is_none_or(|old| {
-                old.wire.version != value.wire.version || old.wire.deleted != value.wire.deleted
+                old.wire.version != value.wire.version
+                    || old.wire.deleted != value.wire.deleted
+                    || (value.policy.is_some() && old.wire.payload_json != value.wire.payload_json)
             });
             if changed {
                 let handles = state
@@ -820,7 +881,11 @@ impl Agent {
         )
     }
 
-    async fn retry_connection(&self, commands: &mut mpsc::Receiver<Resolve>, backoff: &mut Duration) {
+    async fn retry_connection(
+        &self,
+        commands: &mut mpsc::Receiver<Resolve>,
+        backoff: &mut Duration,
+    ) {
         self.state.lock().unwrap().connected = false;
         while let Ok(command) = commands.try_recv() {
             let _ = command.reply.send(Err(503));
@@ -854,22 +919,44 @@ impl Agent {
                 .max_frame_size(Some(self.settings.limits.frame_bytes));
             let connected = timeout(Duration::from_secs(3), async {
                 let mut authorization = HeaderValue::from_str(&format!("Bearer {}", self.token))
-                    .inspect_err(|_| eprintln!("configuration stream: invalid runtime token header"))?;
+                    .inspect_err(|_| {
+                        eprintln!("configuration stream: invalid runtime token header")
+                    })?;
                 authorization.set_sensitive(true);
-                let pool = HeaderValue::from_str(&self.settings.pool)
-                    .inspect_err(|_| eprintln!("configuration stream: invalid runtime pool header"))?;
+                let pool = HeaderValue::from_str(&self.settings.pool).inspect_err(|_| {
+                    eprintln!("configuration stream: invalid runtime pool header")
+                })?;
                 request.headers_mut().insert("authorization", authorization);
                 request.headers_mut().insert("x-runtime-pool", pool);
-                tokio_tungstenite::connect_async_with_config(
-                    request,
-                    Some(websocket_config),
-                    false,
-                )
-                .await
+                request
+                    .headers_mut()
+                    .insert("x-krun-access-protocol", HeaderValue::from_static("1"));
+                tokio_tungstenite::connect_async_with_config(request, Some(websocket_config), false)
+                    .await
             })
             .await;
             let mut socket = match connected {
-                Ok(Ok((socket, _))) => socket,
+                Ok(Ok((socket, response))) => {
+                    let negotiated = response.headers().get("x-krun-access-protocol");
+                    if negotiated.is_some_and(|v| v != "1") {
+                        self.fence(None);
+                        self.retry_connection(&mut commands, &mut backoff).await;
+                        continue;
+                    }
+                    // Once enabled, a reconnection to an old server must not
+                    // downgrade protection. Flush cached public routes on upgrade.
+                    let required = self.state.lock().unwrap().access_required;
+                    if required && negotiated.is_none() {
+                        self.fence(None);
+                        self.retry_connection(&mut commands, &mut backoff).await;
+                        continue;
+                    }
+                    if !required && negotiated.is_some() {
+                        self.fence(Some(""));
+                        self.state.lock().unwrap().access_required = true;
+                    }
+                    socket
+                }
                 other => {
                     if let Ok(Err(tungstenite::Error::Url(_))) = &other {
                         eprintln!("configuration stream: invalid control URL");
@@ -1339,7 +1426,7 @@ impl Agent {
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
-fn wall_millis() -> i64 {
+pub(crate) fn wall_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1349,7 +1436,7 @@ fn wall_millis() -> i64 {
 
 // Match the existing managed-route contract: decode unreserved bytes only,
 // reject encoded slashes, controls, double escaping and dot path segments.
-fn managed_path(raw: &str) -> std::result::Result<String, u16> {
+pub(crate) fn managed_path(raw: &str) -> std::result::Result<String, u16> {
     if raw.contains("//") {
         return Err(400);
     }
@@ -1527,7 +1614,10 @@ mod tests {
                         .is_ok()
                 );
                 assert_eq!(
-                    timeout(Duration::from_secs(2), receive).await.unwrap().unwrap(),
+                    timeout(Duration::from_secs(2), receive)
+                        .await
+                        .unwrap()
+                        .unwrap(),
                     Err(503)
                 );
             }
@@ -1637,6 +1727,176 @@ mod tests {
             })
             .unwrap();
     }
+    #[test]
+    fn access_dependency_is_required_private_and_hot_handles_track_rotation() {
+        let agent = fixture();
+        agent.state.lock().unwrap().access_required = true;
+        install(&agent, graph(false));
+        assert!(matches!(agent.build_bundle("site.test", "/"), Err(503)));
+        let mut resources = graph(false);
+        let id = "worker/production";
+        resources[0]
+            .dependencies
+            .push(Ref::named("access_policy", id));
+        let policy = |generation: u64, issuer: &str| {
+            resource(
+                "access_policy",
+                id,
+                generation,
+                json!({"worker_id":"worker","environment":"production","mode":"public",
+                "identity_delivery":"none","policy_version":generation,"issuer":issuer}),
+                vec![],
+            )
+        };
+        resources.push(policy(1, "https://issuer.test"));
+        install(&agent, resources);
+        let resolve = || agent.build_bundle("site.test", "/").unwrap().unwrap();
+        let old = resolve();
+        assert!(
+            !std::str::from_utf8(&old.body)
+                .unwrap()
+                .contains("issuer.test")
+        );
+        install(&agent, vec![policy(2, "https://issuer.test")]);
+        let updated = resolve();
+        assert_ne!(updated.handle, old.handle);
+        install(&agent, vec![policy(2, "https://rotated.test")]);
+        assert_ne!(updated.handle, resolve().handle);
+        let mut deleted = policy(3, "https://rotated.test");
+        deleted.deleted = true;
+        install(&agent, vec![deleted]);
+        assert!(matches!(agent.build_bundle("site.test", "/"), Err(503)));
+    }
+
+    #[tokio::test]
+    async fn peer_auth_requires_matching_access_snapshot() {
+        use crate::{Group, Listener, RequestContext, Traffic, access};
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let build_agent = |generation| {
+            let agent = fixture();
+            let mut resources = graph(false);
+            let id = "worker/production";
+            resources[0]
+                .dependencies
+                .push(Ref::named("access_policy", id));
+            resources.push(resource(
+                "access_policy",
+                id,
+                generation,
+                json!({
+                    "mode": "restricted",
+                    "aud": "app",
+                    "issuer": "https://issuer.test",
+                    "worker_id": "worker",
+                    "environment": "production",
+                    // Service-token updates fence old peers without changing
+                    // the policy version or invalidating browser credentials.
+                    "policy_version": 1,
+                    "identity_delivery": "headers",
+                    "jwks": {"keys": [{
+                        "kty": "RSA",
+                        "kid": "fixture",
+                        "n": URL_SAFE_NO_PAD.encode([255u8; 256]),
+                        "e": "AQAB"
+                    }]},
+                    "service_tokens": [{
+                        "client_id": "ci",
+                        "secret_hash": format!("{:x}", Sha256::digest("key")),
+                        "expires_at": "2099-01-01T00:00:00Z"
+                    }]
+                }),
+                vec![],
+            ));
+            install(&agent, resources);
+            agent
+        };
+        let ctx = || RequestContext {
+            target: None,
+            refused: false,
+            tried_remote: None,
+            local_cold_refused: false,
+            group: Group::Ordinary,
+            traffic: Traffic::Short,
+            stream_ingress: None,
+            started: Instant::now(),
+            config_bundle: None,
+            identity: vec![],
+        };
+        let make_session = |headers: String| async move {
+            let (mut client, server) = tokio::io::duplex(4096);
+            client
+                .write_all(format!("GET / HTTP/1.1\r\nHost: site.test\r\n{headers}\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut session = pingora_proxy::Session::new_h1(Box::new(server));
+            session.read_request().await.unwrap();
+            (client, session)
+        };
+        let ingress = build_agent(1);
+        let mut first = ctx();
+        let (_, mut session) = make_session(
+            concat!(
+                "CF-Access-Client-Id: ci\r\n",
+                "CF-Access-Client-Secret: key\r\n",
+                "X-Krun-Access-Sub: forged\r\n",
+            )
+            .to_owned(),
+        )
+        .await;
+        assert!(
+            !access::filter(&mut session, &ingress, Listener::Ingress, &mut first)
+                .await
+                .unwrap()
+        );
+        let mut request = session.req_header().clone();
+        access::prepare(
+            &mut request,
+            &first.identity,
+            first.config_bundle.as_deref(),
+        )
+        .unwrap();
+        assert!(!request.headers.contains_key("cf-access-client-secret"));
+        let mut headers = String::new();
+        for (name, value) in &request.headers {
+            if name != "host" {
+                headers.push_str(&format!("{}: {}\r\n", name, value.to_str().unwrap()));
+            }
+        }
+        let (_, mut session) = make_session(headers.clone()).await;
+        let mut second = ctx();
+        assert!(
+            !access::filter(
+                &mut session,
+                &build_agent(1),
+                Listener::Execution,
+                &mut second
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(second.identity, first.identity);
+        assert!(
+            second
+                .identity
+                .contains(&("x-krun-access-sub", "service:ci".into()))
+        );
+        let (mut client, mut session) = make_session(headers).await;
+        assert!(
+            access::filter(
+                &mut session,
+                &build_agent(2),
+                Listener::Execution,
+                &mut ctx()
+            )
+            .await
+            .unwrap()
+        );
+        let mut buf = [0u8; 64];
+        client.read_exact(&mut buf).await.unwrap();
+        assert!(buf.starts_with(b"HTTP/1.1 503"));
+    }
+
     #[test]
     fn wire_frame_limits_error_text_by_bytes() {
         let mut frame = Frame {
@@ -2088,7 +2348,10 @@ mod tests {
                     .is_ok()
             );
             assert_eq!(
-                timeout(Duration::from_secs(2), receive).await.unwrap().unwrap(),
+                timeout(Duration::from_secs(2), receive)
+                    .await
+                    .unwrap()
+                    .unwrap(),
                 Err(503)
             );
         }

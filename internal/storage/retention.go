@@ -72,6 +72,13 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		{`DELETE FROM krun_sessions WHERE absolute_at <= $1 OR (oauth_grant_id='' AND seen_at <= $2)`, []any{at, sessionCutoff}},
 		{`DELETE FROM krun_browsers WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_auth_states WHERE expires_at <= $1`, []any{at}},
+		{`WITH expired AS (
+   DELETE FROM krun_access_service_tokens WHERE ctid IN
+   (SELECT ctid FROM krun_access_service_tokens WHERE expires_at <= now() OR revoked_at < now()-interval '1 day' LIMIT 1000)
+   RETURNING worker_id,env_name
+  ) SELECT krun_runtime_touch('access_policy',id) FROM (SELECT DISTINCT worker_id||'/'||env_name id FROM expired) targets`, nil},
+		{`DELETE FROM krun_access_handoffs WHERE expires_at <= $1`, []any{at}},
+		{`DELETE FROM krun_access_sessions WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_email_logins WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_invitations WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_worker_idempotency WHERE created_at <= $1`, []any{at.Add(-workerIdempotencyRetain)}},

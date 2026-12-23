@@ -9,6 +9,8 @@ function businessHeaders(incoming) {
   for (const name of [...headers.keys()]) {
     if (
       name.startsWith(servicePrefix) ||
+      name.startsWith("cf-access-") ||
+      name.startsWith("x-krun-access-") ||
       [
         "authorization",
         "host",
@@ -24,6 +26,22 @@ function businessHeaders(incoming) {
     ) {
       headers.delete(name);
     }
+  }
+  if (headers.has("cookie")) {
+    const pairs = headers
+      .get("cookie")
+      .split(";")
+      .map((pair) => pair.trim())
+      .filter((pair) => {
+        const name = pair.split("=", 1)[0].trim();
+        return (
+          pair.includes("=") &&
+          name !== "CF_Authorization" &&
+          !name.startsWith("__Host-krun_access_")
+        );
+      });
+    if (pairs.length) headers.set("cookie", pairs.join("; "));
+    else headers.delete("cookie");
   }
   return headers;
 }

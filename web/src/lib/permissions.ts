@@ -158,6 +158,7 @@ const names: Record<string, string> = {
   iam: "角色",
   apiKey: "密钥",
   worker: "Worker",
+  access: "访问控制",
   model: "模型",
   build: "构建",
   log: "日志",

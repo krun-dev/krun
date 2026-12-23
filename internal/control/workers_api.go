@@ -120,6 +120,21 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	})
 	registerWorker("GET", "/environments", protect(false, s.workerEnvironments))
 	registerWorker("PATCH", "/environments/{environment}", protect(false, s.workerEnvironmentUpdate))
+	const accessPath = "/environments/{environment}/access"
+	registerAccess := func(method, path, action string) {
+		handler := s.protectedWith(false, PartitionAll, 0, apiJSONBodyMax, s.workerAccess(action))
+		registerWorker(method, accessPath+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if s.requireWorkers(w, r) {
+				handler(w, r)
+			}
+		})
+	}
+	registerAccess("GET", "", "get")
+	registerAccess("PUT", "", "update")
+	registerAccess("POST", "/revoke", "revoke")
+	registerAccess("POST", "/service-tokens", "token.create")
+	registerAccess("DELETE", "/service-tokens/{client_id}", "token.revoke")
 	registerWorker("GET", "/environments/{environment}/secrets", protect(false, s.workerSecretList))
 	registerWorker("PUT", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretPut))
 	registerWorker("DELETE", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretDelete))

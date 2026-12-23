@@ -79,6 +79,9 @@ func (s *Store) RuntimeGenerations(ctx context.Context, refs []domain.ResourceRe
 // view. Bindings are stable; deployments and qualification are read directly
 // from source rows, never from the legacy global revision projection.
 func (s *Store) RuntimeResources(ctx context.Context, pool string, refs []domain.ResourceRef) (string, []domain.RuntimeResource, error) {
+	return s.runtimeResources(ctx, pool, refs, nil)
+}
+func (s *Store) runtimeResources(ctx context.Context, pool string, refs []domain.ResourceRef, access *AccessRuntimeStore) (string, []domain.RuntimeResource, error) {
 	if len(refs) == 0 || len(refs) > 256 {
 		return "", nil, domain.Invalid("CONFIG_RESOURCES_INVALID", "Between 1 and 256 resources required")
 	}
@@ -108,7 +111,7 @@ func (s *Store) RuntimeResources(ctx context.Context, pool string, refs []domain
 		if err != nil {
 			return "", nil, err
 		}
-		batch, err := loadRuntimeResources(ctx, tx, pool, pending, versions)
+		batch, err := loadRuntimeResources(ctx, tx, pool, pending, versions, access)
 		if err != nil {
 			return "", nil, err
 		}
@@ -121,7 +124,7 @@ func (s *Store) RuntimeResources(ctx context.Context, pool string, refs []domain
 	return epoch, resources, tx.Commit(ctx)
 }
 
-func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []domain.ResourceRef, versions map[string]domain.ResourceRef) ([]domain.RuntimeResource, error) {
+func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []domain.ResourceRef, versions map[string]domain.ResourceRef, access *AccessRuntimeStore) ([]domain.RuntimeResource, error) {
 	groups := map[string][]string{}
 	values := map[string]domain.RuntimeResource{}
 	for _, ref := range refs {
@@ -166,6 +169,9 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 			bindings[r.Host] = append(bindings[r.Host], r)
 			deps[r.Host] = append(deps[r.Host], domain.ResourceRef{Kind: "scope", ID: r.Worker})
 			deps[r.Host] = append(deps[r.Host], domain.ResourceRef{Kind: "deployment", ID: r.Worker + "/" + r.Environment})
+			if access != nil {
+				deps[r.Host] = append(deps[r.Host], domain.ResourceRef{Kind: "access_policy", ID: r.Worker + "/" + r.Environment})
+			}
 			if r.Fixed {
 				deps[r.Host] = append(deps[r.Host], domain.ResourceRef{Kind: "version", ID: r.Version})
 			}
@@ -179,6 +185,14 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 			if err = put(domain.ResourceRef{Kind: "route", ID: pool + "/" + host}, routes, deps[host]...); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if ids := groups["access_policy"]; len(ids) > 0 {
+		if access == nil {
+			return nil, domain.Forbidden()
+		}
+		if err := access.project(ctx, tx, pool, ids, put); err != nil {
+			return nil, err
 		}
 	}
 	if ids := groups["deployment"]; len(ids) > 0 {
@@ -298,7 +312,7 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 	}
 	out := make([]domain.RuntimeResource, 0, len(refs))
 	for _, ref := range refs {
-		if _, ok := map[string]bool{"route": true, "deployment": true, "scope": true, "organization": true, "version": true}[ref.Kind]; !ok {
+		if _, ok := map[string]bool{"access_policy": true, "route": true, "deployment": true, "scope": true, "organization": true, "version": true}[ref.Kind]; !ok {
 			return nil, domain.Invalid("CONFIG_RESOURCE_INVALID", "Unknown resource type")
 		}
 		out = append(out, values[ref.Key()])

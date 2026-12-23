@@ -48,6 +48,41 @@ trusted_proxy_cidrs: []
 # db 示例：postgres://krun:密码@127.0.0.1:25432/krun_dev?sslmode=disable
 # 下面可选 Secret 使用空默认值；未启用对应来源时不需要设置。
 
+# Krun Access 仅用于 Worker 访客。启用前开启下方 company 身份源，向 IdP 登记
+# https://access.example.org/cdn-cgi/access/callback/corp-oidc，并将认证域独立路由到此服务。
+# signing_key 为当前签发用的 RSA 私钥，所有控制面副本应信任同一组公钥。
+access:
+  enabled: false
+  public_url: https://access.example.org
+  signing_key: ${KRUN_ACCESS_SIGNING_KEY:-}
+  # 轮换时先预发布下一把公钥，再切换私钥并保留旧公钥，详见 docs/workers-access.md。
+  # 每项为一把 2048 到 4096 位的 RSA 公钥 PEM（PKIX 或 PKCS#1）。
+  # 默认仅信任 signing_key 对应的公钥，重复的公钥按 kid 合并。
+  # verification_keys:
+  #   - ${KRUN_ACCESS_VERIFICATION_KEY}
+  providers:
+    - id: corp-oidc
+      provider_ref: company
+      user_id_claim: preferred_username
+      groups_claims: [groups, departments]
+      group_match: exact # path_prefix 以 / 为层级边界
+      # OAuth2 源可设置 email_verified_claim 映射布尔字段，OIDC 固定使用 email_verified。
+  # rule_types 省略时按声明支持情况开放邮箱、邮箱域、账号及组。
+  rule_types:
+    - type: subject
+    - type: user
+      label: 账号
+      placeholder: alice
+    - type: group
+    - type: email
+    - type: email_domain
+  max_rules_per_policy: 200
+  center_session_ttl: 24h
+  default_session_duration: 24h
+  default_identity_delivery: headers # none / headers / signed_jwt
+  assertion_ttl: 5m
+  handoff_ttl: 60s
+
 # 邮箱验证码登录使用的 SMTP；只有启用 type: email 时才需要配置。
 smtp:
   host: smtp.example.com

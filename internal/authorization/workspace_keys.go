@@ -30,7 +30,7 @@ func authorizeWorkspaceKey(st *domain.State, p Principal, cache *requestCache, a
 func workspaceTokenAction(action string) bool {
 	switch action {
 	case "workspace.read", "worker.list", "worker.read", "worker.create", "worker.update", "worker.delete",
-		"worker.version.read", "worker.version.create", "worker.publish", "worker.rollback",
+		"worker.version.read", "worker.version.create", "worker.publish", "worker.rollback", "worker.access.read", "worker.access.manage",
 		"worker.hostname.read", "worker.hostname.manage",
 		"model.list", "model.read", "model.create", "model.update", "model.delete",
 		"build.start", "log.read", "source.read", "storage.bucket.create", "storage.bucket.update", "storage.object.read", "storage.object.write", "storage.object.delete":
@@ -117,7 +117,7 @@ func ValidateWorkspacePolicy(st *domain.State, p Principal, workspace string, po
 
 func environmentAction(action string) bool {
 	switch action {
-	case "build.start", "log.read", "source.read", "worker.version.read", "worker.version.create", "worker.publish", "worker.rollback":
+	case "build.start", "log.read", "source.read", "worker.version.read", "worker.version.create", "worker.publish", "worker.rollback", "worker.access.read", "worker.access.manage":
 		return true
 	}
 	return false

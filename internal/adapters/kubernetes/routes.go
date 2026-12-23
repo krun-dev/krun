@@ -114,13 +114,7 @@ func (k *Client) EnsureRoute(ctx context.Context, name, runtimeService string, g
 					map[string]any{
 						"type": "RequestHeaderModifier",
 						"requestHeaderModifier": map[string]any{
-							"remove": []string{
-								"x-krun-scope",
-								"x-krun-version",
-								"x-forwarded-host",
-								"x-internal",
-								"x-krun-route",
-							},
+							"remove": workerIngressRemovals(),
 						},
 					},
 				},
@@ -202,7 +196,7 @@ func (k *Client) EnsureRoute(ctx context.Context, name, runtimeService string, g
 	parentDrift := len(old.Parent) != 1 || old.Parent[0].Name != gatewayName ||
 		old.Parent[0].Namespace != gatewayNamespace || old.Parent[0].Section != section
 	backendDrift := len(old.Rules) != 1 || len(old.Rules[0].BackendRefs) != 1 || old.Rules[0].BackendRefs[0].Name != runtimeService
-	markerDrift := len(old.Rules) != 1 || len(old.Rules[0].Filters) != 1 || !slices.Contains(old.Rules[0].Filters[0].HeaderModifier.Remove, "x-krun-route")
+	markerDrift := len(old.Rules) != 1 || len(old.Rules[0].Filters) != 1 || !slices.Equal(old.Rules[0].Filters[0].HeaderModifier.Remove, workerIngressRemovals())
 	timeoutDrift := len(old.Rules) != 1 || old.Rules[0].Timeouts.Request != k.workerRequestTimeout()
 	drift := parentDrift || backendDrift || markerDrift || timeoutDrift || strings.Join(old.Hosts, "\n") != strings.Join(hosts, "\n")
 	if streaming {
@@ -370,4 +364,16 @@ func (k *Client) workerRequestTimeout() string {
 		seconds = 15
 	}
 	return strconv.Itoa(seconds) + "s"
+}
+
+// Gateway API matches exact names. Keep credential inputs for the Supervisor,
+// which also strips both reserved prefixes before forwarding to a Worker.
+func workerIngressRemovals() []string {
+	return []string{
+		"x-krun-scope", "x-krun-version", "x-forwarded-host", "x-internal",
+		"cf-access-jwt-assertion", "cf-access-authenticated-user-email",
+		"x-krun-access-sub", "x-krun-access-user-id",
+		"x-krun-access-private", "x-krun-access-snapshot",
+		"x-krun-route", // managed routes replace this last header
+	}
 }

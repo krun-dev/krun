@@ -274,6 +274,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 			}
 		}()
 	}
+	if command == "access" {
+		return c.access(ctx, rest, endpoint)
+	}
 	token := os.Getenv("KRUN_TOKEN")
 	if command == "deploy" {
 		return c.deploy(ctx, command, rest, func() error {
@@ -540,6 +543,7 @@ Workers
   krun deployments --help
   krun versions --help
   krun secret --help
+  krun access --help
   krun r2 --help
 
 Account and configuration
