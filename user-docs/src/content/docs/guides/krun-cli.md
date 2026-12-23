@@ -280,6 +280,36 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
 
 更新环境的 `--vars-file` 接收 JSON 或 YAML 对象，`--r2-bindings-file` 接收 binding 名到桶名的映射。提供文件会替换对应的整组配置，空对象清空该组，省略则保留。版本元数据 binding 使用 `--version-metadata NAME`。环境更新用于准备后续版本。
 
+已有 Hyperdrive 配置时，`workers environments update`、`workers previews-base update` 和 `workers configurations create` 都接受 `--hyperdrive-bindings-file`。文件是绑定名到配置 ID 的 JSON 或 YAML 映射，省略保留原绑定，`{}` 清空整组。若用 [Wrangler 直接部署](/docs/guides/workers-hyperdrive.html#使用-wrangler)，在项目配置里声明绑定即可。
+
+### 绑定已有 Hyperdrive 配置
+
+以下示例只写入一个 `DB` 绑定。需要保留其他 Hyperdrive 绑定时，先把它们一起写入文件。设置目标组织、工作空间、Worker、环境和已有配置的 32 位 ID，在 Bash 或 zsh 中执行。
+
+```sh
+: "${ORG_ID:?}" "${WORKSPACE_ID:?}" "${WORKER_ID:?}" "${ENV_NAME:?}" "${HYPERDRIVE_ID:?}"
+bindings=$(mktemp -d)/hyperdrive.json
+printf '{"DB":"%s"}\n' "$HYPERDRIVE_ID" >"$bindings"
+```
+
+选择下面一种方式。要更新环境草稿，执行以下命令。
+
+```sh
+krun workers environments update --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --worker "$WORKER_ID" --env "$ENV_NAME" --hyperdrive-bindings-file "$bindings"
+```
+
+要单独保存快照，改用以下命令。
+
+```sh
+krun workers configurations create --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --worker "$WORKER_ID" --env "$ENV_NAME" --name db --hyperdrive-bindings-file "$bindings"
+```
+
+核对返回的 `hyperdrive_bindings.DB`。更新环境后用新配置发布版本。创建快照后用返回的 `id` 作为 `CONFIG_ID`，按[配置快照发布步骤](/docs/guides/agent/cli-recipes.html#r2-与配置快照)选择代码版本并发布。验证接收流量的 Worker 能通过 `env.DB` 读写数据库。
+
+### 管理 Secret
+
 ```sh
 krun secret put API_TOKEN --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production < ./secret.txt
 krun secret list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production
