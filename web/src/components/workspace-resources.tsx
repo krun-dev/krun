@@ -98,6 +98,7 @@ async function listResources(
 }
 
 export default function WorkspaceResourcesPage({
+  workspaceCatalog,
   noOrganization,
   resource,
   filter,
@@ -108,6 +109,7 @@ export default function WorkspaceResourcesPage({
   notify,
   refresh,
 }: {
+  workspaceCatalog: string;
   noOrganization: ReactNode;
   resource: WorkspaceResource;
   filter: string;
@@ -119,7 +121,7 @@ export default function WorkspaceResourcesPage({
   refresh: number;
 }) {
   useTranslation();
-  const catalog = useData<List<Workspace>>("/api/v1/me/workspaces", refresh);
+  const catalog = useData<List<Workspace>>(workspaceCatalog, refresh);
   const params = new URLSearchParams(location.search);
   const account = params.get("account") || "";
   const id =
@@ -139,7 +141,7 @@ export default function WorkspaceResourcesPage({
         new URLSearchParams({
           view: "system",
           page: resource.id,
-          workspace: organizationReference,
+          workspace: params.get("return_workspace") ?? organizationReference,
           q: params.get("return_q") || "",
           report_size: params.get("return_size") || "20",
           report_after: params.get("return_after") || "",

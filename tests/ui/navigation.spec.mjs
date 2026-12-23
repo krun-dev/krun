@@ -72,7 +72,8 @@ async function fixture(page, options = {}) {
   const requests = [];
   await page.addInitScript(() => localStorage.setItem("krun.language", "zh-CN"));
   await page.route("**/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    const personal = searchParams.get("view") === "mine";
     requests.push(path);
     let data;
     let status = 200;
@@ -96,7 +97,9 @@ async function fixture(page, options = {}) {
     } else if (path === "/api/v1/roles" && state.permissionCatalog) {
       data = state.permissionCatalog;
     } else if (path === "/api/v1/me/workspaces") {
-      data = { items: state.workspaces || [] };
+      const org = searchParams.get("organization_id");
+      const items = personal ? state.personalWorkspaces ?? state.workspaces : state.workspaces;
+      data = { items: (items || []).filter((item) => !org || item.organization_id === org) };
     } else if (/^\/api\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/permissions$/.test(path)) {
       const workspace_id = path.split("/").at(-2);
       data = { workspace_id, actions: state.workspaceActions?.[workspace_id] || { "worker.list": true, "model.list": true } };
@@ -115,9 +118,17 @@ async function fixture(page, options = {}) {
         revision: 1,
       };
     } else if (path === "/api/v1/orgs") {
-      data = { items: state.orgs };
+      data = { items: personal ? state.personalOrgs ?? state.orgs : state.orgs };
+    } else if (/^\/api\/v1\/orgs\/[^/]+$/.test(path)) {
+      const ref = path.split("/").at(-1);
+      data = state.orgs.find((org) => org.id === ref || org.short_name === ref);
+      if (!data) {
+        status = 404;
+        data = { error: { message: "Organization not found" } };
+      }
     } else if (path.endsWith("/permissions")) {
-      const id = path.split("/").at(-2);
+      const ref = path.split("/").at(-2);
+      const id = state.orgs.find((org) => org.short_name === ref)?.id ?? ref;
       if (state.waitForPermissions) await state.waitForPermissions(id);
       status = state.permissionsStatus;
       data =
@@ -685,16 +696,22 @@ test("organization switcher supports keyboard selection and escape", async ({ pa
   await expect(page.getByRole("button", { name: "切换组织: org-b", exact: true })).toBeFocused();
 });
 
-test("selecting the current organization exits platform management on mobile", async ({ page }) => {
+test("platform organization search opens managed workspaces on mobile", async ({ page }) => {
   await fixture(page, { systemAdmin: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem("krun.theme", "dark"));
   await page.goto(origin + "/?workspace=org-a&view=system");
   await expect(page.getByRole("heading", { name: "平台概览" })).toBeVisible();
   await page.getByRole("button", { name: "打开导航", exact: true }).click();
   await page.getByRole("button", { name: "切换组织: org-a", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "org-a" }).click();
+  const search = page.getByRole("searchbox");
+  await search.fill("ORG-A");
+  await expect(search).toBeInViewport();
+  await search.press("ArrowDown");
+  await expect(page.getByRole("menuitemradio", { name: "org-a" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "工作空间" })).toBeVisible();
-  await expect(page).not.toHaveURL(/view=system/);
+  await expect(page).toHaveURL(/view=manage/);
   await expect(page.locator("aside")).toBeHidden();
 });
 
@@ -1707,6 +1724,7 @@ test("platform workspace bucket returns to the original filtered inventory", asy
   await page.getByRole("link", { name: "返回资源列表" }).click();
   await expect(page.getByRole("heading", { name: "全平台 Bucket" })).toBeVisible();
   await expect(page.getByRole("search").getByRole("textbox")).toHaveValue("example");
+  await expect(page).toHaveURL(/workspace=org-a/);
   await expect(page).toHaveURL(/view=system/);
 });
 
@@ -1773,4 +1791,70 @@ test("platform dashboard loads the configured Grafana views at the selected rang
   await page.getByRole("button", { name: "资源池与探测" }).click();
   await page.getByRole("combobox", { name: "时间范围" }).selectOption("7d");
   await expect(page.locator("iframe")).toHaveAttribute("src", /krun-workers-runtime.*from=now-7d/);
+});
+
+test("personal and managed catalogs stay separate when searching and switching organizations", async ({ page }) => {
+  const own = { ...organization("org-team"), name: "产品团队" };
+  const other = { ...organization("org-ops"), name: "数据平台", short_name: "analytics" };
+  const project = { workspace_id: "ws-own", name: "产品站点", organization_id: own.id, organization_name: own.name };
+  const external = { workspace_id: "ws-external", name: "数据分析", organization_id: other.id, organization_name: other.name };
+  const shared = { ...external, workspace_id: "ws-shared", name: "合作项目" };
+  await fixture(page, {
+    systemAdmin: true,
+    orgs: [other, own],
+    personalOrgs: [own],
+    actions: { [own.id]: admin, [other.id]: admin },
+    workspaces: [project, external, shared],
+    personalWorkspaces: [project, shared],
+  });
+  await page.route("**/api/v1/system/reports/usage?*", route =>
+    route.fulfill({ json: { items: [other, own].map((org, index) => ({...org, members: 4 + index, workspaces: 2 - index, workers: 8 + index, buckets: 3})) } }));
+  await page.goto(origin + "/?page=workspaces&workspace=analytics");
+  await expect(page.getByText(project.name)).toBeVisible();
+  await expect(page.getByText(shared.name)).toBeVisible();
+  await expect(page.getByText(external.name)).toHaveCount(0);
+  const trigger = page.getByRole("button", { name: "切换组织: 产品团队" });
+  await trigger.click();
+  await expect(page.getByRole("menuitemradio")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "平台管理", exact: true }).click();
+  await page.locator("aside").getByRole("button", {name:"组织目录"}).click();
+  await expect(page.getByRole("heading", {name:"组织目录"})).toBeVisible();
+  await trigger.click();
+  const search = page.getByRole("searchbox", { name: "搜索组织名称、短名或 ID" });
+  await expect(search).toBeFocused();
+  await search.fill("missing");
+  await expect(page.getByText("没有匹配的组织")).toBeVisible();
+  for (const input of ["数据", "ORG-OPS", "Analytics"]) {
+    await search.fill(input);
+    await expect(page.getByRole("menuitemradio")).toHaveCount(1);
+    await expect(page.getByRole("menuitemradio")).toContainText(other.name);
+  }
+  await markPlatform(page, "platform-organization-search", [page.locator("aside button[aria-label^=切换组织]"), search, page.getByRole("menuitemradio")]);
+  await search.press("Enter");
+  await expect(page.getByText(external.name)).toBeVisible();
+  await expect(page.getByText(project.name)).toHaveCount(0);
+  await expect(page).toHaveURL(/view=manage/);
+  await page.reload();
+  await expect(page.getByText(external.name)).toBeVisible();
+  await expect(page.locator("aside").getByRole("link", {name:"Workers", exact:true})).toHaveAttribute("href", /view=manage/);
+  await page.getByRole("link", { name: "返回我的组织" }).click();
+  await expect(trigger).toBeVisible();
+  await expect(page.getByText(project.name)).toBeVisible();
+  await expect(page.getByText(external.name)).toHaveCount(0);
+});
+
+test("administrator without memberships never falls back to platform organizations", async ({ page }) => {
+  await fixture(page, {
+    systemAdmin: true,
+    personalOrgs: [],
+    personalWorkspaces: [],
+    orgs: [organization("org-foreign")],
+  });
+  await page.goto(origin + "/?view=system&page=orgs");
+  await expect(page.getByRole("button", { name: "切换组织: org-foreign" })).toBeVisible();
+  await page.getByRole("button", { name: "返回组织", exact: true }).click();
+  await expect(page.getByRole("heading", {name:"你还没有加入任何组织"})).toBeVisible();
+  await expect(page.getByText("org-foreign")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/org-foreign/);
 });

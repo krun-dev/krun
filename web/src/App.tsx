@@ -132,7 +132,7 @@ export default function App() {
     [orgSelfService, setOrgSelfService] = useState(false),
     [loading, setLoading] = useState(true),
     [fatal, setFatal] = useState("");
-  const [orgs, setOrgs] = useState<Organization[]>([]),
+  const [catalog, setCatalog] = useState<{ path: string; items: Organization[] } | null>(null),
     [scope, setScope] = useState(
       new URLSearchParams(window.location.search).get("workspace") || "",
     ),
@@ -167,12 +167,24 @@ export default function App() {
   const [workspaceFilter, setWorkspaceFilter] = useState(() =>
     readWorkspaceFilter(new URLSearchParams(location.search)),
   );
-  const [orgsLoaded, setOrgsLoaded] = useState(false);
   const [organizationsError, setOrganizationsError] = useState("");
   const [systemView, setSystemView] = useState(
     () => new URLSearchParams(window.location.search).get("view") === "system",
   );
   const system = systemView && Boolean(me?.system_admin);
+  const [managedReference, setManagedReference] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get("view") === "manage" ? params.get("workspace") || "" : "";
+  });
+  const managing = !system && Boolean(me?.system_admin && managedReference);
+  const orgPath = system
+    ? "/api/v1/orgs"
+    : managing
+      ? "/api/v1/orgs/" + encodeURIComponent(managedReference)
+      : "/api/v1/orgs?view=mine";
+  // Never display the previous view's catalog while the next request is pending.
+  const orgsLoaded = catalog?.path === orgPath;
+  const orgs = orgsLoaded ? catalog.items : [];
   const workspaceResource =
     !system && section === "workspaces"
       ? workspaceResources.find(
@@ -220,8 +232,8 @@ export default function App() {
   useEffect(() => {
     const requireLogin = () => {
       setMe(null);
-      setOrgs([]);
-      setOrgsLoaded(false);
+      setCatalog(null);
+      setManagedReference("");
       setOrganizationsError("");
       setPermissions(null);
       setSystemView(false);
@@ -271,6 +283,8 @@ export default function App() {
     const url = new URL(location.href);
     if (system) {
       url.searchParams.set("view", "system");
+    } else if (managing) {
+      url.searchParams.set("view", "manage");
     } else {
       url.searchParams.delete("view");
     }
@@ -311,7 +325,7 @@ export default function App() {
     if (scope) url.searchParams.set("workspace", orgReference);
     else url.searchParams.delete("workspace");
     if (url.toString() !== location.href) history.replaceState(null, "", url);
-  }, [section, orgReference, system, selection, me, oauthLogin, joining]);
+  }, [section, orgReference, system, managing, selection, me, oauthLogin, joining]);
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -348,16 +362,18 @@ export default function App() {
     if (!me || oauthLogin) return;
     let active = true;
     setOrganizationsError("");
-    Promise.all([api<List<Organization>>("/api/v1/orgs"), api<Me>("/api/auth/me")])
+    const organizations = managing
+      ? api<Organization>(orgPath).then((item) => [item])
+      : api<List<Organization>>(orgPath).then((data) => data.items);
+    Promise.all([organizations, api<Me>("/api/auth/me")])
       .then(([data, currentMe]) => {
         if (active) {
           setMe(currentMe);
-          setOrgs(data.items);
-          setOrgsLoaded(true);
+          setCatalog({ path: orgPath, items: data });
           setScope(
             (current) =>
-              data.items.find((o) => o.id === current || o.short_name === current)?.id ??
-              data.items[0]?.id ??
+              data.find((o) => o.id === current || o.short_name === current)?.id ??
+              data[0]?.id ??
               "",
           );
         }
@@ -368,7 +384,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [me?.user.user_id, refresh, oauthLogin]);
+  }, [me?.user.user_id, refresh, oauthLogin, orgPath, managing]);
   useEffect(() => {
     const refreshPermissions = () => reload();
     window.addEventListener("focus", refreshPermissions);
@@ -488,7 +504,11 @@ export default function App() {
     setWorkspaceFilter("");
   }
   function selectOrganization(id: string) {
-    if (!system && id !== scope && (section === "workers" || section === "buckets")) {
+    if (system) {
+      location.assign(workspaceHref(id));
+      return;
+    }
+    if (id !== scope && (section === "workers" || section === "buckets")) {
       location.assign(
         workspaceHref(orgs.find((entry) => entry.id === id)?.short_name || id, section),
       );
@@ -498,11 +518,7 @@ export default function App() {
       clearWorkspaceSelection(Boolean(workspaceResource));
       setScope(id);
     }
-    if (system) {
-      closeInventoryDetail();
-      setSystemView(false);
-    }
-    if (system || section === "overview" || section === "workspaces") {
+    if (section === "overview" || section === "workspaces") {
       setSection("workspaces");
     }
     setMenu(false);
@@ -514,6 +530,8 @@ export default function App() {
     }
     if (system) {
       params.set("view", "system");
+    } else if (managing) {
+      params.set("view", "manage");
     }
     if (page !== "overview") {
       params.set("page", page);
@@ -593,9 +611,12 @@ export default function App() {
       </Suspense>
     );
   const base = system ? "/api/v1/system" : `/api/v1/orgs/${encodeURIComponent(orgReference)}`;
+  const workspaceCatalog = managing
+    ? "/api/v1/me/workspaces?organization_id=" + encodeURIComponent(scope)
+    : "/api/v1/me/workspaces?view=mine";
   const noOrganization = (
     <NoOrganization
-      canCreate={canCreateOrg}
+      canCreate={canCreateOrg && !managing}
       onCreate={() => setOrgDialog(true)}
       userId={me.user.user_id}
     />
@@ -632,6 +653,7 @@ export default function App() {
         <div className="mt-6">
           <p className="px-2 text-xs font-medium text-muted-foreground">{t("组织管理范围")}</p>
           <OrganizationSwitcher
+            searchable={system}
             organizations={orgs}
             value={scope}
             onChange={selectOrganization}
@@ -886,6 +908,7 @@ export default function App() {
               onClick={() => {
                 closeInventoryDetail();
                 if (workspaceAccount || workspaceFilter) clearWorkspaceSelection();
+                setManagedReference("");
                 setSystemView((v) => !v);
                 setSection(system ? "workspaces" : "dashboard");
               }}
@@ -949,6 +972,20 @@ export default function App() {
             close={() => setNotice("")}
           />
         )}
+        {managing && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/60 px-4 py-2 text-sm">
+            <span className="min-w-0 break-words">
+              {t("平台管理")} · {org?.name || managedReference}
+            </span>
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+            >
+              <a href="/?page=workspaces">{t("返回我的组织")}</a>
+            </Button>
+          </div>
+        )}
         {selection && inventoryOrg && (
           <p className="mb-4 text-sm text-muted-foreground">
             {t("所属组织")} · {inventoryOrg.name}
@@ -967,6 +1004,7 @@ export default function App() {
             <Loading />
           ) : section === "workspaces" && workspaceResource ? (
             <WorkspaceResourcesPage
+              workspaceCatalog={workspaceCatalog}
               key={`${org?.id || ""}:${workspaceResource.id}`}
               noOrganization={noOrganization}
               resource={workspaceResource}
@@ -980,6 +1018,7 @@ export default function App() {
             />
           ) : section === "workspaces" ? (
             <WorkspacesPage
+              workspaceCatalog={workspaceCatalog}
               key={org?.id || ""}
               noOrganization={noOrganization}
               organizationName={org?.name}
@@ -1009,7 +1048,7 @@ export default function App() {
               <PageHeader
                 title={t("组织概览")}
                 action={
-                  canCreateOrg ? (
+                  canCreateOrg && !managing ? (
                     <Button onClick={() => setOrgDialog(true)}>
                       <Plus size={16} />
                       {t("创建组织")}
@@ -1020,7 +1059,9 @@ export default function App() {
               <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
                 <Card className="gap-0 shadow-none">
                   <CardHeader className="border-b pb-5">
-                    <CardTitle className="text-base">{t("我的组织")}</CardTitle>
+                    <CardTitle className="text-base">
+                      {t(managing ? "当前组织" : "我的组织")}
+                    </CardTitle>
                   </CardHeader>
                   <CardContent className="pt-5">
                     {orgs.length ? (
@@ -1111,6 +1152,7 @@ export default function App() {
             />
           ) : section === "git-authorizations" ? (
             <RepositoryAuthorizations
+              workspaceCatalog={workspaceCatalog}
               key={scope}
               organizationBase={base}
               organizationID={scope}

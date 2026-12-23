@@ -3,9 +3,19 @@ title: 平台管理
 description: 跨组织定位资源、排查发布与权限问题，查看 Grafana 指标和设置组织配额。
 ---
 
-系统管理员从右上角进入 **平台管理**。侧栏的组织切换器用于返回组织视图。平台清单可跨组织查看，资源操作仍会检查所属组织和工作空间权限。
+普通视图只列出你凭组织、工作空间或身份目录授权就能访问的组织和工作空间。其他团队直接邀请你协作的工作空间仍会显示。系统管理员可以从右上角进入 **平台管理** 查看跨组织清单。切换视图只改变列表范围，资源操作仍会检查实际权限。
 
 ![① 全局搜索按名称、邮箱或 ID 检索，② 构建失败打开近 24 小时的失败任务，③ 切换资源池与探测看板](/docs/images/platform-overview.png)
+
+## 查找其他组织
+
+1. 在 **平台管理** 中点击左上角的组织切换器。
+2. 输入组织名称、短名或 ID 的一部分。英文不区分大小写。
+3. 点击结果或按回车进入首条结果。页面顶部显示正在管理的组织。点击 **返回我的组织** 回到普通视图。
+
+![① 打开组织切换器，② 输入短名，③ 选择匹配的组织](/docs/images/platform-organization-search.png)
+
+也可以在 **组织目录** 搜索后点击 **进入组织**。按工作空间查找时，打开 **全平台工作空间**，输入工作空间名称或 ID，点击 **搜索**。
 
 ## 定位请求或发布异常
 
@@ -17,6 +27,17 @@ description: 跨组织定位资源、排查发布与权限问题，查看 Grafan
 ### CLI 查询
 
 安装 krun CLI。交互登录执行 `krun login --endpoint {{KRUN_ORIGIN}}`。无浏览器的终端可运行 `krun login --endpoint {{KRUN_ORIGIN}} --device --browser=false` 并在另一设备确认。自动化使用已授权的 CLI 会话和 `KRUN_ENDPOINT`，系统管理接口不接受 API Key。下列命令使用 POSIX shell。先通过清单找到实际 ID，再替换示例值。
+
+普通视图对应以下两个列表命令。省略 `--mine` 时列出当前凭据能访问的全部条目。系统管理员可用后两条命令搜索组织和工作空间，将 `analytics` 换成要查找的名称或 ID。
+
+```sh
+krun org list --mine
+krun workspace list --mine
+krun platform usage --q analytics
+krun platform spaces --q analytics
+```
+
+平台概览和其他查询命令如下。
 
 ```sh
 krun platform overview

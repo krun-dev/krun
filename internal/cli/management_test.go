@@ -25,6 +25,18 @@ func TestManagementRoutes(t *testing.T) {
 		body   string
 	}{
 		{
+			name:   "personal organization list",
+			args:   []string{"org", "list", "--mine"},
+			method: http.MethodGet,
+			path:   "/api/v1/orgs?view=mine",
+		},
+		{
+			name:   "personal workspace list",
+			args:   []string{"workspace", "list", "--mine"},
+			method: http.MethodGet,
+			path:   "/api/v1/me/workspaces?view=mine",
+		},
+		{
 			name:   "organization create",
 			args:   []string{"org", "create", "--name", "Team", "--short-name", "team"},
 			method: http.MethodPost,
@@ -104,8 +116,8 @@ func TestManagementRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != tc.method || r.URL.EscapedPath() != tc.path {
-					t.Errorf("request %s %s, want %s %s", r.Method, r.URL.EscapedPath(), tc.method, tc.path)
+				if r.Method != tc.method || r.URL.RequestURI() != tc.path {
+					t.Errorf("request %s %s, want %s %s", r.Method, r.URL.RequestURI(), tc.method, tc.path)
 				}
 				raw, err := io.ReadAll(r.Body)
 				if err != nil {

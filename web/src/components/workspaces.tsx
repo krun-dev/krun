@@ -9,6 +9,7 @@ import { errorMessage, t } from "@/lib/i18n";
 import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-resources";
 
 export default function WorkspacesPage({
+  workspaceCatalog,
   noOrganization,
   organizationID,
   organizationName,
@@ -17,6 +18,7 @@ export default function WorkspacesPage({
   account,
   canCreate,
 }: {
+  workspaceCatalog: string;
   noOrganization: ReactNode;
   organizationID?: string;
   organizationName?: string;
@@ -55,7 +57,7 @@ export default function WorkspacesPage({
 
   useEffect(() => {
     const controller = new AbortController();
-    void api<List<Workspace>>("/api/v1/me/workspaces", "GET", undefined, controller.signal)
+    void api<List<Workspace>>(workspaceCatalog, "GET", undefined, controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) setWorkspaces(result.items);
       })
@@ -66,7 +68,7 @@ export default function WorkspacesPage({
         if (!controller.signal.aborted) setCatalogLoaded(true);
       });
     return () => controller.abort();
-  }, []);
+  }, [workspaceCatalog]);
 
   async function run(operation: () => Promise<void>) {
     setBusy(true);

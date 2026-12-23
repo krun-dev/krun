@@ -215,3 +215,32 @@ func TestCatalogCannotChangeAuthorization(t *testing.T) {
 		t.Fatalf("catalog mutated engine: %+v %v", decision, err)
 	}
 }
+
+func TestPersonalCatalogIgnoresGroupAdministratorWithoutChangingRequestCache(t *testing.T) {
+	st, _, viewer := fixture()
+	st.Groups["platform"] = Group{
+		ID: "platform", ScopeKind: "system", ScopeID: "system", Members: []string{viewer.ID},
+	}
+	st.Assignments["platform-admin"] = Assignment{
+		ID: "platform-admin", SubjectKind: "group", SubjectID: "platform",
+		Role: "system_admin", ScopeKind: "system", ScopeID: "system",
+	}
+	full := ForReadSnapshot(st, Principal{User: viewer})
+	check := func(p Principal, org string, want bool) {
+		t.Helper()
+		target, err := Resolve(st, "organization", org, "global")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := Authorize(st, p, "organization.read", target)
+		if err != nil || decision.Allowed != want {
+			t.Fatalf("%s: got %+v, %v, want allowed=%v", org, decision, err, want)
+		}
+	}
+
+	check(full, "org-b", true)
+	personal := ForPersonalCatalog(st, full)
+	check(personal, "org-a", true)
+	check(personal, "org-b", false)
+	check(full, "org-b", true)
+}

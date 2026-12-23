@@ -8,6 +8,9 @@ import (
 )
 
 func (s *Server) orgList(st *State, p Principal, r *http.Request) (any, int, error) {
+	if r.URL.Query().Get("view") == "mine" {
+		p = authorization.ForPersonalCatalog(st, p)
+	}
 	out, err := s.iam().Organizations(st, p)
 	if err != nil {
 		return nil, 0, err

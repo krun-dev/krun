@@ -103,13 +103,14 @@ func actionSetClause(list []string) string {
 }
 
 type Principal struct {
-	OAuthScope   string
-	OAuthActions []string
-	User         domain.User
-	Kind         string
-	Key          *domain.APIKey
-	SessionHash  string
-	cache        *requestCache
+	OAuthScope      string
+	OAuthActions    []string
+	User            domain.User
+	Kind            string
+	Key             *domain.APIKey
+	SessionHash     string
+	cache           *requestCache
+	personalCatalog bool
 }
 type Target struct{ Kind, ID, Organization, Workspace, Owner, Environment string }
 type Decision struct {
@@ -205,7 +206,14 @@ func addPermitPolicy(ps *cedar.PolicySet, id, principal, actionClause, resource,
 	return addPolicy(ps, id, body)
 }
 
-func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
+// ForPersonalCatalog excludes platform-wide grants from discovery only.
+// Use an independent cache so listing items cannot affect operation permissions.
+func ForPersonalCatalog(st *domain.State, p Principal) Principal {
+	p.personalCatalog = true
+	return ForReadSnapshot(st, p)
+}
+
+func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.PolicySet, error) {
 	ps := cedar.NewPolicySet()
 	principal := "principal == User::" + strconv.Quote(u.ID)
 	for _, a := range st.Assignments {
@@ -218,6 +226,9 @@ func compileUser(st *domain.State, u domain.User) (*cedar.PolicySet, error) {
 		var list []string
 		org := ""
 		if a.Role == "system_admin" && a.ScopeKind == "system" {
+			if personalCatalog {
+				continue
+			}
 			// Authorize validates that action is registered for target.Kind before
 			// evaluating policies, so an unrestricted action scope is equivalent.
 			actionClause = "action"
@@ -536,7 +547,7 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 		ps = cache.users[p.User.ID]
 	}
 	if ps == nil {
-		ps, e = compileUser(st, p.User)
+		ps, e = compileUser(st, p.User, p.personalCatalog)
 		if e == nil && cache != nil {
 			cache.users[p.User.ID] = ps
 		}

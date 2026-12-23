@@ -142,3 +142,51 @@ func TestWorkspaceGuestSessionAndPersonalKeyIsolation(t *testing.T) {
 	run("GET", firstPath+"/models/"+resourceA.ID, personal.Key, "", 404, nil)
 	run("GET", cfPrefix+"/accounts/"+first.ID, personal.Key, "", 404, nil)
 }
+
+func TestPersonalCatalogSeparatesSystemAndMemberAccess(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		delete(st.Members, memberKey("org-b", "admin"))
+		st.Assignments["owned"] = Assignment{
+			ID: "owned", SubjectKind: "user", SubjectID: "admin",
+			Role: "org_admin", ScopeKind: "organization", ScopeID: "org-a",
+		}
+		for id, org := range map[string]string{"ws-owned": "org-a", "ws-guest": "org-b", "ws-other": "org-b"} {
+			st.Workspaces[id] = domain.Workspace{ID: id, Organization: org, Name: id, Revision: 1, OwnershipRevision: 1}
+		}
+		st.WorkspaceMembers[memberKey("ws-guest", "admin")] = domain.WorkspaceMember{
+			Workspace: "ws-guest", User: "admin", Role: "viewer",
+		}
+	})
+
+	const orgs = "/api/v1/orgs"
+	const spaces = "/api/v1/me/workspaces"
+	for _, tc := range []struct {
+		path string
+		user string
+		want string
+	}{
+		{orgs + "?view=mine", "admin", "org-a"},
+		{spaces + "?view=mine", "admin", "ws-guest,ws-owned"},
+		{orgs, "admin", "org-a,org-b"},
+		{spaces, "admin", "ws-guest,ws-other,ws-owned"},
+		{spaces + "?organization_id=org-b", "admin", "ws-guest,ws-other"},
+		{orgs + "?view=mine", "viewer", "org-a"},
+		{spaces + "?organization_id=org-b", "viewer", ""},
+	} {
+		t.Run(tc.user+tc.path, func(t *testing.T) {
+			var response struct {
+				Items []struct {
+					Name string `json:"name"`
+				} `json:"items"`
+			}
+			mustWorkspaceRequest(t, s, http.MethodGet, tc.path, "krun_cli_"+tc.user, "", http.StatusOK, &response)
+			var names []string
+			for _, item := range response.Items {
+				names = append(names, item.Name)
+			}
+			if got := strings.Join(names, ","); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

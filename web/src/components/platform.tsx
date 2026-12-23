@@ -243,7 +243,7 @@ function Report(props: PlatformProps & { title: string }) {
       />
       <CollectionToolbar
         page={page}
-        label={t("搜索名称、ID 或组织")}
+        label={section === "orgs" ? t("搜索组织名称、短名或 ID") : t("搜索名称、ID 或组织")}
       />
       {page.error ? (
         <ErrorState error={page.error} />
