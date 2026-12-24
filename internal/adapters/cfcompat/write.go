@@ -28,7 +28,7 @@ func (s *Server) cfSchedules(st *domain.State, p authorization.Principal, r *htt
 			return nil, 0, err
 		}
 		if schedules == nil || len(schedules) != 0 {
-			return nil, 0, domain.Problem(422, "SCHEDULES_UNSUPPORTED", "Only an empty Cron Trigger array is supported")
+			return nil, 0, domain.Problem(422, "SCHEDULES_UNSUPPORTED", "Only an empty Cron Trigger array is supported. This request does not roll back a previous Worker deployment.")
 		}
 	}
 	return map[string]any{"schedules": []any{}}, 200, nil

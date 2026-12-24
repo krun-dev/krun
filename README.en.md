@@ -35,7 +35,7 @@ krun runs module-format JavaScript and TypeScript Workers on workerd. The table 
 
 KV, D1, Durable Objects, and Queues are currently unavailable. The global Cache API supports `caches.default`, `caches.open()`, and `put`, `match`, and `delete`, with cache entries scoped to a single runtime process. [Cache API](docs/workers-r2.md#cache-api)
 
-For console builds from a repository, configure variables, secrets, version metadata, R2, and Hyperdrive in the target krun environment. Service bindings use the environment API. Static assets ship with the build artifact. Direct Wrangler deployments can submit bindings from project configuration during upload. Use `wrangler secret put` to manage secrets. [Wrangler configuration compatibility](user-docs/src/content/docs/guides/wrangler-configuration.md)
+For console builds from a repository, configure variables, secrets, version metadata, R2, and Hyperdrive in the target krun environment. Wrangler preserves service bindings when an upload declares none. To clear them, submit an empty service binding map through the environment API. Active Version URLs can use the version’s bindings before a traffic switch. Static assets ship with the build artifact. Direct Wrangler deployments can submit bindings from project configuration during upload. Use `wrangler secret put` to manage secrets. [Wrangler configuration compatibility](user-docs/src/content/docs/guides/wrangler-configuration.md)
 
 See the [Workers binding compatibility test matrix](docs/verification.md#workers-bindings-兼容测试) for test cases and environments, and the [R2 open-source project tests](docs/workers-r2.md#开源项目验证) for scenarios from five real projects.
 

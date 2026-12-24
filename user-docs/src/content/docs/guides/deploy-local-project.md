@@ -18,7 +18,7 @@ description: 使用 Wrangler、浏览器或 krun CLI 发布本地静态站点和
 
 krun 优先检查 Wrangler 配置，其次识别静态产物。ZIP 可以直接包含项目文件，也可以包一层目录。若提示存在多个项目，填写相对于上传目录或 ZIP 根部的项目目录，例如 `repo/apps/site`。
 
-如果单页应用需要在直接访问子路由时返回首页，可在 Wrangler 配置中设置 `assets.not_found_handling = "single-page-application"`，并让 `assets.directory` 指向构建产物。[静态资产配置](/docs/guides/wrangler-configuration.html#静态资产配置)
+如果单页应用需要在浏览器导航到子路由时返回首页，可在 Wrangler 配置中设置 `assets.not_found_handling = "single-page-application"`，并让 `assets.directory` 指向构建产物。用 curl 验证时加上 `-H 'Sec-Fetch-Mode: navigate'`。[静态资产配置](/docs/guides/wrangler-configuration.html#静态资产配置)
 
 请勿上传 `.env`、`.dev.vars` 或 `.npmrc` 等本地凭据文件。项目内文件名使用可打印 ASCII 字符。每个项目最多 4,096 个文件、总计 24 MiB、单个文件 8 MiB。ZIP 本身最多 32 MiB，整个 ZIP 解包后最多 64 MiB。静态资产最多 500 个文件、总计 20 MiB、单个文件 5 MiB。
 

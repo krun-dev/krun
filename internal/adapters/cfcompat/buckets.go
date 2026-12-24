@@ -1,7 +1,9 @@
 package cfcompat
 
 import (
+	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
@@ -43,8 +45,21 @@ func (s *Server) cfBucketCreate(st *domain.State, p authorization.Principal, r *
 		LocationHint string `json:"locationHint,omitempty"`
 		StorageClass string `json:"storageClass,omitempty"`
 	}
+	// Wrangler 4 sends its provisioning request as a JSON string with the
+	// fetch default text/plain. Decode it strictly, without turning a typo
+	// in bucket_name into a new bucket or relaxing other write endpoints.
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	provisioning := mediaType == "text/plain" && strings.HasPrefix(r.UserAgent(), "wrangler/")
+	if provisioning {
+		r = r.Clone(r.Context())
+		r.Header.Set("Content-Type", "application/json")
+	}
 	if err := s.body(r, &input); err != nil {
 		return nil, 0, err
+	}
+	if provisioning {
+		return nil, 0, domain.Invalid("STORAGE_BUCKET_UNAVAILABLE",
+			"Wrangler cannot provision an R2 bucket here. Check bucket_name and ensure the bucket is enabled, or create it first with krun r2 bucket create.")
 	}
 	if input.LocationHint != "" || input.StorageClass != "" && input.StorageClass != "Standard" {
 		return nil, 0, domain.Problem(422, "UNSUPPORTED_STORAGE_OPTION", "Bucket placement and storage class are deployment configured")

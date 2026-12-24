@@ -35,7 +35,7 @@ krun 基于 workerd 运行模块格式的 JavaScript 和 TypeScript Worker。下
 
 KV、D1、Durable Objects 和 Queues 目前未实现。全局 Cache API 提供 `caches.default`、`caches.open()` 和 `put`、`match`、`delete`，缓存只在单个运行时进程内生效。 [Cache API](docs/workers-r2.md#cache-api)
 
-控制台从仓库构建时，在 krun 的目标环境里配置变量、Secret、版本元数据、R2 和 Hyperdrive。服务绑定可通过环境 API 配置。静态资产随构建产物发布。Wrangler 直接部署支持在上传时提交配置中的绑定，Secret 通过 `wrangler secret put` 管理。 [Wrangler 配置兼容范围](user-docs/src/content/docs/guides/wrangler-configuration.md)
+控制台从仓库构建时，在 krun 的目标环境里配置变量、Secret、版本元数据、R2 和 Hyperdrive。服务绑定可通过环境 API 配置。Wrangler 未提交服务绑定时保留已有绑定，清空时通过环境 API 显式提交空对象。有效版本预览可在切换生产流量前使用版本绑定。静态资产随构建产物发布。Wrangler 直接部署支持在上传时提交配置中的绑定，Secret 通过 `wrangler secret put` 管理。 [Wrangler 配置兼容范围](user-docs/src/content/docs/guides/wrangler-configuration.md)
 
 各 binding 的测试用例和验证环境见 [Workers bindings 兼容测试表](docs/verification.md#workers-bindings-兼容测试)。五个真实 R2 项目的测试场景见 [R2 开源项目验证](docs/workers-r2.md#开源项目验证)。
 

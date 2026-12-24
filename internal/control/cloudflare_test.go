@@ -59,6 +59,9 @@ func TestCloudflareEmptySchedules(t *testing.T) {
 		{"PUT", `[{"cron":"0 * * * *"}]`, "krun_cli_admin", 422},
 	} {
 		r := request(s, tc.method, base+"/schedules", tc.token, tc.body)
+		if tc.status == 422 && (!strings.Contains(r.Body.String(), `"code":10021`) || !strings.Contains(r.Body.String(), "不会回滚")) {
+			t.Fatalf("missing unsupported schedule warning: %s", r.Body.String())
+		}
 		if r.Code != tc.status || tc.status == 200 && !strings.Contains(r.Body.String(), `"result":{"schedules":[]}`) {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.body, r.Code, r.Body.String())
 		}

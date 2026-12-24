@@ -162,3 +162,65 @@ func TestCloudflareKeepVariableTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestCloudflareUploadPreservesNativeServiceBindings(t *testing.T) {
+	server, store, base := workerTestServer(t)
+	const admin = "krun_cli_admin"
+	var target Resource
+	mustWorkspaceRequest(t, server, "POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers",
+		admin, `{"name":"binding-target"}`, 201, &target)
+	path := base + "/environments/production"
+	mustWorkspaceRequest(t, server, "PATCH", path, admin,
+		`{"expected_revision":1,"service_bindings":{"SVC":{"service":"binding-target","environment":"production"}}}`, 200, nil)
+
+	ref := workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a", Environment: "production"}
+	app := server.workerApplication(nil)
+	// Simulate a deploy-only publisher. The grant must remain the member's.
+	app.Require = func(_ *State, _ Principal, action string, _ Target) error {
+		if action != "worker.publish" {
+			return domain.Forbidden()
+		}
+		return nil
+	}
+	publish := func(st *State, meta cfcompat.UploadMetadata) error {
+		input, err := cfcompat.BindingInput(meta, false)
+		if err != nil {
+			return err
+		}
+		return app.StageBindings(t.Context(), st, Principal{}, ref, input)
+	}
+	if err := store.Update(t.Context(), PartitionAll, func(st *State) error {
+		for _, keep := range [][]string{{"secret_text", "secret_key"}, {"plain_text", "json", "secret_text", "secret_key"}} {
+			if err := publish(st, cfcompat.UploadMetadata{Keep: keep}); err != nil {
+				return err
+			}
+			env := st.Workers.Workers[ref.Worker].Environments[ref.Environment]
+			version := workerapp.SnapshotVersion(workerTestWS, ref.Worker, ref.Environment, WorkerArtifact{}, env)
+			svc := version.ServiceBindings["SVC"]
+			if svc.Worker != target.ID || svc.GrantedBy == nil || svc.GrantedBy.User != "admin" {
+				t.Fatalf("native service grant lost: %+v", svc)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.View(t.Context(), PartitionAll, func(st *State) error {
+		for _, binding := range []cfcompat.Binding{
+			{Name: "SVC", Type: "plain_text", Text: "conflict"},
+			{Name: "SVC", Type: "service", Service: "binding-target"},
+		} {
+			if err := publish(st, cfcompat.UploadMetadata{Bindings: []cfcompat.Binding{binding}}); err == nil {
+				t.Fatalf("accepted unauthorized replacement with %s", binding.Type)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var cleared WorkerEnvironment
+	mustWorkspaceRequest(t, server, "PATCH", path, admin, `{"expected_revision":4,"service_bindings":{}}`, 200, &cleared)
+	if len(cleared.ServiceBindings) != 0 {
+		t.Fatal("explicit removal failed")
+	}
+}

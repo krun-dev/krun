@@ -191,3 +191,30 @@ func TestOrganizationBucketResourcePath(t *testing.T) {
 		t.Fatalf("organization bucket path: %q", path)
 	}
 }
+
+func TestWranglerMissingBucketProvisioning(t *testing.T) {
+	s, _, _ := cfTestServer(t)
+	enableTestObjectStorage(t, s)
+	base := cfPrefix + "/accounts/" + workerTestWS + "/r2/buckets"
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", base, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer krun_cli_admin")
+		req.Header.Set("User-Agent", "wrangler/4.173.1")
+		req.Header.Set("Content-Type", "text/plain;charset=UTF-8")
+		req.Header.Set("Accept-Language", "en")
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		return out
+	}
+	out := post(`{"name":"missing-bucket"}`)
+	if out.Code != 422 || !strings.Contains(out.Body.String(), `"code":10021`) ||
+		!strings.Contains(out.Body.String(), "bucket_name") || !strings.Contains(out.Body.String(), "krun r2 bucket create") {
+		t.Fatalf("missing provisioning guidance: %d %s", out.Code, out.Body)
+	}
+	if out = post(`{"name":`); out.Code != 400 {
+		t.Fatalf("invalid JSON: %d %s", out.Code, out.Body)
+	}
+	if out = request(s, "GET", base+"/missing-bucket", "krun_cli_admin", ""); out.Code != 404 {
+		t.Fatal("Wrangler provisioning created an unintended bucket")
+	}
+}

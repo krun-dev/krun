@@ -42,7 +42,7 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | `assets.directory` | 项目目录内的相对路径；支持构建时生成。Vite 项目初始配置可只声明 binding，但最终必须生成资产目录 |
 | `assets.binding` | 注入指定名称的资产 binding，例如 `env.ASSETS.fetch(request)`；不能使用平台保留名称或 `KRUN_` 前缀 |
 | `assets.run_worker_first` | 支持 `true`、`false` 或路径模式数组。数组最多 16 项，每项最多 128 字符；支持末尾 `*` 和 `!` 排除模式，不支持任意 glob |
-| `assets.not_found_handling` | `none`、`single-page-application`、`404-page` |
+| `assets.not_found_handling` | `none`、`single-page-application`（导航回退）、`404-page`（自定义 404） |
 | `assets.html_handling` | `none`、`auto-trailing-slash`、`force-trailing-slash`、`drop-trailing-slash` |
 | `assets.base_path` | 支持静态资产访问前缀 |
 | `.assetsignore` | 放在资产目录内，构建打包时排除匹配文件 |
@@ -70,6 +70,29 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 工作空间 API Key 目前不支持此动作，直接加入策略会返回 `POLICY_INVALID`。
 可由具备目标调用权限和源 Worker 更新权限的成员使用登录会话，通过 krun 原生 API 配置绑定。
 发布后请求源 Worker，确认能收到目标 Worker 的响应。
+
+### 混用原生服务绑定与 Wrangler
+
+`wrangler deploy` 和 `wrangler versions upload` 未提交任何 `service` 绑定时，会保留该环境已有的服务绑定、固定版本和原授权人。调用时仍检查原授权人是否拥有 `worker.invoke`。同名普通变量不能覆盖服务绑定。提交一个或多个 `services` 时，Wrangler 默认用这份列表替换原有服务绑定，发布者须有各目标的调用权限。`--keep-vars` 只保留普通变量。
+
+要移除最后一个绑定，不能只删除配置文件中的 `services`。请有权限的成员通过环境 API 显式更新并重新发布。下面的例子只移除生产环境的 `SVC`，其余绑定保留。准备 jq、krun CLI、成员登录会话，设置组织 ID `ORG_ID`、工作空间 ID `WORKSPACE_ID` 和源 Worker ID `WORKER_ID`。先核对目标，确保代码已不再使用 `SVC`。
+
+```sh
+set -eu
+: "${ORG_ID:?组织 ID}" "${WORKSPACE_ID:?工作空间 ID}" "${WORKER_ID:?源 Worker ID}"
+envs="/api/v1/orgs/$ORG_ID/workspaces/$WORKSPACE_ID/workers/$WORKER_ID/environments"
+tmp=$(mktemp -d)
+patch="$tmp/bindings.yaml"
+trap 'rm -f "$patch" && rmdir "$tmp"' EXIT
+krun api --method GET --path "$envs" |
+  jq -e '.items[] | select(.name == "production" and .service_bindings.SVC != null) |
+    {expected_revision: .configuration_revision,
+     service_bindings: (.service_bindings | del(.SVC) | map_values(del(.granted_by)))}' > "$patch"
+krun api --method PATCH --path "$envs/production" --file "$patch" |
+  jq -e '.service_bindings.SVC == null'
+```
+
+只剩一个绑定时，上述请求会提交 `"service_bindings": {}`。HTTP 409 `REVISION_CONFLICT` 表示配置已变化，重新读取后再修改。确认项目配置也已移除 `SVC`，按[发布步骤](/docs/guides/cloudflare-workers.html)发布新版本。已发布的旧版本仍使用自己的绑定快照。
 
 Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置或源码。仓库构建会拒绝 `.dev.vars`、`.env` 等本地凭据文件，它们不能作为生产 Secret 的来源。
 
@@ -103,6 +126,23 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 ```
 
 这里的 `/api/*` 是业务 Worker 内的请求匹配规则。仓库构建的目标 Worker、发布环境、变量、Secret 和 R2 binding 仍在 krun 中选择或配置。
+
+### 验证单页应用的子路由
+
+设置 `single-page-application` 后，浏览器导航到不存在的资产路径时，入口用 `Sec-Fetch-Mode: navigate` 识别导航，返回资产根目录的 `index.html`。命中 `run_worker_first` 的路径仍优先交给 Worker。普通 curl、程序的 fetch 和只设置 `Accept: text/html` 的请求均可能落到 Worker，纯静态项目此时返回 404。显式调用 `env.ASSETS.fetch(request)` 时不要求导航头。
+
+对使用上例配置、未启用访问控制的站点，将 `WORKER_URL` 设为实际访问地址。在项目根目录验证一个不存在的子路由，预期 HTTP 200 且正文与首页一致。
+
+```sh
+set -eu
+: "${WORKER_URL:?站点地址}"
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+test "$(curl -sS -H 'Sec-Fetch-Mode: navigate' -o "$body" -w '%{http_code}' "${WORKER_URL%/}/some/spa/route")" = 200
+cmp public/index.html "$body"
+```
+
+若仍返回 404，检查发布产物是否包含首页、路径是否命中 Worker 优先规则，以及代理是否转发了导航头。
 
 只发布静态资源时可以省略 `main`，仅配置 `assets.directory`。完整的 HTML / CSS / SVG 项目见 [静态页面示例](/docs/guides/examples-static-site.html)，无需编写 Worker 入口或配置 binding。
 
