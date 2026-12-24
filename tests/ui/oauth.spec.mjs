@@ -126,7 +126,7 @@ test("krun browser login, automatic refresh and logout use the real issuer", asy
     "0",
     "--endpoint",
     origin,
-    "--config",
+    "--profile",
     config,
   ]);
   try {
@@ -154,13 +154,13 @@ test("krun browser login, automatic refresh and logout use the real issuer", asy
       before.replace(/^expires_at:.*$/m, 'expires_at: "2000-01-01T00:00:00Z"'),
       { mode: 0o600 },
     );
-    await run(binary, ["whoami", "--config", config]);
+    await run(binary, ["whoami", "--profile", config]);
     const after = readFileSync(config, "utf8");
     expect(credential(after, "refresh_token")).not.toBe(
       credential(before, "refresh_token"),
     );
     const current = credential(after, "token");
-    await run(binary, ["logout", "--config", config]);
+    await run(binary, ["logout", "--profile", config]);
     await unauthenticated(current, 401);
     await unauthenticated(token, 401);
   } finally {
@@ -180,7 +180,7 @@ test("device authorization is clear on mobile and returns success without a call
     "--browser=false",
     "--endpoint",
     origin,
-    "--config",
+    "--profile",
     config,
   ]);
   try {
@@ -205,7 +205,7 @@ test("device authorization is clear on mobile and returns success without a call
     ).toBeVisible();
     const result = await proc.done;
     expect(result.code, result.stderr).toBe(0);
-    await run(binary, ["logout", "--config", config]);
+    await run(binary, ["logout", "--profile", config]);
   } finally {
     proc.child.kill();
   }
@@ -223,7 +223,7 @@ test("cancelling browser authorization reaches the CLI without issuing credentia
     "0",
     "--endpoint",
     origin,
-    "--config",
+    "--profile",
     config,
   ]);
   try {
