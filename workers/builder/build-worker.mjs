@@ -206,12 +206,12 @@ if(dispatchInput.build_mode==='wrangler'){
  const hasAssets=input.assets!=null;
  if(hasAssets){
   if(assetEntries.length===0)throw new Error('Assets directory is empty');
-  if(assetEntries.length>500)throw new Error('Too many asset files');
+  if(assetEntries.length>5000)throw new Error('Too many asset files');
   let assetTotal=0;
   for(const [name,data] of assetEntries){
    if(!safeName(name,93)||!contentType(name))throw new Error('Unsupported asset type: '+name);
-   if(data.length>5*1024*1024)throw new Error('Asset exceeds 5 MiB: '+name);
-   assetTotal+=data.length;if(assetTotal>20*1024*1024)throw new Error('Assets exceed 20 MiB');
+   if(data.length>25*1024*1024)throw new Error('Asset exceeds 25 MiB: '+name);
+   assetTotal+=data.length;if(assetTotal>100*1024*1024)throw new Error('Assets exceed 100 MiB');
   }
  }
  const wrapper=`import worker from ${JSON.stringify('./'+input.entrypoint)};\nimport {WorkerEntrypoint} from 'cloudflare:workers';\nexport default worker;\nexport class KrunValidation extends WorkerEntrypoint {ping(){if(!worker || (typeof worker.fetch!=='function'&&typeof worker?.prototype?.fetch!=='function'))throw new Error('Default export must provide fetch');return {environment:this.env.KRUN_ENVIRONMENT,version_id:this.env.KRUN_VERSION_ID};}}\n`;
@@ -219,7 +219,7 @@ if(dispatchInput.build_mode==='wrangler'){
  console.log('Profile: workerd-bundle-v2');console.log('Compiling',input.entrypoint);
  const nodeCompat=input.compatibility_flags?.includes('nodejs_compat')===true;
  const result=await build({absWorkingDir:root,entryPoints:['__krun_entry__.mjs'],bundle:true,write:false,format:'esm',platform:'neutral',target:'es2022',mainFields:['workerd','browser','module','main'],conditions:['workerd','worker','browser','import','default'],external:['cloudflare:*'],sourcemap:input.upload_source_maps?'inline':false,logLevel:'warning',plugins:[{name:'source-boundary',setup(build){build.onResolve({filter:/.*/},args=>{if(args.path.startsWith('cloudflare:'))return {path:args.path,external:true};if(bareNodeBuiltins.has(args.path)||nodeSpecifiers.has(args.path))return nodeCompat?{path:args.path,external:true}:{errors:[{text:'Node.js builtin imports require the nodejs_compat compatibility flag'}]};if(args.path.startsWith('node:'))return {errors:[{text:'Unsupported Node.js builtin: '+args.path}]};if(args.kind==='entry-point')return;if(!args.path.startsWith('./')&&!args.path.startsWith('../'))return;const resolved=path.resolve(args.resolveDir,args.path);if(resolved!==root&&!resolved.startsWith(root+path.sep))return {errors:[{text:'Import escapes source directory'}]};});build.onLoad({filter:/.*/},args=>{if(args.namespace!=='file')return;let resolved;try{resolved=realpathSync(args.path);}catch{return {errors:[{text:'Source module cannot be resolved'}]};}if(resolved!==root&&!resolved.startsWith(root+path.sep))return {errors:[{text:'Source access outside project is forbidden'}]};});}}]});
- const module=Buffer.from(result.outputFiles[0].contents);if(module.length>2*1024*1024)throw new Error('Compiled module too large');
+ const module=Buffer.from(result.outputFiles[0].contents);if(module.length>10*1024*1024)throw new Error('Compiled module too large');
  const manifest={schema_version:2,profile:'workerd-bundle-v2',compatibility_date:compatibilityDate,compatibility_flags:input.compatibility_flags||[],main_module:'index.js',modules:[{name:'index.js',path:'modules/index.js',type:'esm',sha256:hash(module),size_bytes:module.length}]};
  if(hasAssets)manifest.assets={directory:input.assets.directory,base_path:input.assets.base_path||'',_headers:rules._headers||input.assets._headers||'',_redirects:rules._redirects||input.assets._redirects||'',binding:input.assets.binding||'',run_worker_first:input.assets.run_worker_first||[],not_found_handling:input.assets.not_found_handling||'',html_handling:input.assets.html_handling||'',files:assetEntries.map(([name,data])=>({path:name,sha256:hash(data),size_bytes:data.length,content_type:contentType(name)}))};
  const parts=[tarFile('manifest.json',Buffer.from(JSON.stringify(manifest))),tarFile('modules/index.js',module)];

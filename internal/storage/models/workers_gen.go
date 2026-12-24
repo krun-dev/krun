@@ -50,6 +50,7 @@ type HyperdriveConfig struct {
 	ConfigID      string    `bun:"config_id,pk"`
 	OrgID         string    `bun:"org_id"`
 	Name          string    `bun:"name"`
+	Scheme        string    `bun:"scheme"`
 	Host          string    `bun:"host"`
 	Port          int       `bun:"port"`
 	DatabaseName  string    `bun:"database_name"`

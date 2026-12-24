@@ -1,6 +1,7 @@
 // Pod-local Cache API storage. Keep only completed plain data across requests.
 const entries = new Map();
 const index = new Map();
+const searchIndex = new Map();
 const maxBytes = 16 * 1024 * 1024;
 const maxEntryBytes = 4 * 1024 * 1024;
 const maxEntries = 1024;
@@ -19,6 +20,13 @@ function drop(key) {
   keys.delete(key);
   if (!keys.size) {
     index.delete(entry.base);
+  }
+  const searchKeys = searchIndex.get(entry.searchBase);
+  if (searchKeys) {
+    searchKeys.delete(key);
+    if (!searchKeys.size) {
+      searchIndex.delete(entry.searchBase);
+    }
   }
 }
 
@@ -78,7 +86,9 @@ function parseMetadata(request) {
     typeof metadata.url !== "string" ||
     metadata.url.length > 8192 ||
     !Array.isArray(metadata.requestHeaders) ||
-    metadata.requestHeaders.length > 100
+    metadata.requestHeaders.length > 100 ||
+    (metadata.ignoreSearch !== undefined && typeof metadata.ignoreSearch !== "boolean") ||
+    (metadata.ignoreVary !== undefined && typeof metadata.ignoreVary !== "boolean")
   ) {
     throw new TypeError("Invalid cache metadata");
   }
@@ -87,7 +97,16 @@ function parseMetadata(request) {
     throw new TypeError("Invalid cache URL");
   }
   url.hash = "";
-  return { ...metadata, url: url.href, requestHeaders: new Headers(metadata.requestHeaders) };
+  const noSearch = new URL(url.href);
+  noSearch.search = "";
+  return {
+    ...metadata,
+    url: url.href,
+    urlNoSearch: noSearch.href,
+    ignoreSearch: metadata.ignoreSearch === true,
+    ignoreVary: metadata.ignoreVary === true,
+    requestHeaders: new Headers(metadata.requestHeaders),
+  };
 }
 
 function matchedResponse(entry, requestHeaders, now) {
@@ -156,24 +175,36 @@ export async function cacheRequest(namespace, request) {
     return new Response(null, { status: 400 });
   }
   const base = JSON.stringify([namespace, metadata.name, metadata.url]);
+  const searchBase = JSON.stringify([namespace, metadata.name, metadata.urlNoSearch]);
   const now = Date.now();
   if (request.method === "DELETE") {
     let found = false;
-    for (const key of [...(index.get(base) || [])]) {
+    const candidates = metadata.ignoreSearch ? searchIndex.get(searchBase) : index.get(base);
+    for (const key of [...(candidates || [])]) {
       const entry = entries.get(key);
+      if (!entry) {
+        continue;
+      }
       found ||= entry.expires > now;
       drop(key);
     }
     return new Response(null, { status: found ? 200 : 404 });
   }
   if (request.method === "GET") {
-    for (const key of [...(index.get(base) || [])].reverse()) {
+    const candidates = metadata.ignoreSearch ? searchIndex.get(searchBase) : index.get(base);
+    for (const key of [...(candidates || [])].reverse()) {
       const entry = entries.get(key);
+      if (!entry) {
+        continue;
+      }
       if (entry.expires <= now) {
         drop(key);
         continue;
       }
-      if (entry.vary.some(([name, value]) => metadata.requestHeaders.get(name) !== value)) {
+      if (
+        !metadata.ignoreVary &&
+        entry.vary.some(([name, value]) => metadata.requestHeaders.get(name) !== value)
+      ) {
         continue;
       }
       entries.delete(key);
@@ -257,6 +288,7 @@ export async function cacheRequest(namespace, request) {
     const key = JSON.stringify([base, vary]);
     const entry = {
       base,
+      searchBase,
       vary,
       bytes,
       headers: [...headers],
@@ -279,6 +311,10 @@ export async function cacheRequest(namespace, request) {
       index.set(base, new Set());
     }
     index.get(base).add(key);
+    if (!searchIndex.has(searchBase)) {
+      searchIndex.set(searchBase, new Set());
+    }
+    searchIndex.get(searchBase).add(key);
     storedBytes += entry.weight;
     while (storedBytes > maxBytes || entries.size > maxEntries) {
       drop(entries.keys().next().value);
@@ -296,8 +332,12 @@ export function createCacheStorage(capability) {
       if (
         !options ||
         typeof options !== "object" ||
-        Object.keys(options).some((field) => field !== "ignoreMethod") ||
-        (options.ignoreMethod !== undefined && typeof options.ignoreMethod !== "boolean")
+        Object.keys(options).some(
+          (field) => !["ignoreMethod", "ignoreSearch", "ignoreVary"].includes(field),
+        ) ||
+        (options.ignoreMethod !== undefined && typeof options.ignoreMethod !== "boolean") ||
+        (options.ignoreSearch !== undefined && typeof options.ignoreSearch !== "boolean") ||
+        (options.ignoreVary !== undefined && typeof options.ignoreVary !== "boolean")
       ) {
         throw new TypeError("Unsupported cache option");
       }
@@ -307,9 +347,16 @@ export function createCacheStorage(capability) {
       if (!["http:", "https:"].includes(url.protocol)) {
         throw new TypeError("Cache keys must use HTTP or HTTPS");
       }
+      const metadata = { name, url: url.href, requestHeaders: [...request.headers] };
+      if (options.ignoreSearch) {
+        metadata.ignoreSearch = true;
+      }
+      if (options.ignoreVary) {
+        metadata.ignoreVary = true;
+      }
       return {
         request,
-        metadata: { name, url: url.href, requestHeaders: [...request.headers] },
+        metadata,
         ignoreMethod: options.ignoreMethod,
       };
     }

@@ -81,7 +81,7 @@ function isResourceLimitMessage(message) {
 }
 
 function isUserBundleErrorMessage(message) {
-  return /^(?:invalid artifact entry|unsupported artifact entry|artifact manifest|artifact compatibility mismatch|artifact module|artifact main module|artifact wasm module|artifact text module|artifact assets|artifact asset|artifact contains undeclared entries|Reserved cache module name|Reserved storage module name|Invalid R2 binding|Hyperdrive binding name conflicts with environment|version metadata binding name conflicts with environment|asset binding name conflicts with environment)/i.test(
+  return /^(?:invalid artifact entry|unsupported artifact entry|artifact manifest|artifact compatibility mismatch|artifact module|artifact main module|artifact wasm module|artifact text module|artifact assets|artifact asset|artifact contains undeclared entries|Reserved cache module name|Reserved storage module name|Reserved hyperdrive module name|Invalid R2 binding|Hyperdrive binding name conflicts with environment|version metadata binding name conflicts with environment|asset binding name conflicts with environment)/i.test(
     message,
   );
 }
@@ -2214,15 +2214,47 @@ for(const name of ${JSON.stringify(Object.keys(d.r2_buckets))}) {
               : connectionStrings[name];
             if (
               typeof connectionString !== "string" ||
-              !connectionString.startsWith("postgresql://")
+              (!connectionString.startsWith("postgresql://") &&
+                !connectionString.startsWith("mysql://"))
             ) {
               throw new Error("Hyperdrive binding unavailable");
             }
+            let parsed;
+            try {
+              parsed = new URL(connectionString);
+            } catch {
+              throw new Error("Hyperdrive binding unavailable");
+            }
+            const defaultPort = parsed.protocol === "mysql:" ? 3306 : 5432;
+            const port = parsed.port ? Number(parsed.port) : defaultPort;
             Object.defineProperty(childEnv, name, {
-              value: { connectionString },
+              value: {
+                connectionString,
+                host: parsed.hostname,
+                port,
+                user: decodeURIComponent(parsed.username),
+                password: decodeURIComponent(parsed.password),
+                database: decodeURIComponent(parsed.pathname.replace(/^\//, "")),
+              },
               enumerable: true,
             });
           }
+          const reserved = ["__krun_hyperdrive_entry__.mjs", "__krun_hyperdrive__/prelude.js"];
+          if (reserved.some((name) => Object.hasOwn(loaded.modules, name))) {
+            throw new Error("Reserved hyperdrive module name");
+          }
+          loaded.modules["__krun_hyperdrive__/prelude.js"] = {
+            js: `import {env} from 'cloudflare:workers';
+import {connect} from 'cloudflare:sockets';
+for(const name of ${JSON.stringify(hyperdrive)}) {
+ const cfg=env[name];
+ Object.defineProperty(env,name,{value:Object.freeze({...cfg,connect(){return connect({hostname:cfg.host,port:cfg.port});}}),enumerable:true});
+}`,
+          };
+          loaded.modules["__krun_hyperdrive_entry__.mjs"] = {
+            js: `import './__krun_hyperdrive__/prelude.js'; export {default} from ${JSON.stringify("./" + mainModule)}; export * from ${JSON.stringify("./" + mainModule)};`,
+          };
+          mainModule = "__krun_hyperdrive_entry__.mjs";
         }
 
         if (d.version_metadata) {

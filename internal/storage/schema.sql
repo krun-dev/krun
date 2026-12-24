@@ -343,6 +343,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_hyperdrive_configs (
  config_id text PRIMARY KEY,
  org_id text NOT NULL,
  name text NOT NULL,
+ scheme text NOT NULL DEFAULT 'postgresql' CHECK (scheme IN ('postgresql','mysql')),
  host text NOT NULL,
  port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
  database_name text NOT NULL,

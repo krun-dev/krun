@@ -82,7 +82,7 @@ func (s *Server) cfAssetUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, domain.Problem(503, "WORKERS_NOT_CONFIGURED", "domain.Worker uploads unavailable"))
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 30<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, 50<<20)
 	if hash := r.PathValue("hash"); hash != "" {
 		raw, e := io.ReadAll(io.LimitReader(r.Body, artifact.WorkerAssetMax+1))
 		err = e

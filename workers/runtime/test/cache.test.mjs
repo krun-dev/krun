@@ -140,7 +140,33 @@ try {
     first.default.put(url, new Response("x", { headers: { vary: "*" } })),
     TypeError,
   );
-  await assert.rejects(first.default.match(url, { ignoreSearch: true }), TypeError);
+  await first.default.put(
+    url + "query?a=1",
+    new Response("query-val", {
+      headers: { "cache-control": "max-age=60", vary: "x-variant" },
+    }),
+  );
+  assert.equal(await first.default.match(url + "query?a=2"), undefined);
+  assert.equal(
+    await (await first.default.match(url + "query?a=2", { ignoreSearch: true })).text(),
+    "query-val",
+  );
+  assert.equal(
+    await first.default.match(new Request(url + "query?a=1", { headers: { "x-variant": "other" } })),
+    undefined,
+  );
+  assert.equal(
+    await (
+      await first.default.match(
+        new Request(url + "query?a=2", { headers: { "x-variant": "other" } }),
+        { ignoreSearch: true, ignoreVary: true },
+      )
+    ).text(),
+    "query-val",
+  );
+  assert.equal(await first.default.delete(url + "query?a=99", { ignoreSearch: true }), true);
+  assert.equal(await first.default.match(url + "query?a=1"), undefined);
+  await assert.rejects(first.default.match(url, { unknownOption: true }), TypeError);
 
   await first.default.put(url + "oversize", new Response(new Uint8Array(4 * 1024 * 1024 + 1)));
   assert.equal(await first.default.match(url + "oversize"), undefined);

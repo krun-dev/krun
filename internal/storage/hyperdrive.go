@@ -12,8 +12,12 @@ import (
 )
 
 func hyperdriveConfig(row models.HyperdriveConfig) domain.HyperdriveConfig {
+	scheme := row.Scheme
+	if scheme == "" {
+		scheme = "postgresql"
+	}
 	return domain.HyperdriveConfig{
-		ID: row.ConfigID, Organization: row.OrgID, Name: row.Name, Host: row.Host,
+		ID: row.ConfigID, Organization: row.OrgID, Name: row.Name, Scheme: scheme, Host: row.Host,
 		Port: row.Port, Database: row.DatabaseName, User: row.UserName,
 		Revision: row.Revision, Created: row.CreatedAt,
 	}
@@ -22,7 +26,7 @@ func hyperdriveConfig(row models.HyperdriveConfig) domain.HyperdriveConfig {
 func (s *Store) ListHyperdrive(ctx context.Context, org string) ([]domain.HyperdriveConfig, error) {
 	var rows []models.HyperdriveConfig
 	err := s.orm.NewSelect().Model(&rows).
-		Column("config_id", "org_id", "name", "host", "port", "database_name", "user_name", "revision", "created_at").
+		Column("config_id", "org_id", "name", "scheme", "host", "port", "database_name", "user_name", "revision", "created_at").
 		Where("org_id = ?", org).Order("name ASC").Scan(ctx)
 	if err != nil {
 		return nil, err
@@ -37,7 +41,7 @@ func (s *Store) ListHyperdrive(ctx context.Context, org string) ([]domain.Hyperd
 func (s *Store) GetHyperdrive(ctx context.Context, org, id string) (domain.HyperdriveConfig, error) {
 	var row models.HyperdriveConfig
 	err := s.orm.NewSelect().Model(&row).
-		Column("config_id", "org_id", "name", "host", "port", "database_name", "user_name", "revision", "created_at").
+		Column("config_id", "org_id", "name", "scheme", "host", "port", "database_name", "user_name", "revision", "created_at").
 		Where("org_id = ? AND config_id = ?", org, id).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = domain.NotFound()
@@ -47,8 +51,12 @@ func (s *Store) GetHyperdrive(ctx context.Context, org, id string) (domain.Hyper
 
 func (s *Store) CreateHyperdrive(ctx context.Context, origin domain.HyperdriveOrigin) error {
 	secret := origin.Secret
+	scheme := origin.Scheme
+	if scheme == "" {
+		scheme = "postgresql"
+	}
 	row := models.HyperdriveConfig{
-		ConfigID: origin.ID, OrgID: origin.Organization, Name: origin.Name, Host: origin.Host,
+		ConfigID: origin.ID, OrgID: origin.Organization, Name: origin.Name, Scheme: scheme, Host: origin.Host,
 		Port: origin.Port, DatabaseName: origin.Database, UserName: origin.User,
 		SecretID: secret.Version.ID, ValueDigest: secret.Version.ValueDigest, KeyVersion: secret.Version.KeyVersion,
 		Ciphertext: secret.Ciphertext, Nonce: secret.Nonce, Revision: origin.Revision, CreatedAt: origin.Created,
@@ -62,8 +70,18 @@ func (s *Store) CreateHyperdrive(ctx context.Context, origin domain.HyperdriveOr
 func (s *Store) UpdateHyperdrive(ctx context.Context, origin domain.HyperdriveOrigin) error {
 	return s.writeWorkspaceMetadata(ctx, func(db bun.IDB) error {
 		secret := origin.Secret
+		scheme := origin.Scheme
+		if scheme == "" {
+			scheme = "postgresql"
+		}
 		var row models.HyperdriveConfig
-		query := db.NewUpdate().Model(&row).Set("name = ?", origin.Name).
+		query := db.NewUpdate().Model(&row).
+			Set("name = ?", origin.Name).
+			Set("scheme = ?", scheme).
+			Set("host = ?", origin.Host).
+			Set("port = ?", origin.Port).
+			Set("database_name = ?", origin.Database).
+			Set("user_name = ?", origin.User).
 			Set("revision = revision + 1").
 			Where("org_id = ? AND config_id = ? AND revision = ?", origin.Organization, origin.ID, origin.Revision)
 		if secret.Version.ID != "" {
@@ -114,7 +132,7 @@ func hyperdriveWriteError(err error) error {
 // statement. A version with bindings must be served by the active primary pool.
 func (s *Store) RuntimeHyperdriveOrigins(ctx context.Context, version, pool string) (map[string]domain.HyperdriveOrigin, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT binding.name, h.config_id, h.org_id, h.name, h.host, h.port, h.database_name,
+SELECT binding.name, h.config_id, h.org_id, h.name, h.scheme, h.host, h.port, h.database_name,
 	h.user_name, h.secret_id, h.key_version, h.value_digest, h.ciphertext, h.nonce,
 	h.revision, h.created_at
 FROM krun_worker_versions v
@@ -159,7 +177,7 @@ WHERE v.version_id=$1 AND (
 		var binding string
 		var row models.HyperdriveConfig
 		if err := rows.Scan(
-			&binding, &row.ConfigID, &row.OrgID, &row.Name, &row.Host, &row.Port, &row.DatabaseName,
+			&binding, &row.ConfigID, &row.OrgID, &row.Name, &row.Scheme, &row.Host, &row.Port, &row.DatabaseName,
 			&row.UserName, &row.SecretID, &row.KeyVersion, &row.ValueDigest, &row.Ciphertext, &row.Nonce,
 			&row.Revision, &row.CreatedAt,
 		); err != nil {

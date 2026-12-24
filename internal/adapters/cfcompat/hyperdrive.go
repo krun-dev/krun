@@ -57,10 +57,14 @@ func (s *Server) cfHyperdrive(st *domain.State, p authorization.Principal, r *ht
 }
 
 func cfHyperdriveConfig(config domain.HyperdriveConfig) map[string]any {
+	scheme := config.Scheme
+	if scheme == "" {
+		scheme = "postgresql"
+	}
 	return map[string]any{
 		"id": config.ID, "name": config.Name,
 		"origin": map[string]any{
-			"scheme": "postgresql", "host": config.Host, "port": config.Port,
+			"scheme": scheme, "host": config.Host, "port": config.Port,
 			"database": config.Database, "user": config.User,
 		},
 		"caching": map[string]bool{"disabled": true},

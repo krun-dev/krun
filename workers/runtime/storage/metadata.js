@@ -125,18 +125,6 @@ export function encodeMetadata(version, options = {}) {
   return headers;
 }
 export function objectMetadata(key, response, body = false, abort = () => {}) {
-  const encoded = response.headers.get("x-amz-meta-krun-v1");
-  if (!encoded || encoded.length > 1800) {
-    throw new Error("Object does not contain valid R2 metadata");
-  }
-  let stored;
-  try {
-    stored = JSON.parse(
-      decoder.decode(Uint8Array.from(atob(encoded || ""), (c) => c.charCodeAt(0))),
-    );
-  } catch {
-    throw new Error("Object does not contain valid R2 metadata");
-  }
   const modified = response.headers.get("last-modified");
   const sizeText =
     response.headers.get("content-range")?.split("/")[1] ?? response.headers.get("content-length");
@@ -146,15 +134,56 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
   }
   const size = Number(sizeText);
   const httpEtag = response.headers.get("etag");
+  if (!httpEtag || !Number.isFinite(uploaded.valueOf()) || !Number.isSafeInteger(size) || size < 0) {
+    throw new Error("Invalid object metadata");
+  }
+  const encoded = response.headers.get("x-amz-meta-krun-v1");
+  let stored;
+  if (encoded === null) {
+    // Fallback for native S3 objects written outside krun without the krun envelope.
+    const fallbackHttp = {};
+    for (const [name, header] of Object.entries(httpFields)) {
+      const value = response.headers.get(header);
+      if (value === null) {
+        continue;
+      }
+      if (name === "cacheExpiry") {
+        const expiry = new Date(value);
+        if (Number.isFinite(expiry.valueOf())) {
+          fallbackHttp[name] = expiry.toISOString();
+        }
+      } else {
+        fallbackHttp[name] = value;
+      }
+    }
+    const fallbackCustom = {};
+    for (const [header, value] of response.headers.entries()) {
+      if (header.startsWith("x-amz-meta-") && header !== "x-amz-meta-krun-v1") {
+        fallbackCustom[header.slice("x-amz-meta-".length)] = value;
+      }
+    }
+    stored = {
+      version: response.headers.get("x-amz-version-id") || httpEtag.replace(/^"|"$/g, ""),
+      customMetadata: fallbackCustom,
+      httpMetadata: fallbackHttp,
+    };
+  } else {
+    if (!encoded || encoded.length > 1800) {
+      throw new Error("Object does not contain valid R2 metadata");
+    }
+    try {
+      stored = JSON.parse(
+        decoder.decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))),
+      );
+    } catch {
+      throw new Error("Object does not contain valid R2 metadata");
+    }
+  }
   if (
     !stored ||
     typeof stored !== "object" ||
     typeof stored.version !== "string" ||
-    !stored.version ||
-    !httpEtag ||
-    !Number.isFinite(uploaded.valueOf()) ||
-    !Number.isSafeInteger(size) ||
-    size < 0
+    !stored.version
   ) {
     throw new Error("Invalid object metadata");
   }

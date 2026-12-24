@@ -85,6 +85,7 @@ type Server struct {
 	OrgTarget          func(*domain.State, *http.Request) (authorization.Target, error)
 	ResourceTarget     func(*domain.State, *http.Request) (authorization.Target, error)
 	CheckRateLimit     func(*http.Request) error
+	InvalidateAccess   func(workerID, env string)
 
 	JSON       func(http.ResponseWriter, int, any)
 	WriteError func(http.ResponseWriter, *http.Request, error)

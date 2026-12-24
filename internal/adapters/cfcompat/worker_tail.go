@@ -36,11 +36,18 @@ const (
 	maxActiveTail = 32
 )
 
+type tailHeaderFilter struct {
+	Key   string `json:"key"`
+	Query string `json:"query,omitempty"`
+}
+
 type tailFilter struct {
-	SamplingRate *float64 `json:"sampling_rate,omitempty"`
-	Outcome      []string `json:"outcome,omitempty"`
-	Method       []string `json:"method,omitempty"`
-	Query        string   `json:"query,omitempty"`
+	SamplingRate *float64          `json:"sampling_rate,omitempty"`
+	Outcome      []string          `json:"outcome,omitempty"`
+	Method       []string          `json:"method,omitempty"`
+	Query        string            `json:"query,omitempty"`
+	Header       *tailHeaderFilter `json:"header,omitempty"`
+	ClientIP     []string          `json:"client_ip,omitempty"`
 }
 
 type tailTicket struct {
@@ -343,19 +350,49 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 
 func tailLogEvent(script string, entry workerlog.TailEntry) map[string]any {
 	when := entry.Timestamp.UnixMilli()
-	message := entry.Message
-	if entry.Stack != "" {
-		message += "\n" + entry.Stack
-	}
 	var event any
 	if entry.URL != "" && entry.Method != "" {
-		event = map[string]any{"request": map[string]string{"url": entry.URL, "method": entry.Method}}
+		req := map[string]any{"url": entry.URL, "method": entry.Method}
+		if len(entry.Headers) > 0 {
+			req["headers"] = entry.Headers
+		}
+		event = map[string]any{"request": req}
+	}
+	logMessage := entry.Message
+	if entry.Stack != "" {
+		logMessage += "\n" + entry.Stack
+	}
+	logs := []any{map[string]any{
+		"timestamp": when,
+		"level":     entry.Level,
+		"message":   []string{logMessage},
+	}}
+	exceptions := []any{}
+	if entry.Stack != "" || entry.Outcome == "exception" {
+		name := "Error"
+		msg := entry.Message
+		if left, right, ok := strings.Cut(entry.Message, ": "); ok && left != "" && !strings.ContainsAny(left, " \t\r\n") {
+			name = left
+			msg = right
+		}
+		if entry.Stack != "" {
+			if msg != "" {
+				msg += "\n" + entry.Stack
+			} else {
+				msg = entry.Stack
+			}
+		}
+		exceptions = append(exceptions, map[string]any{
+			"name":      name,
+			"message":   msg,
+			"timestamp": when,
+		})
 	}
 	return map[string]any{
 		"scriptName": script, "scriptVersion": map[string]string{"id": entry.Version},
 		"eventTimestamp": when, "event": event, "outcome": entry.Outcome,
-		"logs":       []any{map[string]any{"timestamp": when, "level": entry.Level, "message": []string{message}}},
-		"exceptions": []any{},
+		"logs":       logs,
+		"exceptions": exceptions,
 	}
 }
 
@@ -414,7 +451,7 @@ func parseTailFilters(raw []json.RawMessage) ([]tailFilter, error) {
 		}
 		for key := range keys {
 			switch key {
-			case "sampling_rate", "outcome", "method", "query":
+			case "sampling_rate", "outcome", "method", "query", "header", "client_ip":
 			default:
 				return nil, domain.Invalid("TAIL_FILTER_UNSUPPORTED", "Unsupported tail filter: "+key)
 			}
@@ -426,8 +463,20 @@ func parseTailFilters(raw []json.RawMessage) ([]tailFilter, error) {
 		if f.SamplingRate != nil && (*f.SamplingRate < 0 || *f.SamplingRate > 1) {
 			return nil, domain.Invalid("TAIL_FILTER_INVALID", "sampling_rate must be between 0 and 1")
 		}
-		if len(f.Outcome) > 16 || len(f.Method) > 16 || len(f.Query) > 256 {
+		if len(f.Outcome) > 16 || len(f.Method) > 16 || len(f.Query) > 256 || len(f.ClientIP) > 16 {
 			return nil, domain.Invalid("TAIL_FILTER_INVALID", "Tail filter value exceeds limit")
+		}
+		if f.Header != nil {
+			f.Header.Key = strings.ToLower(strings.TrimSpace(f.Header.Key))
+			if f.Header.Key == "" || len(f.Header.Key) > 128 || len(f.Header.Query) > 256 {
+				return nil, domain.Invalid("TAIL_FILTER_INVALID", "Invalid header tail filter")
+			}
+		}
+		for i, ip := range f.ClientIP {
+			f.ClientIP[i] = strings.TrimSpace(ip)
+			if f.ClientIP[i] == "" || len(f.ClientIP[i]) > 64 {
+				return nil, domain.Invalid("TAIL_FILTER_INVALID", "Invalid client_ip tail filter")
+			}
 		}
 		for i, method := range f.Method {
 			f.Method[i] = strings.ToUpper(strings.TrimSpace(method))
@@ -457,6 +506,23 @@ func matchesTailFilters(filters []tailFilter, entry workerlog.TailEntry) bool {
 				!strings.Contains(entry.URL, f.Query) {
 				return false
 			}
+		}
+		if f.Header != nil {
+			matched := false
+			for k, v := range entry.Headers {
+				if strings.EqualFold(k, f.Header.Key) {
+					if f.Header.Query == "" || v == f.Header.Query {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
+				return false
+			}
+		}
+		if len(f.ClientIP) > 0 && !slices.Contains(f.ClientIP, entry.ClientIP) {
+			return false
 		}
 	}
 	return true
