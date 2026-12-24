@@ -7,6 +7,8 @@ description: 在指定工作空间创建一个测试 Worker，上传本地目录
 
 以下命令在同一 Bash 会话执行。先确认控制台根地址、工作空间和新 Worker 名称。示例只向**新建测试 Worker 的 production** 发布。没有创建和发布授权时停在本地预演。已有 Worker 请先按[资源对照](/docs/guides/agent/resource-model.html)核对 ID 和当前版本，禁止根据空列表推断可以新建。
 
+只需展示当前访客资料时，可以用[静态页面](/docs/guides/examples-static-site.html)配合 [Krun Access](/docs/guides/workers-access.html)。先确认目标控制台支持 Access。首次发布前选择网络、配置登录策略，最后分别验证匿名请求和登录后的资料。下文的公开 `/health` 示例只适用于未开启登录保护的测试 Worker。
+
 ## 准备项目和身份
 
 按 [CLI 安装说明](/docs/guides/krun-cli.html#安装)安装 krun，准备 curl、jq。可选的本地预演还需 Node.js 和 npm。由调用方设置 `KRUN_ORIGIN`（HTTPS 根地址，不含路径和末尾斜杠）与 `WORKER_NAME`（已确认的全局唯一小写 DNS 标签）。本地使用独立临时目录，避免上传凭据。
@@ -80,7 +82,7 @@ SCOPE=(--org "$ORG_ID" --workspace "$WORKSPACE_ID")
 krun_agent workers list "${SCOPE[@]}" | jq '.items[] | {name,id,resource_path}'
 ```
 
-## 创建并上传
+## 创建 Worker
 
 确认这是获准创建的新资源。遇到 `LOCATOR_CONFLICT` 先停下核对同名资源。不要自动改为覆盖发布。
 
@@ -91,6 +93,30 @@ WORKER_ID=$(jq -er --arg ws "$WORKSPACE_ID" --arg n "$WORKER_NAME" \
 TARGET=("${SCOPE[@]}" --worker "$WORKER_ID")
 ENV_NAME=production
 printf 'Worker %s\n' "$WORKER_ID"
+```
+
+### 首次发布前确认网络和访问方式
+
+先看可选网络和域名后缀。根据访客所在网络和平台提供的 HTTPS 入口选择，`default: true` 只表示默认选项。已发布后切换网络可能需要平台管理员迁移运行实例。
+
+```bash
+krun_agent workers network list "${SCOPE[@]}" | jq '.items[] | {id,name,description,default,approval_required}'
+krun_agent workers domains list "${SCOPE[@]}" | jq '.items[] | {id,domain,types}'
+```
+
+如需指定网络或在发布前启用 Access，将 `PROFILE_ID` 设为上一步确认的网络 ID。它与 CLI 登录配置 `PROFILE` 用途不同。仅在新 Worker 上执行以下设置。
+
+```bash
+: "${PROFILE_ID:?请选择网络 ID}"
+krun_agent workers network set "${TARGET[@]}" --network-profile "$PROFILE_ID"
+krun_agent workers domains get "${TARGET[@]}" | jq '{network_profile,selected,catalog}'
+```
+
+需要登录保护时，先按[访客访问控制](/docs/guides/workers-access.html)保存策略。用同一控制台、工作空间和 Worker 核对 `production` 的模式、身份源和放行路径。确认策略生效后再上传。
+
+## 上传并发布
+
+```bash
 operation=$(krun_agent deploy "${TARGET[@]}" --env "$ENV_NAME" --path "$PROJECT" --wait=false)
 OPERATION_ID=$(jq -er .id <<<"$operation")
 printf 'Operation %s\n' "$OPERATION_ID"
@@ -111,7 +137,9 @@ krun_agent deployments status "${TARGET[@]}" --env "$ENV_NAME" |
 krun_agent workers environments get "${TARGET[@]}" --env "$ENV_NAME" | jq '.hosts'
 ```
 
-从上一步返回的 `hosts` 中选一个当前网络可达的主机名，设为 `WORKER_HOST`，不含协议或路径。检查域名属于目标环境，验证 HTTP 200、响应体和版本头。
+`current` 表示运行实例已同步版本。仍需从访客所在网络验证 HTTPS 请求。启用了 Access 的站点请改用[受保护页面验收步骤](/docs/guides/workers-access.html#验证与排错)，不要为通过健康检查而关闭登录保护。遇到 HTTPS 404 时，先[核对网关和路由](/docs/guides/agent/troubleshooting.html#已发布但-https-返回-404)。
+
+对于上面的公开示例，从 `hosts` 中选一个当前网络可达的主机名，设为 `WORKER_HOST`，不含协议或路径。检查域名属于目标环境，验证 HTTP 200、响应体和版本头。
 
 ```bash
 : "${WORKER_HOST:?选择目标环境中的可达主机名}"

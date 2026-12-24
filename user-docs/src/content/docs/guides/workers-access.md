@@ -5,6 +5,15 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 
 一个 Worker 的生产环境可以只允许财务组查看，预览环境可以单独允许研发组。每个环境的策略覆盖该环境的访问域名。跨根域访问时，认证中心可以复用登录，目标域仍会检查自己的策略并写入仅限当前主机的 Cookie。业务无需注册 SSO 回调。
 
+## 先选登录方式
+
+| 目的 | 使用方式 | 能验证什么 |
+| --- | --- | --- |
+| 管理 Worker 和策略 | 控制台登录、`krun login` 或工作空间 Key | 管理权限 |
+| 打开受保护页面 | 在浏览器打开业务域的 HTTPS 地址 | 当前访客的登录、访问权限和页面内容 |
+| 从终端以本人身份请求页面 | `krun access token`，在浏览器点「确认授权」 | 当前账号对该业务主机的访问权限 |
+| CI 验证部署 | 服务令牌 | 机器访问和页面资源，不能代替个人会话读取资料 |
+
 ## 在控制台指定成员
 
 平台管理员需启用 Access，负责人需要目标环境的 `worker.access.read` 和 `worker.access.manage` 权限。控制台成员身份不会自动授予业务访问权。
@@ -52,7 +61,37 @@ export default {
 };
 ```
 
-选中 `groups` 后，浏览器可同源请求 `GET /cdn-cgi/access/get-identity` 读取组。内部服务绑定默认不会传递原访客身份。需要独立验签的后端可选 **身份请求头和签名 JWT**。在 **验签配置** 里复制 `ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL` 到后端配置，确保后端网络能访问公钥地址。对 `Cf-Access-Jwt-Assertion` 验证 RS256 签名、`typ=krun-access-assertion+jwt`、签发者、受众及有效期，要求 `sub` 非空。任一配置缺失都应拒绝请求。机器断言的 `type` 为 `service`，可通过 `common_name` 识别客户端。业务断言不能用作入口凭据。
+### 静态页面展示当前登录人
+
+原生 HTML 页面可以直接请求同源的 `GET /cdn-cgi/access/get-identity`，无需自建登录接口或数据库。选择「登录可访问」和「身份请求头」，按需勾选字段。只配置「仅门禁」时，身份接口返回 403。
+
+- 个人会话始终提供 `sub`。可选的 `identity_fields` 只有 `user_id`、`email`、`groups`。添加 `name` 会返回 HTTP 422 `ACCESS_POLICY_INVALID`（`Invalid identity fields`）。
+- 账号取决于身份源映射，邮箱须经过验证。组的含义由平台映射决定。页面应能处理缺失字段，避免把组名直接当作部门。
+- 在[静态页面](/docs/guides/examples-static-site.html)的 `index.html` 中加入 `<p id="account"></p><script src="/account.js" defer></script>`，把下面的内容保存为同目录的 `account.js`。每次显示页面时读取当前会话，离开页面时清空资料。
+
+```js
+const account = document.querySelector("#account");
+window.addEventListener("pagehide", () => { account.textContent = ""; });
+window.addEventListener("pageshow", async () => {
+  account.textContent = "正在读取账号…";
+  try {
+    const response = await fetch("/cdn-cgi/access/get-identity", { cache: "no-store" });
+    if (response.status === 401) {
+      account.textContent = "登录已过期，请刷新页面重新登录。";
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const me = await response.json();
+    account.textContent = me.user_id || me.email || me.sub;
+  } catch {
+    account.textContent = "读取失败，请检查访问权限和身份字段设置。";
+  }
+});
+```
+
+### 后端验签
+
+内部服务绑定默认不会传递原访客身份。需要独立验签的后端可选 **身份请求头和签名 JWT**。在 **验签配置** 里复制 `ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL` 到后端配置，确保后端网络能访问公钥地址。对 `Cf-Access-Jwt-Assertion` 验证 RS256 签名、`typ=krun-access-assertion+jwt`、签发者、受众及有效期，要求 `sub` 非空。任一配置缺失都应拒绝请求。机器断言的 `type` 为 `service`，可通过 `common_name` 识别客户端。业务断言不能用作入口凭据。
 
 ## 本地调试
 
@@ -72,6 +111,8 @@ krun access dev --delivery signed_jwt --target http://127.0.0.1:5173 --user alic
 
 ## 用 CLI 管理策略
 
+首次部署时，按[首次发布前确认网络和访问方式](/docs/guides/agent/cli-quickstart.html#首次发布前确认网络和访问方式)先初始化网络。用 `krun config get endpoint` 核对控制台，使用命名配置时沿用同一个 `--profile`。执行 `krun access --help` 出现 `unknown command "access"` 时，按**目标控制台**的[安装说明](/docs/guides/krun-cli.html#安装)更新 CLI，再确认平台已开启 Access。
+
 以下示例使用 Bash、krun、jq 和 curl。在同一个终端运行，关闭命令追踪。将 `CONSOLE_ORIGIN` 替换为控制台 HTTPS 地址。登录后用 `krun workspace list` 选择同一条记录中的 `organization_id` 和 `workspace_id`，再从 Worker 列表取得 `WORKER_ID`。以下示例限定生产环境，可将 `production` 换成实际预览环境名。
 
 ```bash
@@ -89,6 +130,24 @@ target=(--org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --env 
 workdir="$(mktemp -d)"
 krun access get "${target[@]}" > "$workdir/current.json"
 jq '{enabled,can_manage,available_providers,available_rule_types,domains,policy_version}' "$workdir/current.json"
+```
+
+### 新站点允许登录后访问
+
+以下示例仅用于刚创建、仍为公开模式的新环境。把 `PROVIDER_ID` 设为上一步 `available_providers` 中确认的身份源 ID。示例仅开放账号字段，没有匿名放行路径。已有策略请保留原有允许和排除规则，避免扩大访问范围。
+
+```bash
+: "${PROVIDER_ID:?请选择身份源 ID}"
+jq -e --arg id "$PROVIDER_ID" '
+  select(.enabled and .can_manage and .mode == "public" and
+         (.available_providers | index($id) != null)) |
+  . + {mode:"authenticated", providers:[$id], identity_delivery:"headers",
+       identity_fields:["user_id"], bypass_paths:[]}
+' "$workdir/current.json" > "$workdir/policy.json"
+krun access set "${target[@]}" --file "$workdir/policy.json"
+krun access get "${target[@]}" |
+  jq -e --arg id "$PROVIDER_ID" '.mode == "authenticated" and .providers == [$id] and
+    .identity_fields == ["user_id"] and .bypass_paths == []'
 ```
 
 ### 无人值守管理
@@ -176,8 +235,20 @@ rm -f "$workdir/service.json" "$workdir/management-key"
 
 ## 验证与排错
 
+对使用「身份请求头」且根路径受保护的站点，先执行以下匿名检查。把 `APP_ORIGIN` 设为业务域 HTTPS 地址，不含路径或末尾斜杠。命令不跟随跳转，不输出登录参数。
+
+```bash
+: "${APP_ORIGIN:?缺少业务域 HTTPS 地址}"
+curl -sS -o /dev/null -w '页面 %{http_code}\n' -H 'Accept: text/html' "$APP_ORIGIN/"
+curl -sS -o /dev/null -w '身份 %{http_code}\n' "$APP_ORIGIN/cdn-cgi/access/get-identity"
+```
+
+预期为页面 302、身份 401。普通 curl 请求没有 `Accept: text/html` 时，访问页面也可能收到 401。然后在浏览器打开业务地址，登录后应看到自己的资料。换一个独立浏览器会话登录另一个获准账号，确认显示随账号改变。服务令牌请求页面得到 200 只能验证机器访问，拿它请求身份接口会得到 403。
+
 | 现象 | 原因和处理 |
 | --- | --- |
+| `krun access token` 点「确认授权」后，`POST /cdn-cgi/access/approve` 返回 403 `Invalid origin` | 认证中心未收到匹配的请求来源。核对确认页响应头 `Referrer-Policy: strict-origin` 和提交请求的 `Origin` 是否与认证域一致。若为 `null`，请管理员检查控制面版本和网关是否覆盖响应头。修复后重新发起 CLI 授权。普通访客可直接打开业务域。 |
+| 版本已生效，业务域 HTTPS 返回 404 | 按[网关和路由排查步骤](/docs/guides/agent/troubleshooting.html#已发布但-https-返回-404)核对域名和目标环境。 |
 | `enabled: false` 或 HTTP 503 `ACCESS_DISABLED` | 平台未开启 Access。请平台管理员检查主配置中的 `access.enabled` 和身份源。 |
 | HTTP 409 `ACCESS_ENVIRONMENT_NOT_READY` | 尚未初始化网络。用 `krun workers network list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 查询方案，将 `PROFILE_ID` 换成所选 ID 后执行 `krun workers network set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --network-profile PROFILE_ID`。 |
 | HTTP 409 `ACCESS_VERSION_CONFLICT` | 有其他写入。保留修改，用 `krun access get` 重新读取，合并后按新版本提交。 |
