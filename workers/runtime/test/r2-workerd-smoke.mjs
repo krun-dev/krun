@@ -215,7 +215,9 @@ export default class extends WorkerEntrypoint {
         onlyIf: { etagMatches: '00000000000000000000000000000000' },
       });
       const range = await this.env.BUCKET.get('hello.txt', { range: { offset: 0, length: 8 } });
-      const rangeText = await range.text();
+      await this.env.BUCKET.put('range-copy.txt', range.body);
+      const rangeText = await (await this.env.BUCKET.get('range-copy.txt')).text();
+      await this.env.BUCKET.delete('range-copy.txt');
       const gzipBytes = new Uint8Array([31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 75, 175, 202, 44, 80, 72, 203, 172, 40, 41, 45, 74, 5, 0, 54, 88, 60, 135, 12, 0, 0, 0]);
       await this.env.BUCKET.put('encoded.txt', gzipBytes, {httpMetadata:{contentEncoding:'gzip'}});
       const compressed = await this.env.BUCKET.get('encoded.txt');
@@ -395,6 +397,13 @@ const storage = http.createServer(async (request, response) => {
   const url = new URL(request.url, "http://storage.test");
   const key = decodeURIComponent(url.pathname);
   if (request.method === "PUT") {
+    // MinIO rejects a streamed PUT without a known Content-Length.
+    if (key.endsWith("/range-copy.txt") && request.headers["content-length"] !== "8") {
+      request.resume();
+      response.writeHead(411);
+      response.end();
+      return;
+    }
     const current = objects.get(key);
     if (
       (request.headers["if-none-match"] === "*" && current) ||

@@ -107,7 +107,9 @@ KRUN_UI_ORIGIN=https://console.example.com npx playwright test tests/ui/r2.spec.
 HTTP 自动解压；原始 contentEncoding 保留在 R2 httpMetadata 中。
 
 PUT 不缓存整个流，不自动改为 multipart。固定长度的入站请求流已在 workerd 验证直传，
-存储端会在上传结束前收到数据。任意自建未知长度流仍受后端 HTTP/S3 的限制，不承诺所有
+存储端会在上传结束前收到数据。将 `get()` 返回的 `body` 直接传给 `put()` 时，运行时会保留
+流长度。分段读取时传递实际返回的分段长度，避免 MinIO 因缺少 `Content-Length` 返回 411。
+任意自建未知长度流仍受后端 HTTP/S3 的限制，不承诺所有
 输入形态都可使用。响应流保持背压；显式取消或被 runtime 观察到的客户端断开会取消上游请求。
 网络代理和 TCP 半关闭可能延迟断开信号，操作另受主配置 `request_timeout_seconds`
 约束（默认 600 秒，控制响应为 30 秒）。不承诺断开瞬间停止已在途传输。
