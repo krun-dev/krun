@@ -14,7 +14,7 @@ direct Wrangler deployment, is documented in [Wrangler 配置兼容范围](../us
 The JavaScript build profile supports:
 
 - module Workers written in JavaScript, JSX, TypeScript or TSX;
-- projects with a checked-in npm, pnpm, Yarn or Bun lockfile;
+- projects with npm, pnpm, Yarn or Bun dependencies (using a frozen install when a single lockfile is checked in, or falling back to a non-frozen install based on `packageManager` or npm when no lockfile is present);
 - `wrangler.jsonc`, `wrangler.json` and `wrangler.toml`;
 - Wrangler custom builds and projects already configured with the Cloudflare
   Vite plugin or a Cloudflare framework adapter;
@@ -50,9 +50,14 @@ back to, the user's repository.
 2. A short-lived builder job downloads that archive. The job runs as a
    non-root user with a read-only root filesystem, no service-account token,
    bounded CPU, memory, temporary storage and execution time.
-3. The builder selects exactly one package manager from the checked-in
-   lockfile, performs a frozen install against the configured package registry,
-   and records the package-manager and Wrangler versions in its log.
+3. When a checked-in lockfile is present, the builder selects that single
+   package manager and performs a frozen install against the configured package
+   registry. When `package.json` declares dependencies or a build script without
+   a lockfile, the builder logs a warning and falls back to a non-frozen install
+   using `packageManager` (or npm by default), matching Cloudflare Workers
+   Builds behavior. Multiple lockfiles or a `packageManager` mismatch are
+   rejected before scheduling the builder job. The builder records the
+   package-manager and Wrangler versions in its log.
 4. A pinned Wrangler version runs in dry-run mode. Wrangler may execute the
    project's declared custom build, but receives no Cloudflare credentials and
    cannot deploy anything.

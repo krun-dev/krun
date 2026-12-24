@@ -83,7 +83,7 @@ Kubernetes builder 的 `workers.builder_build_resources` 和 `workers.builder_pa
 [构建兼容](workers-build-compatibility.md)，对外 Wrangler 部署与登录接口见
 [Cloudflare 协议适配](cloudflare-api.md)。
 
-项目必须提交且只提交一种受支持的锁文件；builder 使用镜像内固定版本的 npm、pnpm、Yarn 或 Bun 执行 frozen install，不通过 Corepack 在线下载任意工具版本。仓库模式会安装构建所需的 devDependencies，并可能执行 lifecycle/custom build，所以它本质上是租户代码执行；内联 direct 模式仍走更窄的依赖和 esbuild 路径。
+项目提交单个受支持的锁文件时，builder 使用镜像内固定版本的 npm、pnpm、Yarn 或 Bun 执行 frozen install，不通过 Corepack 在线下载任意工具版本；若 `package.json` 声明了依赖或 `scripts.build` 但未提交锁文件，builder 会输出警告并按 `packageManager` 字段（缺省为 npm）回退执行非锁定安装，与 Cloudflare Workers Builds 保持兼容。存在多个锁文件、`packageManager` 与锁文件冲突或 `package-lock.json` 版本非法时，会在控制面入队/准备阶段前置拒绝。仓库模式会安装构建所需的 devDependencies，并可能执行 lifecycle/custom build，所以它本质上是租户代码执行；内联 direct 模式仍走更窄的依赖和 esbuild 路径。
 
 `workers.npm_registry` 是唯一受信任的包源，默认 `https://registry.npmjs.org/`。控制面把该值显式传给 builder，不从隐藏环境变量决定行为。私有 registry 凭据、多个 registry 与 scoped auth 尚未实现；生产应使用稳定的内部包代理，并在 NetworkPolicy 中只放行该代理。
 

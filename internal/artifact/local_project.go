@@ -414,6 +414,9 @@ func validateLocalWranglerBuild(config *WranglerConfig, files map[string]string)
 			return "", invalidLocalProject("Wrangler configuration must declare main or assets, or the project must declare a build in package.json")
 		}
 	}
+	if err := ValidateWranglerPackageConfig(files); err != nil {
+		return "", invalidLocalProject("%s", err.Error())
+	}
 	return entrypoint, nil
 }
 

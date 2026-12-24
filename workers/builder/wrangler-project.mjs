@@ -191,46 +191,64 @@ async function regularExists(projectRoot,name){
 
 export async function detectManager(projectRoot,pkg){
  const candidates=[];
- if(await regularExists(projectRoot,'package-lock.json'))candidates.push({name:'npm',lock:'package-lock.json',version:TOOL_VERSIONS.npm});
- if(await regularExists(projectRoot,'pnpm-lock.yaml'))candidates.push({name:'pnpm',lock:'pnpm-lock.yaml',version:TOOL_VERSIONS.pnpm});
+ if(await regularExists(projectRoot,'package-lock.json'))candidates.push({name:'npm',lock:'package-lock.json',version:TOOL_VERSIONS.npm,frozen:true});
+ if(await regularExists(projectRoot,'pnpm-lock.yaml'))candidates.push({name:'pnpm',lock:'pnpm-lock.yaml',version:TOOL_VERSIONS.pnpm,frozen:true});
  if(await regularExists(projectRoot,'yarn.lock')){
   const lock=await readFile(path.join(projectRoot,'yarn.lock'),'utf8'),berry=/^__metadata:\s*$/m.test(lock);
-  candidates.push({name:'yarn',flavor:berry?'berry':'classic',lock:'yarn.lock',version:berry?TOOL_VERSIONS.yarnBerry:TOOL_VERSIONS.yarnClassic});
+  candidates.push({name:'yarn',flavor:berry?'berry':'classic',lock:'yarn.lock',version:berry?TOOL_VERSIONS.yarnBerry:TOOL_VERSIONS.yarnClassic,frozen:true});
  }
  const bunText=await regularExists(projectRoot,'bun.lock'),bunBinary=await regularExists(projectRoot,'bun.lockb');
  if(bunText&&bunBinary)throw new Error('Only one Bun lockfile is allowed');
- if(bunText||bunBinary)candidates.push({name:'bun',lock:bunText?'bun.lock':'bun.lockb',version:TOOL_VERSIONS.bun});
+ if(bunText||bunBinary)candidates.push({name:'bun',lock:bunText?'bun.lock':'bun.lockb',version:TOOL_VERSIONS.bun,frozen:true});
  if(candidates.length>1)throw new Error('Exactly one package-manager lockfile is allowed');
- const requested=typeof pkg?.packageManager==='string'?pkg.packageManager.split('@')[0]:'';
+ const requested=typeof pkg?.packageManager==='string'?pkg.packageManager.trim().split('@')[0]:'';
  if(requested&&candidates.length&&requested!==candidates[0].name)throw new Error('packageManager does not match '+candidates[0].lock);
  if(requested&&!['npm','pnpm','yarn','bun'].includes(requested))throw new Error('Unsupported packageManager: '+requested);
  return candidates[0]||null;
 }
 
+export function fallbackManager(pkg){
+ const raw=typeof pkg?.packageManager==='string'?pkg.packageManager.trim():'';
+ const [requested,version='']=raw?raw.split('@'):[''];
+ if(requested==='pnpm')return {name:'pnpm',lock:null,version:TOOL_VERSIONS.pnpm,frozen:false};
+ if(requested==='yarn'){
+  const berry=version!==''&&!version.startsWith('1.');
+  return {name:'yarn',flavor:berry?'berry':'classic',lock:null,version:berry?TOOL_VERSIONS.yarnBerry:TOOL_VERSIONS.yarnClassic,frozen:false};
+ }
+ if(requested==='bun')return {name:'bun',lock:null,version:TOOL_VERSIONS.bun,frozen:false};
+ if(requested&&requested!=='npm')throw new Error('Unsupported packageManager: '+requested);
+ return {name:'npm',lock:null,version:TOOL_VERSIONS.npm,frozen:false};
+}
+
 export function managerInvocation(manager,action){
- if(manager.name==='npm')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','npm'),args:action==='install'?['ci','--no-audit','--no-fund']:['run','build']};
- if(manager.name==='pnpm')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','pnpm'),args:action==='install'?['install','--frozen-lockfile','--reporter=append-only']:['run','build']};
+ const frozen=manager.frozen!==false;
+ if(manager.name==='npm')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','npm'),args:action==='install'?(frozen?['ci','--no-audit','--no-fund']:['install','--no-audit','--no-fund','--progress=false']):['run','build']};
+ if(manager.name==='pnpm')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','pnpm'),args:action==='install'?(frozen?['install','--frozen-lockfile','--reporter=append-only']:['install','--no-frozen-lockfile','--reporter=append-only']):['run','build']};
  if(manager.name==='yarn'){
   const cli=manager.flavor==='berry'?path.join(BUILDER_ROOT,'node_modules','@yarnpkg','cli-dist','bin','yarn.js'):path.join(BUILDER_ROOT,'node_modules','yarn','bin','yarn.js');
-  return {file:process.execPath,args:[cli,...action==='install'?(manager.flavor==='berry'?['install','--immutable']:['install','--frozen-lockfile','--non-interactive']):['run','build']]};
+  const installArgs=manager.flavor==='berry'?(frozen?['install','--immutable']:['install']):(frozen?['install','--frozen-lockfile','--non-interactive']:['install','--non-interactive']);
+  return {file:process.execPath,args:[cli,...action==='install'?installArgs:['run','build']]};
  }
- if(manager.name==='bun')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','bun'),args:action==='install'?['install','--frozen-lockfile']:['run','build']};
+ if(manager.name==='bun')return {file:path.join(BUILDER_ROOT,'node_modules','.bin','bun'),args:action==='install'?(frozen?['install','--frozen-lockfile']:['install']):['run','build']};
  throw new Error('Unsupported package manager');
 }
 
 async function installProject(projectRoot,workRoot,pkg){
  if(!pkg)return null;
  const hasDependencies=['dependencies','devDependencies','optionalDependencies'].some(key=>pkg[key]&&Object.keys(pkg[key]).length>0);
- const manager=await detectManager(projectRoot,pkg),needsInstall=hasDependencies||typeof pkg.scripts?.build==='string';
- if(!manager&&!needsInstall)return null;
- if(!manager)throw new Error('Cloudflare Worker projects with dependencies or build scripts require exactly one lockfile');
- if(manager.name==='npm'){
+ const detected=await detectManager(projectRoot,pkg),needsInstall=hasDependencies||(typeof pkg.scripts?.build==='string'&&pkg.scripts.build.trim()!=='');
+ if(!detected&&!needsInstall)return null;
+ const manager=detected||fallbackManager(pkg);
+ if(!detected){
+  console.warn('Warning: No lockfile found; falling back to '+manager.name+' install. Commit a lockfile for deterministic builds.');
+ }
+ if(manager.name==='npm'&&manager.lock){
   const lock=JSON.parse((await readFile(path.join(projectRoot,manager.lock))).toString('utf8'));if(![2,3].includes(lock?.lockfileVersion))throw new Error('Cloudflare Worker projects require package-lock.json v2 or v3');
  }
  const {home,cache,userConfig,globalConfig}=await prepareBuildEnvironment(workRoot),registry=registryURL(),env={...sanitizedBuildEnv(workRoot),HOME:home,npm_config_cache:cache};
  const invocation=managerInvocation(manager,'install');if(manager.name==='npm')invocation.args.push('--userconfig='+userConfig,'--globalconfig='+globalConfig,'--registry='+registry.href);if(manager.name==='yarn'&&manager.flavor==='classic')invocation.args.push('--registry',registry.href);if(manager.name==='bun')invocation.args.push('--registry',registry.href);
  await execute(invocation.file,invocation.args,{cwd:projectRoot,timeout:COMMAND_TIMEOUT_MS,maxBuffer:4*1024*1024,env});
- console.log('Package manager:',manager.name,manager.version);return manager;
+ console.log('Package manager:',manager.name,manager.version,manager.frozen?'(frozen)':'(no lockfile)');return manager;
 }
 
 async function prepareBuildEnvironment(workRoot){

@@ -14,7 +14,7 @@ description: 使用 Wrangler、浏览器或 krun CLI 发布本地静态站点和
 ## 准备上传内容
 
 - **静态产物**可以是已经构建好的 `dist/`、`out/` 或 `public/`。目录根部应有 `index.html`，并包含页面引用的 CSS、JavaScript 和图片。Vite 等项目先在本地执行构建，再上传产物目录。
-- **Worker 项目**的根目录需要有 `wrangler.jsonc`、`wrangler.json` 或 `wrangler.toml`。配置可以声明 JS/TS 入口 `main`、静态资产 `assets`，或两者。项目有依赖时一并上传 `package.json` 和 npm、pnpm、Yarn 或 Bun 锁文件。环境变量、Secret 和资源绑定在目标 krun 环境设置。[Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html)
+- **Worker 项目**的根目录需要有 `wrangler.jsonc`、`wrangler.json` 或 `wrangler.toml`。配置可以声明 JS/TS 入口 `main`、静态资产 `assets`，或两者。项目有依赖时一并上传 `package.json`，并建议附上唯一的 npm、pnpm、Yarn 或 Bun 锁文件以保证锁定安装（未提供锁文件时会回退到非锁定安装）。环境变量、Secret 和资源绑定在目标 krun 环境设置。[Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html)
 
 krun 优先检查 Wrangler 配置，其次识别静态产物。ZIP 可以直接包含项目文件，也可以包一层目录。若提示存在多个项目，填写相对于上传目录或 ZIP 根部的项目目录，例如 `repo/apps/site`。
 
