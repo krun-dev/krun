@@ -52,3 +52,23 @@ func (s *Server) cfBucketCreate(st *domain.State, p authorization.Principal, r *
 	out, err := s.Application(r).BucketCreate(st, p, accountID(r), input.Name)
 	return map[string]any{"name": out.Name, "creation_date": out.Created, "location": "auto", "storage_class": "Standard"}, 200, err
 }
+
+func (s *Server) cfBucketDelete(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	if jurisdiction := r.Header.Get("cf-r2-jurisdiction"); jurisdiction != "" && jurisdiction != "default" {
+		return nil, 0, domain.Problem(422, "UNSUPPORTED_STORAGE_OPTION", "R2 jurisdictions are not supported")
+	}
+	name := r.PathValue("bucket")
+	buckets, err := s.Application(r).BucketList(st, p, accountID(r))
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, bucket := range buckets {
+		if bucket.Name == name && bucket.Enabled {
+			if _, err := s.Application(r).BucketSetEnabled(st, p, accountID(r), bucket.ID, false, bucket.Revision); err != nil {
+				return nil, 0, err
+			}
+			return map[string]any{}, 200, nil
+		}
+	}
+	return nil, 0, domain.Problem(404, "STORAGE_BUCKET_NOT_FOUND", "R2 bucket not found")
+}

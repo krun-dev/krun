@@ -97,7 +97,9 @@ assert.ok(conditional.version);
 const options = { prefix: "folder/", delimiter: "/", include: ["customMetadata"] };
 const flatList = await prepareStorageRequest(grant, "list", "", { delimiter: "" });
 assert.equal(new URL(flatList.url).searchParams.has("delimiter"), false);
-await assert.rejects(prepareStorageRequest(grant, "list", "", { delimiter: ":" }), TypeError);
+const colonList = await prepareStorageRequest(grant, "list", "", { delimiter: ":" });
+assert.equal(new URL(colonList.url).searchParams.get("delimiter"), ":");
+await assert.rejects(prepareStorageRequest(grant, "list", "", { delimiter: "a\nb" }), TypeError);
 const cursor = await createCursor(grant, "opaque+/=upstream-token", options);
 const page = await prepareStorageRequest(grant, "list", "", { ...options, cursor });
 const pageURL = new URL(page.url);
@@ -145,11 +147,27 @@ assert.equal(object.bodyUsed, true);
 const outputHeaders = new Headers();
 object.writeHttpMetadata(outputHeaders);
 assert.equal(outputHeaders.get("expires"), expiry.toUTCString());
-for (const missing of ["last-modified", "content-length", "x-amz-meta-krun-v1"]) {
+for (const missing of ["last-modified", "content-length"]) {
   const invalid = new Headers(headers);
   invalid.delete(missing);
   assert.throws(() => objectMetadata("bad", new Response(null, { headers: invalid })), /metadata/);
 }
+// Native S3 object without x-amz-meta-krun-v1 falls back gracefully.
+const nativeHeaders = new Headers({
+  "content-length": "5",
+  "last-modified": "Wed, 04 Nov 2026 01:00:00 GMT",
+  etag: '"native-etag"',
+  "content-type": "application/json",
+  "x-amz-meta-author": "alice",
+});
+const nativeObj = objectMetadata("native.json", new Response("hello", { headers: nativeHeaders }), true);
+assert.equal(nativeObj.version, "native-etag");
+assert.equal(nativeObj.httpMetadata.contentType, "application/json");
+assert.deepEqual(nativeObj.customMetadata, { author: "alice" });
+// Malformed krun envelope still fails.
+const badEnvelope = new Headers(headers);
+badEnvelope.set("x-amz-meta-krun-v1", "not-valid-base64!!!");
+assert.throws(() => objectMetadata("bad-env", new Response(null, { headers: badEnvelope })), /metadata/);
 assert.throws(
   () => encodeMetadata("version", { customMetadata: { huge: "x".repeat(4096) } }),
   TypeError,

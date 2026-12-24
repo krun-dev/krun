@@ -6,6 +6,7 @@ type HyperdriveConfig struct {
 	ID           string    `json:"id"`
 	Organization string    `json:"-"`
 	Name         string    `json:"name"`
+	Scheme       string    `json:"scheme,omitempty"`
 	Host         string    `json:"host"`
 	Port         int       `json:"port"`
 	Database     string    `json:"database"`

@@ -29,6 +29,7 @@ import (
 	"github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/configfile"
+	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/localize"
 	"github.com/krun-dev/krun/internal/runtimeconfig"
 	"github.com/krun-dev/krun/internal/securetoken"
@@ -178,8 +179,11 @@ func (s *Server) initCloudflare() {
 		OrgTarget:      s.resourceContainer,
 		ResourceTarget: s.resourceTarget,
 		CheckRateLimit: s.checkRateLimit,
-		JSON:           s.json,
-		WriteError:     s.writeError,
+		InvalidateAccess: func(workerID, env string) {
+			s.runtimeResources().Invalidate(domain.ResourceRef{Kind: "access_policy", ID: workerID + "/" + env})
+		},
+		JSON:       s.json,
+		WriteError: s.writeError,
 	}
 }
 

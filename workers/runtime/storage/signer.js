@@ -118,8 +118,13 @@ function rangeHeader(range) {
 function listingOptions(options) {
   record(options, ["prefix", "delimiter", "cursor", "limit", "include", "startAfter"]);
   logicalKey(options.prefix ?? "", true);
-  if (options.delimiter !== undefined && options.delimiter !== "" && options.delimiter !== "/") {
-    throw new TypeError("Only slash delimiters are supported");
+  if (
+    options.delimiter !== undefined &&
+    (typeof options.delimiter !== "string" ||
+      encoder.encode(options.delimiter).length > 1024 ||
+      /[\u0000-\u001f\u007f]/.test(options.delimiter))
+  ) {
+    throw new TypeError("Invalid list delimiter");
   }
   if (options.startAfter !== undefined) {
     logicalKey(options.startAfter, true);

@@ -58,9 +58,13 @@ func (s *Service) SaveHyperdrive(ctx context.Context, org, actor, id string, inp
 		if err != nil {
 			return item.HyperdriveConfig, err
 		}
+		if item.Scheme == "" {
+			item.Scheme = "postgresql"
+		}
 	} else {
 		item.ID = strings.ReplaceAll(securetoken.UUID(), "-", "")
 		item.Organization = org
+		item.Scheme = "postgresql"
 		item.Revision = 1
 		item.Created = time.Now().UTC()
 	}
@@ -71,18 +75,39 @@ func (s *Service) SaveHyperdrive(ctx context.Context, org, actor, id string, inp
 		return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_INVALID", "Hyperdrive name must contain 1–100 bytes")
 	}
 	if origin := input.Origin; origin != nil {
-		if origin.Scheme != "" && origin.Scheme != "postgresql" && origin.Scheme != "postgres" {
-			return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_UNSUPPORTED", "Only PostgreSQL is supported")
+		if origin.Scheme != "" {
+			switch strings.ToLower(origin.Scheme) {
+			case "postgresql", "postgres":
+				item.Scheme = "postgresql"
+			case "mysql":
+				item.Scheme = "mysql"
+			default:
+				return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_UNSUPPORTED", "Only PostgreSQL and MySQL are supported")
+			}
 		}
 		host := strings.ToLower(strings.TrimSuffix(origin.Host, "."))
 		if id == "" {
 			item.Host, item.Port, item.Database, item.User = host, origin.Port, origin.Database, origin.User
 			if item.Port == 0 {
-				item.Port = 5432
+				if item.Scheme == "mysql" {
+					item.Port = 3306
+				} else {
+					item.Port = 5432
+				}
 			}
-		} else if (host != "" && host != item.Host) || (origin.Port != 0 && origin.Port != item.Port) ||
-			(origin.Database != "" && origin.Database != item.Database) || (origin.User != "" && origin.User != item.User) {
-			return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_ORIGIN_IMMUTABLE", "Create a new configuration to change the origin")
+		} else {
+			if host != "" {
+				item.Host = host
+			}
+			if origin.Port != 0 {
+				item.Port = origin.Port
+			}
+			if origin.Database != "" {
+				item.Database = origin.Database
+			}
+			if origin.User != "" {
+				item.User = origin.User
+			}
 		}
 		if origin.Password != nil {
 			if !hyperdriveOriginValue(*origin.Password, 4096) {
@@ -95,14 +120,14 @@ func (s *Service) SaveHyperdrive(ctx context.Context, org, actor, id string, inp
 			}
 		}
 	}
-	if id != "" {
-		return item.HyperdriveConfig, s.Store.UpdateHyperdrive(ctx, item)
-	}
 	_, ipErr := netip.ParseAddr(item.Host)
 	if ipErr == nil || len(item.Host) > 253 || !hyperdriveOriginHost.MatchString(item.Host) ||
 		item.Port < 1 || item.Port > 65535 || !hyperdriveOriginValue(item.Database, 63) ||
-		!hyperdriveOriginValue(item.User, 63) || item.Secret.Version.ID == "" {
-		return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_INVALID", "A PostgreSQL hostname, port, database, username and password are required")
+		!hyperdriveOriginValue(item.User, 63) || (id == "" && item.Secret.Version.ID == "") {
+		return item.HyperdriveConfig, domain.Invalid("HYPERDRIVE_INVALID", "A database hostname, port, database, username and password are required")
+	}
+	if id != "" {
+		return item.HyperdriveConfig, s.Store.UpdateHyperdrive(ctx, item)
 	}
 	return item.HyperdriveConfig, s.Store.CreateHyperdrive(ctx, item)
 }
@@ -124,13 +149,21 @@ func (s *Service) HyperdriveConnectionStrings(ctx context.Context, versionID, po
 		if err != nil {
 			return nil, err
 		}
+		scheme := origin.Scheme
+		if scheme == "" {
+			scheme = "postgresql"
+		}
+		rawQuery := ""
+		if scheme == "postgresql" {
+			rawQuery = "sslmode=verify-full"
+		}
 		dsn := url.URL{
-			Scheme:   "postgresql",
+			Scheme:   scheme,
 			User:     url.UserPassword(origin.User, password),
 			Host:     net.JoinHostPort(origin.Host, strconv.Itoa(origin.Port)),
 			Path:     "/" + origin.Database,
 			RawPath:  "/" + url.PathEscape(origin.Database),
-			RawQuery: "sslmode=verify-full",
+			RawQuery: rawQuery,
 		}
 		result[binding] = dsn.String()
 	}

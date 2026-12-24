@@ -76,11 +76,90 @@ func TestTailFilters(t *testing.T) {
 	if matchesTailFilters(filters, wrongQuery) {
 		t.Fatalf("expected non-matching query to be filtered out")
 	}
-	if _, err := parseTailFilters([]json.RawMessage{json.RawMessage(`{"client_ip":["1.2.3.4"]}`)}); err == nil {
-		t.Fatalf("expected unsupported client_ip filter to fail")
+	headerAndIP, err := parseTailFilters([]json.RawMessage{
+		json.RawMessage(`{"header":{"key":"X-Debug","query":"1"}}`),
+		json.RawMessage(`{"client_ip":["1.2.3.4"]}`),
+	})
+	if err != nil {
+		t.Fatalf("parse header/client_ip filters: %v", err)
+	}
+	matchHeaderIP := matchEntry
+	matchHeaderIP.Headers = map[string]string{"x-debug": "1"}
+	matchHeaderIP.ClientIP = "1.2.3.4"
+	if !matchesTailFilters(headerAndIP, matchHeaderIP) {
+		t.Fatalf("expected matching header and client_ip entry")
+	}
+	wrongHeader := matchHeaderIP
+	wrongHeader.Headers = map[string]string{"x-debug": "0"}
+	if matchesTailFilters(headerAndIP, wrongHeader) {
+		t.Fatalf("expected non-matching header to be filtered out")
+	}
+	wrongIP := matchHeaderIP
+	wrongIP.ClientIP = "5.6.7.8"
+	if matchesTailFilters(headerAndIP, wrongIP) {
+		t.Fatalf("expected non-matching client_ip to be filtered out")
+	}
+	if _, err := parseTailFilters([]json.RawMessage{json.RawMessage(`{"unknown_filter":["x"]}`)}); err == nil {
+		t.Fatalf("expected unknown filter to fail")
 	}
 	if _, err := parseTailFilters([]json.RawMessage{json.RawMessage(`{"sampling_rate":1.5}`)}); err == nil {
 		t.Fatalf("expected out-of-range sampling_rate to fail")
+	}
+
+	excEvent := tailLogEvent("demo", workerlog.TailEntry{
+		Entry:   workerlog.Entry{Message: "TypeError: boom", Stack: "at fetch (index.js:1)"},
+		Outcome: "exception",
+	})
+	exceptions := excEvent["exceptions"].([]any)
+	if len(exceptions) != 1 || exceptions[0].(map[string]any)["name"] != "TypeError" {
+		t.Fatalf("expected exception entry, got %#v", excEvent)
+	}
+	if len(excEvent["logs"].([]any)) != 0 {
+		t.Fatalf("expected empty logs for exception entry, got %#v", excEvent["logs"])
+	}
+}
+
+func TestHyperdriveMySQLView(t *testing.T) {
+	view := cfHyperdriveConfig(domain.HyperdriveConfig{
+		ID: "hd1", Name: "mysql-db", Scheme: "mysql", Host: "db.example.com", Port: 3306, Database: "app", User: "root",
+	})
+	origin := view["origin"].(map[string]any)
+	if origin["scheme"] != "mysql" || origin["port"] != 3306 {
+		t.Fatalf("unexpected hyperdrive view: %#v", view)
+	}
+}
+
+func TestAccessAppMapping(t *testing.T) {
+	rules, everyone, err := fromCFAccessRules([]cfAccessRuleEntry{
+		{Email: &struct {
+			Email string `json:"email"`
+		}{Email: "alice@example.com"}},
+		{EmailDomain: &struct {
+			Domain string `json:"domain"`
+		}{Domain: "example.com"}},
+		{Group: &struct {
+			ID string `json:"id"`
+		}{ID: "eng"}},
+	}, "oidc")
+	if err != nil || everyone || len(rules) != 3 {
+		t.Fatalf("fromCFAccessRules: %#v %v %v", rules, everyone, err)
+	}
+	view := cfAccessAppView(
+		domain.Resource{ID: "wrk_1", Locator: "demo"},
+		domain.AccessPolicy{
+			Aud: "aud-123",
+			AccessSettings: domain.AccessSettings{
+				Mode:            "restricted",
+				Providers:       []string{"oidc"},
+				SessionDuration: "24h",
+				Allow:           rules,
+				BypassPaths:     []string{"/healthz"},
+			},
+		},
+		[]string{"demo.example.com"},
+	)
+	if view["id"] != "aud-123" || view["domain"] != "demo.example.com" {
+		t.Fatalf("unexpected access app view: %#v", view)
 	}
 }
 

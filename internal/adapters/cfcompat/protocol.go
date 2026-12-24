@@ -190,7 +190,7 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 		}
 		r.SetPathValue("resource", id)
 	}
-	if name == "" && (strings.HasSuffix(r.URL.Path, "/workers/scripts") || strings.HasSuffix(r.URL.Path, "/workers/workers")) {
+	if name == "" && (strings.HasSuffix(r.URL.Path, "/workers/scripts") || strings.HasSuffix(r.URL.Path, "/workers/workers") || strings.Contains(r.URL.Path, "/access/apps")) {
 		scripts, err := s.Store.WorkerScripts(r.Context(), org, r.PathValue("workspace"))
 		if err != nil {
 			return r, err
@@ -327,7 +327,15 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("GET "+base+"/r2/buckets", s.cfProtected(s.cfBucketList), false)
 	add("POST "+base+"/r2/buckets", s.cfProtected(s.cfBucketCreate), false)
 	add("GET "+base+"/r2/buckets/{bucket}", s.cfProtected(s.cfBucketList), false)
+	add("DELETE "+base+"/r2/buckets/{bucket}", s.cfProtected(s.cfBucketDelete), false)
 	add("GET "+base+"/r2/buckets/{bucket}/objects", s.cfProtected(objects), false)
+	accessApps := base + "/access/apps"
+	for _, method := range []string{"GET", "POST"} {
+		add(method+" "+accessApps, s.cfProtected(s.cfAccessApps), false)
+	}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		add(method+" "+accessApps+"/{app_id}", s.cfProtected(s.cfAccessApps), false)
+	}
 	zones := Prefix + "/zones"
 	add("GET "+zones, s.cfProtected(s.cfHostnameZones), true)
 	add("GET "+zones+"/{zone}", s.cfProtected(s.cfGetHostnameZone), true)

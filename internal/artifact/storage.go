@@ -19,25 +19,25 @@ import (
 // Artifact modules may total 8 MiB. Incompressible payload plus manifest and
 // tar/gzip framing is slightly larger, so the compressed envelope needs its
 // own headroom while the expanded module limit remains exact below.
-const WorkerArchiveMax = 9 << 20
+const WorkerArchiveMax = 32 << 20
 
-const WorkerArchiveAssetsMax = 32 << 20
+const WorkerArchiveAssetsMax = 128 << 20
 
-const WorkerModuleMax = 2 << 20
+const WorkerModuleMax = 10 << 20
 
-const WorkerModulesTotalMax = 8 << 20
+const WorkerModulesTotalMax = 20 << 20
 
-const WorkerModulesMax = 512
+const WorkerModulesMax = 1024
 
-// The maximum declared 512 modules + 500 assets with portable nested paths
-// can exceed 256 KiB even though all payload limits remain bounded.
-const WorkerManifestMax = 1 << 20
+// The maximum declared 1024 modules + 5000 assets with portable nested paths
+// requires extra manifest headroom while all payload limits remain bounded.
+const WorkerManifestMax = 4 << 20
 
-const WorkerAssetMax = 5 << 20
+const WorkerAssetMax = 25 << 20
 
-const WorkerAssetsTotalMax = 20 << 20
+const WorkerAssetsTotalMax = 100 << 20
 
-const WorkerAssetsFilesMax = 500
+const WorkerAssetsFilesMax = 5000
 
 const WorkerSourceMax = 32 << 20
 
