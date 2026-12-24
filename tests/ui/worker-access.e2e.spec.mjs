@@ -79,7 +79,10 @@ test("Access manages visitor rules, service tokens and sessions on the selected 
   await panel.getByText("开发者集成", { exact: true }).click();
   await panel.getByRole("combobox", { name: "身份传递方式" }).selectOption("signed_jwt");
   await panel.getByRole("checkbox", { name: "groups" }).check();
+  const notice = panel.getByText(/旧个人凭据将失效.*krun access token/);
+  await expect(notice).toBeVisible();
   await save.click();
+  await expect(notice).not.toBeVisible();
   await expect(save).toBeDisabled();
   await expect.poll(async () => (await api(path)).policy_version).toBe(2);
   const stored = await api(path);

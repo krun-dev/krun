@@ -32,6 +32,8 @@ krun 对象存储提供 Cloudflare R2 binding 的常用 API 子集，供 Workers
 | `resumeMultipartUpload(key, uploadId)` | 同步恢复分片上传，返回上传对象 |
 | 上传对象的 `uploadPart()`、`complete()`、`abort()` | 上传分片、完成或取消上传；`complete()` 的分片清单须按编号升序 |
 
+批量删除超过 1000 个 key 时，绑定会在发出任何删除请求前抛出 `TypeError: At most 1000 keys may be deleted`。接收外部参数的 Worker 应先校验数组长度，超限返回 HTTP 400，避免把参数错误当成内部错误。确实需要删除更多对象时，每批最多提交 1000 个 key，逐批检查结果。
+
 `get()` 返回的 body 可通过 `body` 流、`arrayBuffer()`、`text()`、`json()` 或 `blob()` 读取；对象支持 `writeHttpMetadata(headers)`。读取前应判断对象是否存在，以及条件请求是否返回 body。
 
 ```js

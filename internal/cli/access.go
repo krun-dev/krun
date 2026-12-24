@@ -22,7 +22,7 @@ const accessHelp = `Usage: krun access COMMAND [options]
 
 Environment administration: [--org ID] [--workspace ID] --worker ID --env NAME
   get                                      Show the current access policy
-  set --file PATH                          Apply a JSON/YAML policy with policy_version
+  set --file PATH                          Apply a policy with policy_version and invalidate existing personal tokens
   revoke [--reauthenticate]                Refresh or reauthenticate visitors
   service-tokens list                      Show service tokens without secrets
   service-tokens create --name NAME --ttl 24h   Print the secret once
@@ -102,7 +102,11 @@ func (c *Client) access(ctx context.Context, args []string, endpoint string) err
 		} {
 			delete(policy, key)
 		}
-		return c.call(ctx, "PUT", path, policy)
+		if err := c.call(ctx, "PUT", path, policy); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.Err, "Policy saved. Previous personal tokens for this environment expire when the policy takes effect. Run krun access token again for protected hosts.")
+		return nil
 	case "revoke":
 		mode := "revoke"
 		if reauth {

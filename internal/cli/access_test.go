@@ -63,11 +63,14 @@ func TestAccessManagement(t *testing.T) {
 				fmt.Fprint(w, `{"mode":"restricted","service_tokens":[{"client_id":"svc-test"}]}`)
 			}))
 			defer srv.Close()
-			var out bytes.Buffer
+			var out, notices bytes.Buffer
 			args := append([]string{"access"}, strings.Fields(tc.command)...)
 			args = append(args, "--env", "production", "--worker", "org-a/workspaces/ws-a/workers/reports", "--endpoint", srv.URL, "--profile", filepath.Join(t.TempDir(), "cli.yaml"))
-			if err := Run(t.Context(), args, strings.NewReader(""), &out, io.Discard); err != nil {
+			if err := Run(t.Context(), args, strings.NewReader(""), &out, &notices); err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(notices.String(), "krun access token") != (tc.method == "PUT") {
+				t.Fatalf("unexpected credential notice: %s", notices.String())
 			}
 			if !json.Valid(out.Bytes()) || strings.Contains(out.String(), token) {
 				t.Error("invalid or sensitive output")

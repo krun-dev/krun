@@ -28,6 +28,8 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 
 [![① 访问控制入口，② 访问模式，③ 允许规则，④ 排除规则，⑤ 保存策略，⑥ 服务令牌](/docs/screenshots/workers-access/policy.png)](/docs/screenshots/workers-access/policy.png)
 
+**保存策略会使旧个人凭据失效。** 控制台保存和 `krun access set` 都会递增策略版本。新策略生效后，浏览器需重新取得该环境的会话，已有中心登录通常可复用。CLI 用户需重新执行 `krun access token`。即使改回原来的策略，旧凭据也不会恢复。保存策略不会撤销服务令牌。
+
 **刷新访问凭据** 会让访客重新检查权限，已有的中心登录仍可复用。**强制重新认证** 会要求该环境的访客回身份源重新登录。两项操作都仅针对当前环境。
 
 ## 只放行某些路径
@@ -66,7 +68,7 @@ export default {
 原生 HTML 页面可以直接请求同源的 `GET /cdn-cgi/access/get-identity`，无需自建登录接口或数据库。选择「登录可访问」和「身份请求头」，按需勾选字段。只配置「仅门禁」时，身份接口返回 403。
 
 - 个人会话始终提供 `sub`。可选的 `identity_fields` 只有 `user_id`、`email`、`groups`。添加 `name` 会返回 HTTP 422 `ACCESS_POLICY_INVALID`（`Invalid identity fields`）。
-- 账号取决于身份源映射，邮箱须经过验证。组的含义由平台映射决定。页面应能处理缺失字段，避免把组名直接当作部门。
+- 账号取决于身份源映射。即使勾选了邮箱，身份源返回 `email_verified=false` 时，身份接口和身份请求头也会省略邮箱。可优先显示 `user_id`，缺失时显示 `sub`。组的含义由平台映射决定。页面应能处理缺失字段，避免把组名直接当作部门。
 - 在[静态页面](/docs/guides/examples-static-site.html)的 `index.html` 中加入 `<p id="account"></p><script src="/account.js" defer></script>`，把下面的内容保存为同目录的 `account.js`。每次显示页面时读取当前会话，离开页面时清空资料。
 
 ```js
@@ -255,6 +257,7 @@ curl -sS -o /dev/null -w '身份 %{http_code}\n' "$APP_ORIGIN/cdn-cgi/access/get
 | HTTP 409 `ACCESS_SHARED_HOST` | 同一主机有其他来源或没有启用根路径前缀。先在「路由与域名」分配独立主机并启用前缀 `/`。 |
 | HTTP 409 `ACCESS_TOKEN_LIMIT` | 已有 100 个有效服务令牌。先撤销不用的令牌再创建。 |
 | HTTP 422 `ACCESS_POLICY_INVALID` | 核对开放的规则类型、身份源、规则总数和路径格式。 |
-| 业务域 HTTP 401 或 403 | 401 时重新获取该主机的个人凭据或核对服务令牌是否有效。403 时核对身份源、允许与排除规则。 |
+| 受保护业务域 HTTP 401 | 个人凭据缺失、过期或早于当前策略版本。按上文重新执行 `krun access token --url "$APP_ORIGIN"`。机器调用请核对服务令牌。 |
+| 登录后 HTTP 403 | 当前身份不满足策略。检查身份源、允许与排除规则。若仅身份接口返回 403，检查身份传递方式和凭据类型。 |
 
 策略保存后，用浏览器隐私窗口访问每个受保护域名，确认出现登录流程。再用获准账号和被排除账号分别访问，前者应进入业务，后者应看到 403。验证服务令牌时，用同一组凭据请求同一条受保护路径，撤销前应能访问，撤销后应返回 401。自动化工具可读取[本页 Markdown](/docs/guides/workers-access.md.txt)。

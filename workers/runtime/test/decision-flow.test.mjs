@@ -361,6 +361,20 @@ await check("non-navigation miss goes to the worker", async () => {
   assert.equal(r.status, 200);
   assert.equal((await r.json()).worker, true);
 });
+await check("SPA navigation and API priority with a 404 fallback handler", async () => {
+  const runtime = await freshEntry();
+  const site = makeEnv({ ...config, run_worker_first: ["/api/*"] }, fileList, version.id, {
+    workerResponse: () => new Response("Not Found", { status: 404 }),
+  });
+  const serving = new runtime.Private(site, {});
+  const navigation = { "sec-fetch-mode": "navigate" };
+  const response = await call(serving, "/some/spa/route", navigation);
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /<title>root<\/title>/);
+  assert.equal((await call(serving, "/some/spa/route", { accept: "text/html" })).status, 404);
+  assert.equal((await call(serving, "/api/missing", navigation)).status, 404);
+  assert.deepEqual(site.__workerResponses, ["/some/spa/route", "/api/missing"]);
+});
 await check("asset response carries ETag and 304 on revalidation", async () => {
   const first = await call(handler, "/");
   const etag = first.headers.get("etag");

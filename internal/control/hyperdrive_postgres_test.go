@@ -205,6 +205,25 @@ func TestHyperdriveControlAndRuntimeBindings(t *testing.T) {
 
 	setCurrent := "UPDATE krun_worker_environments SET version_id=$3 WHERE worker_id=$1 AND env_name=$2"
 	execSQL(setCurrent, version.Worker, version.Environment, unbound.ID)
+	// An uploaded version may serve its own URL before receiving production traffic.
+	execSQL("UPDATE krun_worker_versions SET version_url=true WHERE version_id=$1", version.ID)
+	assertUnavailable := func(reason string) {
+		t.Helper()
+		if out := call(path, pool.RuntimeToken, pool.ID); out.Code != http.StatusNotFound {
+			t.Fatalf("%s: unexpected credential status %d", reason, out.Code)
+		}
+	}
+	assertUnavailable("URL not published")
+	execSQL(`INSERT INTO worker_runtime_bindings
+		(host,pool,worker_id,env_name,enabled,public,fixed_version_id,expires_at)
+		VALUES ('rel-hype-fixture.workers.test',$1,$2,$3,true,false,$4,now()+interval '1 hour')`,
+		pool.ID, version.Worker, version.Environment, version.ID)
+	checkDSN("fixture-origin-password")
+	execSQL("UPDATE krun_workers SET preview_urls_disabled=true WHERE worker_id=$1", version.Worker)
+	assertUnavailable("previews disabled with stale route")
+	execSQL("UPDATE krun_workers SET preview_urls_disabled=false WHERE worker_id=$1", version.Worker)
+	execSQL("UPDATE worker_runtime_bindings SET expires_at=now()-interval '1 second' WHERE fixed_version_id=$1", version.ID)
+	assertUnavailable("URL expired")
 	execSQL(`INSERT INTO krun_worker_deployments
 		(deployment_id, org_id, worker_id, env_name, version_id, operation_id, created_at, expires_at, committed_at)
 		VALUES ('hyperdrive-deployment', $1, $2, $3, $4, 'hyperdrive-operation',

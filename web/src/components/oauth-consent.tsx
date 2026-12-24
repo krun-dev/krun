@@ -234,7 +234,7 @@ export function OAuthConsent({
           </div>
         </section>
         <section
-          className="flex flex-col justify-center"
+          className="flex min-w-0 flex-col justify-center"
           aria-label={t("授权确认")}
         >
           {!request ? (

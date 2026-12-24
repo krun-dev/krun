@@ -1444,7 +1444,7 @@ function recordWorkerRequest(version, ctx, manifest) {
       observeCompletion: Boolean(ctx?.exports?.IsolateActivity),
       forwarding: 0,
       inFlight: 0,
-      sourceFailed: false,
+      sourceError: null,
       minute: 0,
       calls: 0,
       lastAccessedAt: now,
@@ -1807,7 +1807,7 @@ function canRetireWorker(entry, now) {
   }
   return (
     entry.observeCompletion &&
-    (entry.retirementAllowed || entry.sourceFailed) &&
+    entry.retirementAllowed &&
     entry.forwarding === 0 &&
     entry.inFlight === 0 &&
     now - entry.lastAccessedAt >= RETIRE_IDLE_MS &&
@@ -1920,11 +1920,6 @@ async function retireIdleWorkers(env, ctx, startedAt) {
       servingWorkers.delete(entry.version);
     }
     entry.assetManifest = null;
-    if (entry.sourceFailed) {
-      // The Loader rejected before it received code for this key.
-      loadedWorkers.delete(entry.key);
-      continue;
-    }
     if (entry.retirementPending) {
       console.warn("krun isolate retirement unconfirmed", entry.version, entry.retirementError);
     }
@@ -1972,7 +1967,12 @@ function trackWorkerSource(env, ctx, entry, prepare, loadErrorRef) {
     } catch (error) {
       if (entry) {
         observeDuration(bundleLoadDuration.error, (performance.now() - startedAt) / 1000);
-        entry.sourceFailed = true;
+        // workerd caches a rejected source promise by loader key. No isolate was
+        // created, so a later request or preparation probe can safely retry.
+        if (servingWorkers.get(entry.version) === entry) {
+          servingWorkers.delete(entry.version);
+        }
+        loadedWorkers.delete(entry.key);
         entry.sourceError = error;
         entry.assetManifest = null;
       }
@@ -2015,10 +2015,6 @@ async function prepareWorkerSource(env, ctx, entry, prepare) {
   });
   if (!reservation.ok) {
     entry.coldCapacityDenied = true;
-    if (servingWorkers.get(entry.version) === entry) {
-      servingWorkers.delete(entry.version);
-    }
-    loadedWorkers.delete(entry.key);
     throw new Error("workerd cold load capacity unavailable");
   }
   headers.set("x-krun-cold-permit", await reservation.text());
@@ -2813,7 +2809,7 @@ async function serveWorkerRequest(
         capacityError.errorContext = versionContext;
         throw capacityError;
       }
-      if (entry.sourceFailed && entry.sourceError) {
+      if (entry.sourceError) {
         throw classifyRuntimeError(entry.sourceError, "bundle_load", versionContext);
       }
       throw classifyRuntimeError(error, "worker_fetch", versionContext);
@@ -2821,7 +2817,7 @@ async function serveWorkerRequest(
       recordRequestMetrics(d, statusClass, startedAt);
       request.signal.removeEventListener("abort", finish);
       finish();
-      if (stub) {
+      if (stub && !entry.sourceError) {
         inspectWorkerRetirement(ctx, stub, entry);
       }
     }

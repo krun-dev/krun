@@ -160,14 +160,21 @@ const nativeHeaders = new Headers({
   "content-type": "application/json",
   "x-amz-meta-author": "alice",
 });
-const nativeObj = objectMetadata("native.json", new Response("hello", { headers: nativeHeaders }), true);
+const nativeObj = objectMetadata(
+  "native.json",
+  new Response("hello", { headers: nativeHeaders }),
+  true,
+);
 assert.equal(nativeObj.version, "native-etag");
 assert.equal(nativeObj.httpMetadata.contentType, "application/json");
 assert.deepEqual(nativeObj.customMetadata, { author: "alice" });
 // Malformed krun envelope still fails.
 const badEnvelope = new Headers(headers);
 badEnvelope.set("x-amz-meta-krun-v1", "not-valid-base64!!!");
-assert.throws(() => objectMetadata("bad-env", new Response(null, { headers: badEnvelope })), /metadata/);
+assert.throws(
+  () => objectMetadata("bad-env", new Response(null, { headers: badEnvelope })),
+  /metadata/,
+);
 assert.throws(
   () => encodeMetadata("version", { customMetadata: { huge: "x".repeat(4096) } }),
   TypeError,
@@ -238,6 +245,25 @@ const forbidden = createR2Bucket(
   { fetch: () => new Response("AccessDenied", { status: 403 }) },
 );
 await assert.rejects(forbidden.get("key"), /403/);
+
+let deletes = 0;
+const bulk = createR2Bucket(
+  { sign: (operation, key) => prepareStorageRequest(grant, operation, key) },
+  {
+    fetch: () => {
+      deletes++;
+      return new Response(null, { status: 204 });
+    },
+  },
+);
+const keys = Array.from({ length: 1001 }, (_, i) => "key-" + i);
+await assert.rejects(bulk.delete(keys), {
+  name: "TypeError",
+  message: "At most 1000 keys may be deleted",
+});
+assert.equal(deletes, 0);
+await bulk.delete(keys.slice(1));
+assert.equal(deletes, 1000);
 
 let storedEnvelopeHeaders = null;
 const checksumBucket = createR2Bucket(

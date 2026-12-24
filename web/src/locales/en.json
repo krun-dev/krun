@@ -1322,7 +1322,7 @@
   "优先于允许规则。满足任意一条的访客都将被拒绝。": "Exclusions take priority. Visitors who match any rule here are denied.",
   "会话有效期": "Session duration",
   "你只能查看此环境的访问控制配置。": "You have read-only access to this policy.",
-  "保存或重新加载策略后，才能管理会话和服务令牌。": "Save or reload the policy before managing sessions or service tokens.",
+  "保存后，本环境的旧个人凭据将失效。请重新运行 krun access token。服务令牌不受影响。": "Saving invalidates existing personal credentials for this environment. Run krun access token again. Service tokens are unaffected.",
   "保存访问策略": "Save access policy",
   "允许任何访客访问": "Anyone can visit",
   "允许规则": "Allow rules",

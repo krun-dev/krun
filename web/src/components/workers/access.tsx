@@ -478,7 +478,9 @@ export function AccessPanel({ path, environment, notify }: Props) {
           {dirty && (
             <p className="text-xs text-muted-foreground">
               {accessDraftValid(view, draft)
-                ? t("保存或重新加载策略后，才能管理会话和服务令牌。")
+                ? t(
+                    "保存后，本环境的旧个人凭据将失效。请重新运行 krun access token。服务令牌不受影响。",
+                  )
                 : t("保存前请检查身份源与访客规则。")}
             </p>
           )}

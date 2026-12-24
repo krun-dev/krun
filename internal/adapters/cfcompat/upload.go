@@ -115,8 +115,8 @@ func ReadUpload(r *http.Request) (UploadMetadata, []workerartifact.UploadedModul
 func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, error) {
 	in := workerapp.BindingsInput{Variables: map[string]any{}, Secrets: map[string]*string{}, ReplaceVariables: !preview, KeepSecrets: preview}
 	if !preview {
-		service := map[string]domain.WorkerServiceBinding{}
-		in.ServiceBindings = &service
+		// A workspace key can publish but cannot grant worker.invoke. Leave
+		// services untouched unless the upload actually declares a service.
 		values := map[string]string{}
 		in.R2Buckets = &values
 		hyperdrive := map[string]string{}

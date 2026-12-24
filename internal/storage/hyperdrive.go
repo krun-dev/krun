@@ -147,7 +147,7 @@ WHERE v.version_id=$1 AND (
 		p.role='primary' AND p.state='active' AND EXISTS (
 			SELECT 1 FROM krun_worker_environments e
 			WHERE e.worker_id=v.worker_id AND e.env_name=v.env_name AND e.enabled
-			AND (v.version_id IN (e.version_id,e.candidate_version_id) OR EXISTS (
+			AND (v.version_id IN (e.version_id,e.candidate_version_id) OR `+liveVersionURL+` OR EXISTS (
 				SELECT 1 FROM krun_worker_deployments d
 				WHERE v.version_id IN (d.version_id,d.candidate_version_id) AND d.worker_id=v.worker_id
 				AND d.org_id=v.org_id AND d.env_name=v.env_name

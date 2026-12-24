@@ -134,7 +134,12 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
   }
   const size = Number(sizeText);
   const httpEtag = response.headers.get("etag");
-  if (!httpEtag || !Number.isFinite(uploaded.valueOf()) || !Number.isSafeInteger(size) || size < 0) {
+  if (
+    !httpEtag ||
+    !Number.isFinite(uploaded.valueOf()) ||
+    !Number.isSafeInteger(size) ||
+    size < 0
+  ) {
     throw new Error("Invalid object metadata");
   }
   const encoded = response.headers.get("x-amz-meta-krun-v1");
@@ -172,9 +177,7 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
       throw new Error("Object does not contain valid R2 metadata");
     }
     try {
-      stored = JSON.parse(
-        decoder.decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))),
-      );
+      stored = JSON.parse(decoder.decode(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))));
     } catch {
       throw new Error("Object does not contain valid R2 metadata");
     }
@@ -256,6 +259,9 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
       });
     const upstream = source.getReader();
     const stream = new ReadableStream({
+      // Preserve the length when a GET body is streamed into another PUT.
+      // For a range the wire length differs from the full object size.
+      expectedLength: object.range?.length ?? size,
       async pull(controller) {
         try {
           const result = await upstream.read();

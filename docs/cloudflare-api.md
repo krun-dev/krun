@@ -153,6 +153,7 @@ Version 固定代码、普通变量和 Secret 引用；只上传不会改变生�
 当前已部署代码生成并部署新版本；存在更新但未部署的 Version 时返回 `10215`。首次
 `wrangler secret put` 沿用 Wrangler 创建占位 Worker 后再写 Secret 的流程。
 Previews Base 只在创建 Preview 时复制；不会覆盖已存在 Preview 或生产环境。
+上传后启用的 Version URL 可以在部署前访问版本绑定。Hyperdrive、R2 和服务调用要求版本地址仍启用，且对应运行池有匹配 Worker、环境和版本的有效路由。首次加载依赖失败时，该加载结果会被移除，下一次请求或预热探测重新加载。
 单版本部署的固定地址保留 30 天，删除目标环境或服务后失效。灰度期间使用环境地址。
 
 当前支持 `plain_text`、`json`、`secret_text`、`version_metadata`、`assets`、`hyperdrive`、`r2_bucket` 和 `service`，以及已打包 ESM、CommonJS 依赖、文本、数据、Wasm
@@ -271,6 +272,7 @@ Cloudflare 协议使用 `strategy: "percentage"` 和 `versions` 列表。最多�
 
 Wrangler 配置中的 `services` 绑定跟随同一组织内目标 Worker 的发布。目标使用 Worker
 定位符，调用方版本冻结 binding 配置，调用者通过 `env.BINDING.fetch(request)` 发起 HTTP 请求。
+没有提交任何 `service` 项的上传会保留原有绑定和授权人，提交非空列表默认替换。删除全部绑定需在环境 PATCH 中显式传入 `service_bindings: {}` 和当前 `expected_revision`，再生成新版本。
 绑定建立时要求来源的 `worker.publish` 和目标的 `worker.invoke`，运行时复核目标调用权限。
 
 ```json
@@ -316,7 +318,7 @@ KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
 
 桶元数据接口为 `/accounts/{account}/r2/buckets` 的 GET/POST 和
 `/accounts/{account}/r2/buckets/{bucket}` 的 GET，均位于本文开头的适配前缀下。
-创建桶需要 `storage.bucket.create`。工作区和组织的读取权限分别为 `workspace.read` 和 `organization.read`。部署 binding 使用
+显式创建桶使用 `application/json` 并需要 `storage.bucket.create`。Wrangler 4.173.1 自动建桶提交的 `text/plain` JSON 不会创建资源，返回 HTTP 422 和兼容码 `10021`，提示核对桶名及预先建桶。工作区和组织的读取权限分别为 `workspace.read` 和 `organization.read`。部署 binding 使用
 既有 `worker.publish` 权限，不要求发布者额外持有对象访问凭据。
 支持范围及现有限制见 [R2 binding](workers-r2.md)。
 

@@ -146,11 +146,26 @@ npx --yes --package=cf@1.1.0 cf workers versions get "${VERSION_ID:?缺少版本
 
 ```sh
 npx wrangler@4.173.1 versions upload
-# 将 VERSION_ID 替换为上传命令输出的版本 ID
-npx wrangler@4.173.1 versions deploy VERSION_ID@100% --yes
 ```
 
-上传版本不会改变当前生产流量；部署命令将流量全部切换到指定版本。
+上传不会切换生产流量。启用版本预览且上传命令输出 `Version Preview URL` 时，先核对固定版本地址。将 `VERSION_ID` 和 `VERSION_URL` 分别设为本次上传的完整版本 ID 和预览地址。以下命令适用于上面的公开示例，预期 HTTP 200 且 `X-Krun-Version` 等于该版本 ID。
+
+```sh
+set -eu
+: "${VERSION_ID:?上传版本 ID}" "${VERSION_URL:?版本预览地址}"
+headers=$(mktemp)
+trap 'rm -f "$headers"' EXIT
+test "$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' "$VERSION_URL")" = 200
+tr -d '\r' < "$headers" | grep -Fix "X-Krun-Version: $VERSION_ID"
+```
+
+版本预览使用该版本的 Hyperdrive、R2 和服务绑定。预览请求会访问实际绑定的资源，验证时优先使用只读接口。预览地址失效、环境停用或目标授权撤销后，不能再依靠这个地址调用资源。遇到 HTTP 503 `PLATFORM_DEPENDENCY_UNAVAILABLE` 时，核对版本绑定和资源状态，依赖恢复后重试原地址。持续失败时记录版本 ID、访问地址和时间供管理员查询运行时日志。
+
+验证通过且确实要切换全部生产流量时执行以下命令。
+
+```sh
+npx wrangler@4.173.1 versions deploy "${VERSION_ID:?上传版本 ID}@100%" --yes
+```
 
 将下面的 `STABLE_VERSION` 和 `CANDIDATE_VERSION` 换成同一 Worker 的两个版本 ID：
 
@@ -204,7 +219,8 @@ Wrangler 的报错来自 krun 的 Cloudflare 兼容接口，错误码与平台�
 | --- | --- | --- |
 | `code 10000 没有访问权限` | 使用了组织账号，或 Key 缺少所需权限 | 核对工作空间 ID、Key、目标 Worker 的 `worker.publish` 权限和环境范围 |
 | `code 10007 资源不存在` | 目标 Worker 尚不存在，或当前身份无权访问该工作空间 | 重新[查询目标工作空间](#核对-api-目标)，核对 `CLOUDFLARE_ACCOUNT_ID` 和 Worker 名称 |
-| `code 10021`（创建 R2 桶等资源） | 兼容接口不会按 `wrangler.jsonc` 自动创建桶等资源 | 先在 krun 创建资源并绑定，再把配置中的 `bucket_name` 指向实际桶名 |
+| HTTP 422 `10021`，提示检查 `bucket_name` | Wrangler 尝试自动创建缺失或停用的 R2 桶 | 在目标工作空间核对桶名和启用状态，必要时[先创建桶](/docs/guides/krun-cli.html#对象存储)，再发布 |
+| HTTP 422 `10021`，`Only an empty Cron Trigger array is supported` 或 `Trigger configuration ... was only partially updated` | KRUN 不支持 Cron。Wrangler 先发布代码，再单独调用 schedules，触发器失败不会回滚已发布的版本 | 先运行 `npx wrangler@4.173.1 deployments status` 核对当前版本和流量，按需回滚。删除 `triggers.crons` 后再进行下次发布 |
 | 应用返回 HTTP 503 `database_not_bound` | 当前版本缺少应用预期的 `DB` 绑定 | 核对 `hyperdrive[].binding` 和 `id`，用 Wrangler 重新发布，确认目标版本接收流量后验证实际读写 |
 | `HYPERDRIVE_NOT_CONFIGURED` | 控制面未配置 Workers 密钥环 | 请平台管理员配置 Workers 密钥环 |
 

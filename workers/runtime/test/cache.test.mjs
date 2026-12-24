@@ -152,7 +152,9 @@ try {
     "query-val",
   );
   assert.equal(
-    await first.default.match(new Request(url + "query?a=1", { headers: { "x-variant": "other" } })),
+    await first.default.match(
+      new Request(url + "query?a=1", { headers: { "x-variant": "other" } }),
+    ),
     undefined,
   );
   assert.equal(

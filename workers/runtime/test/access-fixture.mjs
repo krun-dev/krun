@@ -301,6 +301,7 @@ export function accessFixture(descriptor) {
     console.log("KRUN ACCESS LOGIN, CLI, SERVICE, IDENTITY, BYPASS AND STATIC GATE PASSED");
     // Transition a hot route in place. Each update waits for the exact
     // WebSocket snapshot ACK rather than sleeping for a propagation interval.
+    const originalSession = session;
     const timings = {};
     for (const mode of ["public", "none", "headers", "signed_jwt"]) {
       const old = session;
@@ -336,6 +337,8 @@ export function accessFixture(descriptor) {
       }
     }
     assert.equal(assertions, beforeConcurrent + 2);
+    // Returning to the original mode must not revive its previous credential.
+    assert.equal((await get(app, { "cf-access-token": originalSession })).status, 401);
     console.log("KRUN ACCESS HOT POLICY ACK, REVOCATION AND DELIVERY TRANSITIONS PASSED");
     if (benchmark) console.table(timings);
   }
