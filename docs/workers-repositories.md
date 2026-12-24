@@ -79,14 +79,14 @@ Access Token、Refresh Token 和到期时间保存在控制面的私有凭据表
 2. `POST .../workers/{worker}/builds` 传 `source_type: repository`、`repository_revision`、构建环境及幂等键，要求目标环境 `build.start`。先检查仓库配置修订号，防止构建请求与另一个用户的配置修改串用。入队时复制 Worker 的仓库配置，后续配置修改不影响该构建。
 3. 控制器在数据库事务外通过 Git smart HTTP 将 ref 解析为完整 commit，并先持久化 commit。下载中断后的重试仍使用该 commit。
 4. 对固定 commit 做有界浅克隆，在控制面内生成项目归档并检查目录边界、链接、特殊文件、路径和大小；拒绝 `.env`、`.dev.vars`、`.npmrc` 等本地凭据，并保留 Wrangler 配置、锁文件、框架配置及 Text/Data/Wasm 等二进制构建输入。仓库中任何脚本、hook 都不会在控制面执行。
-5. Kubernetes Job 根据唯一锁文件执行 frozen install，并由固定 Wrangler dry-run 构建已经配置好的 Workers 项目。安装和 custom build 在无上传凭据的 init container 中执行；可信 packer 在单独主容器校验输出、生成 `workerd-bundle-v2` 并上传。Job 不接收 Git 平台凭据或 S3 长期凭据。
+5. Kubernetes Job 在存在单个锁文件时执行 frozen install；若缺少锁文件但存在依赖或 `scripts.build`，则按 `packageManager`（缺省 npm）回退到非锁定安装并记录警告，随后由固定 Wrangler dry-run 构建已经配置好的 Workers 项目。多锁文件或 `packageManager` 冲突在控制面准备阶段直接拒绝。安装和 custom build 在无上传凭据的 init container 中执行；可信 packer 在单独主容器校验输出、生成 `workerd-bundle-v2` 并上传。Job 不接收 Git 平台凭据或 S3 长期凭据。
 6. 选历史制品发布到生产环境（`production`）或该 Worker 已创建的预览环境，沿用候选验证 → Version 提交 → 副本确认流程。
 
 `GET /api/v1/orgs/{org}/workspaces/{workspace}/workers` 返回按用户环境权限过滤的列表；`GET /api/v1/orgs/{org}/workers/repository-providers` 返回当前组织启用的来源和当前用户的授权状态。用户在 `POST /api/v1/orgs/{org}/worker-repositories/{provider}/repositories` 中传入 `page`，按需验证授权并读取自己可用的仓库。源码上传与仓库构建是两种独立输入模式，产品页面使用仓库构建。
 
 ## 当前范围与网络
 
-当前使用固定 `workerd-bundle-v2` profile，支持模块 Workers、npm/pnpm/Yarn/Bun 锁定安装、Wrangler custom build、静态资产、Vite/已配置 adapter、`rules`、`find_additional_modules`、`no_bundle`、ESM/CommonJS/Text/Data/Wasm/source-map 和 `nodejs_compat`。仓库必须显式包含 Wrangler 配置；平台不会把普通框架仓库自动改造成 Workers 项目，也不执行 Cloudflare deploy/resource 命令。Python、Rust、legacy Service Worker 暂不支持，Git submodule 仍拒绝。项目目录最多 4096 文件、24 MiB、单文件 8 MiB；仓库归档解压最多 64 MiB、10,000 项。compatibility date/flags 优先取显式构建参数，否则取 Wrangler 配置，再否则使用平台锁定的 workerd 日期。
+当前使用固定 `workerd-bundle-v2` profile，支持模块 Workers、npm/pnpm/Yarn/Bun 依赖安装（有锁文件时走 frozen install，无锁文件时回退非锁定安装）、Wrangler custom build、静态资产、Vite/已配置 adapter、`rules`、`find_additional_modules`、`no_bundle`、ESM/CommonJS/Text/Data/Wasm/source-map 和 `nodejs_compat`。仓库必须显式包含 Wrangler 配置；平台不会把普通框架仓库自动改造成 Workers 项目，也不执行 Cloudflare deploy/resource 命令。Python、Rust、legacy Service Worker 暂不支持，Git submodule 仍拒绝。项目目录最多 4096 文件、24 MiB、单文件 8 MiB；仓库归档解压最多 64 MiB、10,000 项。compatibility date/flags 优先取显式构建参数，否则取 Wrangler 配置，再否则使用平台锁定的 workerd 日期。
 
 kind 为控制面增加已配置 Git provider origin 解析所得 IP 的 TCP 443 出口；独立 E2E 把 npm registry 指向集群内 TLS fixture，builder 除该 registry 与 MinIO 外没有业务出口，runtime 仍只访问控制面与 MinIO。kind 专用镜像注入 fixture CA，TLS 校验保持启用；tracked 示例 lockfile 保持标准 npmjs 地址，E2E 只在上传的临时源码包内替换为 fixture tarball 与现场计算的 integrity。生产环境应把 `npm_registry` 指向稳定的内部 proxy，并使用可持续管理域名访问的出口代理或网络策略。
 

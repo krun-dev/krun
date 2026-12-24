@@ -31,7 +31,7 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | `upload_source_maps` | 为 `true` 时收集输出中的 source map；不代表接入 Cloudflare 的调试或观测服务 |
 | `assets` | 支持下表中的静态资产配置，也支持只有资产、没有 `main` 的项目 |
 
-仓库依赖通过 npm、pnpm、Yarn 或 Bun 锁文件安装；有依赖或需要执行包构建脚本时，应提交唯一包管理器的锁文件。构建器使用平台固定的工具版本。构建脚本应只生成产物，不执行登录、部署或资源创建命令；构建环境不提供 Cloudflare 凭据。
+仓库与本地上传构建支持 npm、pnpm、Yarn 或 Bun 依赖安装：项目根目录存在单个锁文件时执行锁定安装（`npm ci` / `--frozen-lockfile` / `--immutable`）；若存在依赖或 `scripts.build` 但未提交锁文件，构建器会记录警告并按 `package.json` 的 `packageManager`（缺省为 npm）回退到非锁定安装，与 Cloudflare Workers Builds 保持一致。为保证可复现构建，仍建议提交唯一包管理器的锁文件；同时存在多个锁文件或 `packageManager` 与锁文件不匹配会被前置拒绝。构建器使用平台固定的工具版本。构建脚本应只生成产物，不执行登录、部署或资源创建命令；构建环境不提供 Cloudflare 凭据。
 
 仓库构建的兼容日期和 flags 优先使用显式构建参数，否则读取初始 Wrangler 配置，再使用平台默认值。Vite 或 adapter 生成的最终配置不能覆盖已经固定的构建参数。
 
@@ -86,7 +86,7 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 
 ## 仓库构建示例
 
-下面的配置可用于 TypeScript Worker 加静态资产项目；需提供 `src/index.ts` 和非空的 `public/` 目录。需要 npm 依赖时同时提交锁文件。
+下面的配置可用于 TypeScript Worker 加静态资产项目；需提供 `src/index.ts` 和非空的 `public/` 目录。需要 npm 依赖时建议同时提交锁文件以获得可复现构建。
 
 ```jsonc
 {

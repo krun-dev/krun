@@ -101,6 +101,9 @@ func (w *Controller) PrepareRepositoryBuild(ctx context.Context, build domain.Wo
 			return build, private, fmt.Errorf("Wrangler configuration must declare main or assets, or the project must declare a build in package.json")
 		}
 	}
+	if err := workerartifact.ValidateWranglerPackageConfig(files); err != nil {
+		return build, private, err
+	}
 	build.Assets = nil
 	// Only persist a complete pre-build assets configuration. Vite-generated
 	// assets are taken from the validated final artifact instead of storing an
