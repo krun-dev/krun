@@ -114,8 +114,8 @@ func TestTailFilters(t *testing.T) {
 	if len(exceptions) != 1 || exceptions[0].(map[string]any)["name"] != "TypeError" {
 		t.Fatalf("expected exception entry, got %#v", excEvent)
 	}
-	if len(excEvent["logs"].([]any)) != 0 {
-		t.Fatalf("expected empty logs for exception entry, got %#v", excEvent["logs"])
+	if len(excEvent["logs"].([]any)) != 1 {
+		t.Fatalf("expected log entry alongside exception, got %#v", excEvent["logs"])
 	}
 }
 

@@ -358,7 +358,15 @@ func tailLogEvent(script string, entry workerlog.TailEntry) map[string]any {
 		}
 		event = map[string]any{"request": req}
 	}
-	logs := []any{}
+	logMessage := entry.Message
+	if entry.Stack != "" {
+		logMessage += "\n" + entry.Stack
+	}
+	logs := []any{map[string]any{
+		"timestamp": when,
+		"level":     entry.Level,
+		"message":   []string{logMessage},
+	}}
 	exceptions := []any{}
 	if entry.Stack != "" || entry.Outcome == "exception" {
 		name := "Error"
@@ -378,12 +386,6 @@ func tailLogEvent(script string, entry workerlog.TailEntry) map[string]any {
 			"name":      name,
 			"message":   msg,
 			"timestamp": when,
-		})
-	} else {
-		logs = append(logs, map[string]any{
-			"timestamp": when,
-			"level":     entry.Level,
-			"message":   []string{entry.Message},
 		})
 	}
 	return map[string]any{
