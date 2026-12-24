@@ -19,7 +19,10 @@ func TestWorkerSearchPaginationAndCreationTime(t *testing.T) {
 	if err := store.Update(context.Background(), PartitionAll, func(st *State) error {
 		for i := 0; i < 5; i++ {
 			id := fmt.Sprintf("list-%02d", i)
-			st.Resources[id] = Resource{ID: id, Kind: "worker", Organization: "org-a", Workspace: workerTestWS, Name: "Search Demo", Revision: 1, Created: created}
+			st.Resources[id] = Resource{
+				ID: id, Kind: "worker", Organization: "org-a", Workspace: workerTestWS,
+				Name: "Search Demo", Revision: 1, Created: created.Add(time.Duration(i/2) * time.Minute),
+			}
 		}
 		st.Resources["list-other"] = Resource{ID: "list-other", Kind: "worker", Organization: "org-b", Name: "Search Demo", Revision: 1}
 		return nil
@@ -31,6 +34,7 @@ func TestWorkerSearchPaginationAndCreationTime(t *testing.T) {
 		Items     []workerapp.WorkerSummary `json:"items"`
 		NextAfter string                    `json:"next_after"`
 	}
+	wantOrder := []string{"list-04", "list-02", "list-03", "list-00", "list-01"}
 	seen := map[string]bool{}
 	after := ""
 	for _, count := range []int{2, 2, 1} {
@@ -40,7 +44,9 @@ func TestWorkerSearchPaginationAndCreationTime(t *testing.T) {
 			t.Fatalf("page: %d %s (%v)", response.Code, response.Body.String(), err)
 		}
 		for _, item := range page.Items {
-			if seen[item.ID] || item.Organization != "org-a" || !item.Created.Equal(created) {
+			want := wantOrder[len(seen)]
+			wantTime := created.Add(time.Duration((len(wantOrder)-len(seen)-1)/2) * time.Minute)
+			if item.ID != want || seen[item.ID] || item.Organization != "org-a" || !item.Created.Equal(wantTime) {
 				t.Fatalf("invalid summary: %+v", item)
 			}
 			seen[item.ID] = true
@@ -93,7 +99,10 @@ func TestBucketSearchPaginationDetailsAndCFCollection(t *testing.T) {
 	if err := store.Update(context.Background(), PartitionWorkers, func(st *State) error {
 		for i := 0; i < 205; i++ {
 			id := fmt.Sprintf("bucket-%03d", i)
-			st.Workers.Buckets[id] = domain.WorkerBucket{ID: id, Organization: "org-a", Name: fmt.Sprintf("images-%03d", i), Enabled: i != 0, Revision: 1, Created: created}
+			st.Workers.Buckets[id] = domain.WorkerBucket{
+				ID: id, Organization: "org-a", Name: fmt.Sprintf("images-%03d", i),
+				Enabled: i != 0, Revision: 1, Created: created.Add(time.Duration(i/100) * time.Hour),
+			}
 		}
 		st.Workers.Buckets["bucket-other"] = domain.WorkerBucket{ID: "bucket-other", Organization: "org-b", Name: "images-other", Enabled: true, Revision: 1, Created: created}
 		return nil
@@ -114,6 +123,9 @@ func TestBucketSearchPaginationDetailsAndCFCollection(t *testing.T) {
 			t.Fatalf("page: %d %s", response.Code, response.Body.String())
 		}
 		for _, bucket := range page.Items {
+			if len(seen) == 0 && bucket.ID != "bucket-200" {
+				t.Fatalf("newest bucket group missing: %s", bucket.ID)
+			}
 			if seen[bucket.ID] || bucket.Organization != "org-a" {
 				t.Fatalf("invalid bucket: %+v", bucket)
 			}
@@ -130,10 +142,10 @@ func TestBucketSearchPaginationDetailsAndCFCollection(t *testing.T) {
 			t.Fatalf("search: %d %s", response.Code, response.Body.String())
 		}
 	}
-	for _, id := range []string{"bucket-000", "bucket-204"} {
+	for id, want := range map[string]time.Time{"bucket-000": created, "bucket-204": created.Add(2 * time.Hour)} {
 		response := request(s, "GET", base+"/"+id, "krun_cli_admin", "")
 		var bucket domain.WorkerBucket
-		if err := json.Unmarshal(response.Body.Bytes(), &bucket); err != nil || response.Code != 200 || bucket.ID != id || !bucket.Created.Equal(created) {
+		if err := json.Unmarshal(response.Body.Bytes(), &bucket); err != nil || response.Code != 200 || bucket.ID != id || !bucket.Created.Equal(want) {
 			t.Fatalf("bucket detail: %d %s", response.Code, response.Body.String())
 		}
 	}

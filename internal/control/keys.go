@@ -27,7 +27,7 @@ func (s *Server) keyList(st *State, p Principal, r *http.Request) (any, int, err
 	if err != nil {
 		return nil, 0, err
 	}
-	return items(out)
+	return keyItems(out)
 }
 
 func (s *Server) keyDetail(st *State, p Principal, r *http.Request) (any, int, error) {

@@ -122,6 +122,12 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 		if scope.Worker != "" {
 			scope.Search = ""
 			scope.After = ""
+		} else {
+			after, err := parseCreationCursor(options.after)
+			if err != nil {
+				return r, err
+			}
+			scope.NewestFirst = &after
 		}
 	}
 	return r.WithContext(withStateScope(r.Context(), scope)), nil

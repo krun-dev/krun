@@ -20,6 +20,7 @@ export async function cloudflare<T>(
 
 export type HyperdriveConfig = {
   id: string;
+  created_at?: string;
   name: string;
   host: string;
   port: number;
@@ -28,7 +29,8 @@ export type HyperdriveConfig = {
 };
 
 type ConfigResponse = Pick<HyperdriveConfig, "id" | "name"> & {
-  origin: Omit<HyperdriveConfig, "id" | "name">;
+  created_on?: string;
+  origin: Omit<HyperdriveConfig, "id" | "name" | "created_at">;
 };
 
 export function hyperdrivePath(base: string) {
@@ -45,9 +47,10 @@ export async function listHyperdrive(
     undefined,
     signal,
   );
-  return configs.map(({ id, name, origin: { host, port, database, user } }) => ({
+  return configs.map(({ id, name, created_on, origin: { host, port, database, user } }) => ({
     id,
     name,
+    created_at: created_on,
     host,
     port,
     database,

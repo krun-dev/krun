@@ -36,7 +36,7 @@ const usageSQL = `WITH accounts AS (
 ), buckets AS (
  SELECT a.org_id,count(*) AS buckets FROM krun_worker_buckets b JOIN accounts a ON a.account=b.org_id GROUP BY a.org_id
 )
-SELECT o.org_id AS id,o.name,o.full_name,o.short_name,
+SELECT o.org_id AS id,o.name,o.full_name,o.short_name,o.created_at,
  (SELECT count(*) FROM krun_members m WHERE m.org_id=o.org_id) AS members,
  (SELECT count(*) FROM krun_workspaces w WHERE w.org_id=o.org_id) AS workspaces,
  (SELECT count(*) FROM krun_resources r WHERE r.org_id=o.org_id AND kind='worker') AS workers,
@@ -47,7 +47,7 @@ SELECT o.org_id AS id,o.name,o.full_name,o.short_name,
  FROM krun_organizations o LEFT JOIN krun_platform_limits l USING(org_id)
  LEFT JOIN builds d USING(org_id) LEFT JOIN artifacts a USING(org_id) LEFT JOIN buckets b USING(org_id)`
 
-const riskSQL = `SELECT k.key_id AS id,k.name,k.owner_user_id,k.workspace_id,coalesce(w.org_id,k.org_id) AS organization_id,k.expires_at,
+const riskSQL = `SELECT k.key_id AS id,k.name,k.created_at,k.owner_user_id,k.workspace_id,coalesce(w.org_id,k.org_id) AS organization_id,k.expires_at,
  concat_ws(', ',CASE WHEN k.expires_at IS NULL THEN 'permanent' WHEN k.expires_at<=now()+interval '7 days' THEN 'expiring' END,
  CASE WHEN k.policy @> '{"statements":[{"actions":["*"]}]}' OR k.policy @> '{"statements":[{"resource":{"all_in_system":true}}]}' THEN 'broad' END) AS risk
  FROM krun_api_keys k LEFT JOIN krun_workspaces w USING(workspace_id)
@@ -70,7 +70,7 @@ var platformReports = map[string]string{
  LEFT JOIN krun_resources r ON r.resource_id=t.worker_id
  LEFT JOIN krun_worker_environments e ON e.worker_id=t.worker_id AND e.env_name='production'
  LEFT JOIN krun_worker_placements p ON p.worker_id=t.worker_id AND p.role='primary' ` + workspaceJoin + ` WHERE NOT x.retired`,
-	"hyperdrive": `SELECT x.config_id AS id,x.name,'***:'||x.port AS endpoint,
+	"hyperdrive": `SELECT x.config_id AS id,x.name,x.created_at,'***:'||x.port AS endpoint,
  (SELECT string_agg(DISTINCT e.worker_id,', ') FROM krun_worker_environments e
  WHERE EXISTS(SELECT FROM jsonb_each_text(e.hyperdrive_bindings) b WHERE b.value=x.config_id)) AS bindings,` + ownership + `
  FROM krun_worker_hyperdrive_configs x ` + workspaceJoin,
@@ -91,14 +91,14 @@ var platformReports = map[string]string{
  (a.subject_kind='user' AND a.subject_id=u.user_id) OR (a.subject_kind='group' AND a.subject_id IN (SELECT group_id FROM krun_group_members WHERE user_id=u.user_id))) AS roles,
  (SELECT count(*) FROM krun_api_keys k WHERE k.owner_user_id=u.user_id AND NOT revoked AND (expires_at IS NULL OR expires_at>now())) AS keys
  FROM krun_users u`,
-	"search": `SELECT resource_id AS id,name,kind,org_id AS organization_id,workspace_id FROM krun_resources WHERE kind='worker'
- UNION ALL SELECT bucket_id,x.name,'bucket',o.org_id,w.workspace_id FROM krun_worker_buckets x ` + workspaceJoin + `
- UNION ALL SELECT config_id,x.name,'hyperdrive',o.org_id,w.workspace_id FROM krun_worker_hyperdrive_configs x ` + workspaceJoin + `
- UNION ALL SELECT host,host,'domain',o.org_id,w.workspace_id FROM krun_worker_hostnames x ` + workspaceJoin + ` WHERE NOT retired
- UNION ALL SELECT workspace_id,name,'workspace',org_id,workspace_id FROM krun_workspaces
- UNION ALL SELECT org_id,name||' · '||short_name,'organization',org_id,NULL FROM krun_organizations
- UNION ALL SELECT user_id,name||' · '||email,'user',NULL,NULL FROM krun_users
- UNION ALL SELECT key_id,name||' · '||prefix,'key',org_id,workspace_id FROM krun_api_keys`,
+	"search": `SELECT resource_id AS id,name,kind,org_id AS organization_id,workspace_id,created_at FROM krun_resources WHERE kind='worker'
+ UNION ALL SELECT bucket_id,x.name,'bucket',o.org_id,w.workspace_id,x.created_at FROM krun_worker_buckets x ` + workspaceJoin + `
+ UNION ALL SELECT config_id,x.name,'hyperdrive',o.org_id,w.workspace_id,x.created_at FROM krun_worker_hyperdrive_configs x ` + workspaceJoin + `
+ UNION ALL SELECT host,host,'domain',o.org_id,w.workspace_id,NULL FROM krun_worker_hostnames x ` + workspaceJoin + ` WHERE NOT retired
+ UNION ALL SELECT workspace_id,name,'workspace',org_id,workspace_id,NULL FROM krun_workspaces
+ UNION ALL SELECT org_id,name||' · '||short_name,'organization',org_id,NULL,created_at FROM krun_organizations
+ UNION ALL SELECT user_id,name||' · '||email,'user',NULL,NULL,NULL FROM krun_users
+ UNION ALL SELECT key_id,name||' · '||prefix,'key',org_id,workspace_id,created_at FROM krun_api_keys`,
 }
 
 type PlatformQuery struct {
@@ -120,12 +120,12 @@ func (s *Store) PlatformReport(ctx context.Context, q PlatformQuery) (PlatformPa
 	}
 	order := "v.id"
 	switch q.Report {
-	case "activity", "cleanup":
+	case "activity", "cleanup", "hyperdrive", "risks", "usage":
 		order = "v.created_at DESC,v.id"
 	case "domains":
 		order = "v.id,v.path,v.match_type"
-	case "usage":
-		order = "v.workers DESC,v.id"
+	case "search":
+		order = "v.created_at DESC NULLS LAST,v.id,v.kind"
 	}
 	rows, err := s.pool.Query(ctx, `SELECT to_jsonb(v) FROM (`+sql+`) v
  WHERE $1::timestamptz IS NOT NULL AND ($4='' OR EXISTS (SELECT 1 FROM jsonb_each_text(to_jsonb(v)) fields WHERE strpos(lower(fields.value),lower($4))>0))

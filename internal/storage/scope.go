@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -12,6 +13,7 @@ import (
 type ReadScope struct {
 	User, Key, Organization, Worker, Kind, After string
 	Search, Workspace                            string
+	NewestFirst                                  *CreationCursor
 	WorkspaceDiscovery                           bool
 	WorkspaceDirectory                           bool
 	Limit                                        int
@@ -56,8 +58,13 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 	}
 	// pgx rejects unused bind arguments. A typed VALUES row makes the common
 	// argument contract explicit, including for deliberately empty tables.
-	query = `WITH scope_args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::int,$8::text,$9::text) ` + query
-	b.Queue(query, scope.User, scope.Organization, scope.Worker, scope.Key, scope.Kind, scope.After, scope.Limit, scope.Search, scope.Workspace)
+	var stamp *time.Time
+	if scope.NewestFirst != nil {
+		scope.After = scope.NewestFirst.ID
+		stamp = scope.NewestFirst.Created
+	}
+	query = `WITH scope_args AS (SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::int,$8::text,$9::text,$10::timestamptz) ` + query
+	b.Queue(query, scope.User, scope.Organization, scope.Worker, scope.Key, scope.Kind, scope.After, scope.Limit, scope.Search, scope.Workspace, stamp)
 	return true
 }
 
@@ -68,7 +75,23 @@ func scopePredicate(table string, scope ReadScope) string {
 	if scope.OrganizationWide {
 		return organizationWidePredicate(table)
 	}
-	resources := `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind=$5 AND (($9<>'' AND workspace_id=$9) OR ($9='' AND workspace_id IS NULL)) AND ($3='' OR resource_id=$3) AND ($3<>'' OR resource_id COLLATE "C">$6 COLLATE "C") AND ($8='' OR strpos(lower(name),lower($8))>0 OR strpos(lower(resource_id),lower($8))>0 OR strpos(lower(locator),lower($8))>0) ORDER BY resource_id COLLATE "C" LIMIT $7`
+	cursor := `($3<>'' OR resource_id COLLATE "C">$6 COLLATE "C")`
+	order := `resource_id COLLATE "C"`
+	if scope.NewestFirst != nil {
+		// Only native Worker summaries use creation order. Keep the candidate
+		// set identical for resources, grants and environment reads.
+		// Swapping IDs in the tuple compares time DESC, then ID ASC.
+		cursor = `($6='' OR (created_at, $6 COLLATE "C") <
+			(coalesce($10, (SELECT created_at FROM krun_resources
+				WHERE resource_id=$6 AND org_id=$2 AND kind=$5 AND coalesce(workspace_id,'')=$9)),
+			 resource_id COLLATE "C"))`
+		order = "created_at DESC, " + order
+	}
+	resources := `SELECT resource_id FROM krun_resources
+		WHERE org_id=$2 AND kind=$5 AND (($9<>'' AND workspace_id=$9) OR ($9='' AND workspace_id IS NULL))
+		  AND ($3='' OR resource_id=$3) AND ` + cursor + `
+		  AND ($8='' OR strpos(lower(name),lower($8))>0 OR strpos(lower(resource_id),lower($8))>0 OR strpos(lower(locator),lower($8))>0)
+		ORDER BY ` + order + ` LIMIT $7`
 	if scope.WorkerHostnameTargets {
 		resources = `SELECT resource_id FROM krun_resources WHERE org_id=$2 AND kind='worker' AND COALESCE(workspace_id,'')=$9`
 	}

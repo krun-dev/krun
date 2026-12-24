@@ -33,7 +33,7 @@ func (s *Server) workspaceKeyList(st *State, p Principal, r *http.Request) (any,
 			keys = append(keys, key)
 		}
 	}
-	return items(keys)
+	return keyItems(keys)
 }
 
 func (s *Server) workspaceKeyCreate(st *State, p Principal, r *http.Request) (any, int, error) {

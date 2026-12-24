@@ -27,7 +27,7 @@ func (s *Store) ListHyperdrive(ctx context.Context, org string) ([]domain.Hyperd
 	var rows []models.HyperdriveConfig
 	err := s.orm.NewSelect().Model(&rows).
 		Column("config_id", "org_id", "name", "scheme", "host", "port", "database_name", "user_name", "revision", "created_at").
-		Where("org_id = ?", org).Order("name ASC").Scan(ctx)
+		Where("org_id = ?", org).Order("created_at DESC", "config_id ASC").Scan(ctx)
 	if err != nil {
 		return nil, err
 	}

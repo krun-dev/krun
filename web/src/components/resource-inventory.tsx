@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Organization } from "@/lib/api";
-import { errorMessage, t } from "@/lib/i18n";
+import { errorMessage, locale, t } from "@/lib/i18n";
 import { Button } from "./ui/button";
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +14,7 @@ import { DataTable, ErrorState } from "./management";
 type InventoryResource = {
   id: string;
   name: string;
+  created_at?: string;
   organization_id: string;
   organization_name: string;
   workspace_id?: string;
@@ -148,6 +149,17 @@ export default function ResourceInventoryPage({
                 ]
               : []),
             {
+              title: t("创建时间"),
+              render: (row) =>
+                row.created_at ? (
+                  <time dateTime={row.created_at}>
+                    {new Date(row.created_at).toLocaleString(locale())}
+                  </time>
+                ) : (
+                  "—"
+                ),
+            },
+            {
               title: t("状态"),
               render: (row: InventoryResource) => (
                 <Badge variant="outline">
@@ -206,8 +218,8 @@ function BucketUsage({ row }: { row: InventoryResource }) {
     <div className="grid gap-1 text-xs">
       {usage && (
         <span>
-          {usage.objects.toLocaleString()} {t("对象")} · {usage.bytes.toLocaleString()} B
-          {usage.truncated ? " +" : ""}
+          {usage.objects.toLocaleString(locale())} {t("对象")} ·{" "}
+          {usage.bytes.toLocaleString(locale())} B{usage.truncated ? " +" : ""}
         </span>
       )}
       {error && <span className="max-w-48 whitespace-normal text-destructive">{error}</span>}

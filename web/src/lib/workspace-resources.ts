@@ -64,6 +64,15 @@ export const workspaceResources = workspaceResourceGroups.flatMap<WorkspaceResou
   ({ resources }) => resources,
 );
 
+// PostgreSQL timestamps can differ within the same JavaScript millisecond.
+export function creationMicros(value?: string) {
+  if (!value) return -Infinity;
+  const millis = Date.parse(value);
+  if (!Number.isFinite(millis)) return -Infinity;
+  const fraction = value.match(/\.(\d+)/)?.[1] || "";
+  return millis * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6));
+}
+
 export function workspaceBase(workspace: Workspace) {
   return `/api/v1/orgs/${encodeURIComponent(workspace.organization_id)}/workspaces/${encodeURIComponent(workspace.workspace_id)}`;
 }

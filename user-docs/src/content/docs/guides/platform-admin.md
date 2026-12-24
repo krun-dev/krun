@@ -17,6 +17,14 @@ description: 跨组织定位资源、排查发布与权限问题，查看 Grafan
 
 也可以在 **组织目录** 搜索后点击 **进入组织**。按工作空间查找时，打开 **全平台工作空间**，输入工作空间名称或 ID，点击 **搜索**。
 
+## 查找最新创建的资源
+
+进入 **平台管理 → 资源管理 → 全平台 Workers**，第一行是最新创建的 Worker。输入名称、ID 或组织后点击 **搜索**，匹配项仍按创建时间从新到旧排列。重新部署不会改变 Worker 的位置。
+
+![① 进入全平台 Workers，② 查看第一行的创建时间](/docs/images/platform-workers-order.png)
+
+全平台 Bucket、Hyperdrive 和 API 密钥也按创建时间倒序排列。普通视图下，多个工作空间的资源合并后再排序。全局搜索中没有创建时间的结果排在最后。
+
 ## 定位请求或发布异常
 
 1. 打开 **全局搜索**，输入域名、Worker 名称、工作空间 ID 或用户邮箱。点击 **打开** 查看对应清单。**全平台域名** 展示路径规则、目标 Worker、生产版本及资源池。未绑定 Worker 的域名可能只有外部目标。
@@ -47,8 +55,8 @@ krun platform people
 krun platform spaces
 krun platform domains
 krun platform hyperdrive
-krun platform workers
-krun platform buckets
+krun platform workers --limit 20
+krun platform buckets --limit 20
 krun platform activity --category build --status failed
 krun platform instances
 krun platform cleanup --status retry
@@ -61,7 +69,7 @@ krun groups list --system
 krun roles list --system
 ```
 
-`overview` 返回业务计数和已配置的 Grafana 链接。分页清单使用 `--limit 20`，下一页传 `--after` 和上次响应的 `next_after`。以下命令把 `ORG`、`WS`、`BUCKET`、`USER_ID` 分别替换成上面清单中的组织、工作空间、桶和用户 ID。
+`overview` 返回业务计数和已配置的 Grafana 链接。资源清单的顺序与控制台一致。分页清单使用 `--limit 20`，下一页将上次响应的 `next_after` 原样传给 `--after`，并保留相同的搜索条件。以下命令把 `ORG`、`WS`、`BUCKET`、`USER_ID` 分别替换成上面清单中的组织、工作空间、桶和用户 ID。
 
 ```sh
 ORG=org-example

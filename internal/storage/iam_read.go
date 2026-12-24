@@ -38,7 +38,7 @@ func queueIAMReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader
 	add("krun_group_members", `SELECT group_id, user_id FROM krun_group_members`, readGroupMembers)
 	add("krun_assignments", `SELECT assignment_id, subject_kind, subject_id, role, scope_kind, scope_id, conditions, revision FROM krun_assignments`, readAssignments)
 	add("krun_resources", `SELECT resource_id, kind, org_id, COALESCE(workspace_id, ''), locator, name, revision, created_at FROM krun_resources`, readResources)
-	add("krun_api_keys", `SELECT key_id, owner_user_id, workspace_id, created_by, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision FROM krun_api_keys`, readAPIKeys)
+	add("krun_api_keys", `SELECT key_id, owner_user_id, workspace_id, created_by, org_id, scope_kind, name, prefix, policy, expires_at, revoked, revision, created_at FROM krun_api_keys`, readAPIKeys)
 	add("krun_invitations", `SELECT source, subject, expires_at FROM krun_invitations`, readInvitations)
 	add("krun_identity_sources", `SELECT source, fingerprint FROM krun_identity_sources`, readIdentitySources)
 	add("krun_identity_providers", `SELECT provider_id, source, namespace FROM krun_identity_providers`, readIdentityProviders)
@@ -163,7 +163,7 @@ func readAPIKeys(results pgx.BatchResults, st *domain.State) error {
 	for rows.Next() {
 		var k domain.APIKey
 		var policy []byte
-		if err = rows.Scan(&k.ID, &k.Owner, &k.Workspace, &k.CreatedBy, &k.Organization, &k.ScopeKind, &k.Name, &k.Prefix, &policy, &k.Expires, &k.Revoked, &k.Revision); err != nil {
+		if err = rows.Scan(&k.ID, &k.Owner, &k.Workspace, &k.CreatedBy, &k.Organization, &k.ScopeKind, &k.Name, &k.Prefix, &policy, &k.Expires, &k.Revoked, &k.Revision, &k.Created); err != nil {
 			return err
 		}
 		if len(policy) > 0 {

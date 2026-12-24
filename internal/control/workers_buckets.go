@@ -2,7 +2,7 @@ package control
 
 import (
 	"net/http"
-	"sort"
+	"slices"
 
 	"github.com/krun-dev/krun/internal/domain"
 )
@@ -31,20 +31,33 @@ func (s *Server) workerBucketList(st *State, p Principal, r *http.Request) (any,
 	if !r.URL.Query().Has("limit") && !r.URL.Query().Has("after") && !r.URL.Query().Has("q") {
 		return map[string]any{"items": buckets}, 200, nil
 	}
+	after, err := parseCreationCursor(query.after)
+	if err != nil {
+		return nil, 0, err
+	}
+	if after.ID != "" && after.Created == nil {
+		for _, bucket := range buckets {
+			if bucket.ID == after.ID {
+				after.Created = &bucket.Created
+				break
+			}
+		}
+	}
 	items := []domain.WorkerBucket{}
 	for _, bucket := range buckets {
+		if after.ID != "" && (after.Created == nil || compareCreated(bucket.Created, bucket.ID, *after.Created, after.ID) <= 0) {
+			continue
+		}
 		if query.matches(bucket.ID, bucket.Name) {
 			items = append(items, bucket)
 		}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-	out := map[string]any{}
-	if len(items) > query.limit {
-		items = items[:query.limit]
-		out["next_after"] = items[len(items)-1].ID
-	}
-	out["items"] = items
-	return out, 200, nil
+	slices.SortFunc(items, func(a, b domain.WorkerBucket) int {
+		return compareCreated(a.Created, a.ID, b.Created, b.ID)
+	})
+	return inventoryPage(items, query.limit, func(bucket domain.WorkerBucket) string {
+		return creationCursor(bucket.Created, bucket.ID)
+	}, nil)
 }
 
 func (s *Server) workerBucketGet(st *State, p Principal, r *http.Request) (any, int, error) {
