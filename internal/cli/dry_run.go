@@ -3,21 +3,22 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/spf13/pflag"
 )
 
 // Keep this version in sync with the repository builder's pinned Wrangler.
 const dryRunWrangler = "wrangler@4.173.1"
 
-func (c *Client) deployDryRun(ctx context.Context, f *flag.FlagSet, outdir string) error {
+func (c *Client) deployDryRun(ctx context.Context, f *pflag.FlagSet, outdir string) error {
 	var invalid []string
-	f.Visit(func(option *flag.Flag) {
+	f.Visit(func(option *pflag.Flag) {
 		switch option.Name {
 		case "dry-run", "outdir":
 		default:

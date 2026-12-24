@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/krun-dev/krun/internal/configfile"
+	"github.com/spf13/pflag"
 )
 
 const defaultEndpoint = "http://127.0.0.1:8080"
@@ -198,7 +198,7 @@ func defaultPath() string {
 }
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) (result error) {
 	defer func() {
-		if errors.Is(result, flag.ErrHelp) {
+		if errors.Is(result, pflag.ErrHelp) {
 			result = nil
 		}
 	}()
@@ -206,6 +206,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	var noUpdateCheck bool
 	endpoint := os.Getenv("KRUN_ENDPOINT")
 	filtered := []string{}
+	leadingScope := []string{}
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
 			filtered = append(filtered, args[i:]...)
@@ -235,6 +236,15 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 			case "--config":
 				configPath = value
 			}
+		} else if len(filtered) == 0 && (name == "--org" || name == "--workspace") {
+			if !inline {
+				if i+1 >= len(args) {
+					return fmt.Errorf("%s requires a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			leadingScope = append(leadingScope, name, value)
 		} else {
 			filtered = append(filtered, args[i])
 		}
@@ -256,6 +266,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	}
 	command := filtered[0]
 	rest := filtered[1:]
+	if len(leadingScope) > 0 {
+		rest = append(rest, leadingScope...)
+	}
 	if configPath != "" && command != "deploy" {
 		return errors.New("--config selects a Wrangler file for deploy --dry-run; use --profile to select CLI credentials")
 	}
@@ -331,6 +344,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return c.managedHostnames(ctx, rest)
 	case "r2":
 		return c.r2(ctx, rest)
+	case "hyperdrive":
+		return c.hyperdrive(ctx, rest)
 	case "rollback":
 		return c.deploy(ctx, command, rest, nil)
 	case "deployments":
@@ -417,8 +432,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return fmt.Errorf("unknown command %q; use krun --help", command)
 	}
 }
-func flags(name string, errOut io.Writer) *flag.FlagSet {
-	f := flag.NewFlagSet(name, flag.ContinueOnError)
+func flags(name string, errOut io.Writer) *pflag.FlagSet {
+	f := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	f.SetOutput(errOut)
 	return f
 }
@@ -436,7 +451,7 @@ func (c *Client) login(ctx context.Context, args []string) error {
 		return errors.New("login does not accept positional arguments")
 	}
 	callbackConfigured := false
-	f.Visit(func(flag *flag.Flag) {
+	f.Visit(func(flag *pflag.Flag) {
 		if flag.Name == "callback-port" {
 			callbackConfigured = true
 		}
@@ -545,6 +560,7 @@ Workers
   krun secret --help
   krun access --help
   krun r2 --help
+  krun hyperdrive --help
 
 Account and configuration
   krun --version [--verbose]

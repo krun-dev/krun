@@ -7,7 +7,7 @@ description: 在指定工作空间创建一个测试 Worker，上传本地目录
 
 以下命令在同一 Bash 会话执行。先确认控制台根地址、工作空间和新 Worker 名称。示例只向**新建测试 Worker 的 production** 发布。没有创建和发布授权时停在本地预演。已有 Worker 请先按[资源对照](/docs/guides/agent/resource-model.html)核对 ID 和当前版本，禁止根据空列表推断可以新建。
 
-只需展示当前访客资料时，可以用[静态页面](/docs/guides/examples-static-site.html)配合 [Krun Access](/docs/guides/workers-access.html)。先确认目标控制台支持 Access。首次发布前选择网络、配置登录策略，最后分别验证匿名请求和登录后的资料。下文的公开 `/health` 示例只适用于未开启登录保护的测试 Worker。
+只需展示当前访客资料时，可以用[静态页面](/docs/guides/examples-static-site.html)配合 [Krun Access](/docs/guides/workers-access.html)。先确认目标控制台支持 Access。首次发布前选择网络、配置登录策略，最后分别验证匿名请求和登录后的资料。下文的公开 `/api/health` 示例只适用于未开启登录保护的测试 Worker。
 
 ## 准备项目和身份
 
@@ -22,7 +22,7 @@ mkdir "$PROJECT/src"
 cat >"$PROJECT/src/index.js" <<'JS'
 export default {
   async fetch(request) {
-    if (new URL(request.url).pathname === "/health") return new Response("ok");
+    if (new URL(request.url).pathname === "/api/health") return new Response("ok");
     return new Response("Hello from krun!");
   },
 };
@@ -147,7 +147,7 @@ krun_agent workers environments get "${TARGET[@]}" --env "$ENV_NAME" |
   jq -e --arg host "$WORKER_HOST" '.hosts | index($host) != null'
 headers=$(mktemp)
 body=$(mktemp)
-http_status=$(curl -sS --max-time 10 -D "$headers" -o "$body" -w '%{http_code}' "https://$WORKER_HOST/health")
+http_status=$(curl -sS --max-time 10 -D "$headers" -o "$body" -w '%{http_code}' "https://$WORKER_HOST/api/health")
 test "$http_status" = 200
 test "$(cat "$body")" = ok
 actual=$(awk 'tolower($1)=="x-krun-version:" {sub(/\r$/,"",$2); print $2}' "$headers")

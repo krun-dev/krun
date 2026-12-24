@@ -20,7 +20,7 @@ const deploymentHelp = `Usage: krun deployments COMMAND [--org ID] --worker ID
 const versionHelp = `Usage: krun versions COMMAND [--org ID] --worker ID
   list    List versions
   view    Inspect a version
-  upload  Build the bound repository and upload a version without changing traffic
+  upload  Build the bound repository or upload a local directory/ZIP without changing traffic
   deploy  Deploy one or two versions using VERSION_ID[@PERCENTAGE%]
 `
 
@@ -40,8 +40,7 @@ func (c *Client) deploy(ctx context.Context, action string, args []string, loadS
 	var outdir string
 	if action != "deploy" {
 		f.StringVar(&message, "message", "", "Description of this deployment")
-		f.Bool("yes", false, "Accept defaults (the krun CLI does not prompt)")
-		f.Bool("y", false, "Alias for --yes")
+		f.BoolP("yes", "y", false, "Accept defaults (the krun CLI does not prompt)")
 	}
 	if action == "deploy" {
 		build.flags(f)
@@ -69,13 +68,18 @@ func (c *Client) deploy(ctx context.Context, action string, args []string, loadS
 			return err
 		}
 	} else {
-		version, args = operand(args)
 		f.Usage = func() {
 			fmt.Fprintf(c.Err, "Usage: krun %s VERSION_ID [options]\n", action)
 			f.PrintDefaults()
 		}
 	}
-	if action != "versions deploy" {
+	if action == "rollback" {
+		var err error
+		version, err = parseFlagsWithOperand(f, args, "VERSION_ID")
+		if err != nil {
+			return err
+		}
+	} else if action != "versions deploy" {
 		if err := parseFlags(f, args); err != nil {
 			return err
 		}
@@ -264,6 +268,8 @@ func (c *Client) versionUpload(ctx context.Context, args []string) error {
 	env := environmentFlag(f)
 	var build releaseBuild
 	build.flags(f)
+	f.StringVar(&build.localPath, "path", "", "Upload a local directory or ZIP without changing traffic")
+	f.StringVar(&build.projectRoot, "project-root", "", "Select the project root relative to --path")
 	tag := f.String("tag", "", "Version tag")
 	message := f.String("message", "", "Version message")
 	revision := f.Int("revision", -1, "Expected configuration revision (optional)")
@@ -304,16 +310,12 @@ func (c *Client) releaseRead(ctx context.Context, group, action string, args []s
 	f := flags(group+" "+action, c.Err)
 	target := c.workerFlags(f)
 	if action == "view" {
-		id, args := operand(args)
 		f.Usage = func() {
 			fmt.Fprintf(c.Err, "Usage: krun %s view ID [options]\n", group)
 			f.PrintDefaults()
 		}
-		base, err := target.path(f, args)
+		base, id, err := target.pathWithOperand(f, args, "ID")
 		if err != nil {
-			return err
-		}
-		if err := requireOperand(id, "ID"); err != nil {
 			return err
 		}
 		path := base + "/" + group + "/" + url.PathEscape(id)

@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -253,12 +255,30 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		if *file != "" {
 			break
 		}
-		lifetime, err := time.ParseDuration(*expires)
-		if err != nil || lifetime < time.Minute || lifetime > 90*24*time.Hour || lifetime%time.Second != 0 {
-			return errors.New("--expires must be a whole-second duration between 60s and 2160h")
+		seconds, err := parseKeyLifetimeSeconds(*expires, false)
+		if err != nil {
+			return err
 		}
-		input = map[string]any{"name": *name, "expires_in": int(lifetime.Seconds())}
-	case "workspace-keys create", "workspace-keys update", "workspace-keys rotate", "workspace-keys replace-policy",
+		input = map[string]any{"name": *name, "expires_in": seconds}
+	case "workspace-keys create":
+		if *file == "" {
+			if *policy == "" {
+				return errors.New("--file or (--name and --policy) is required")
+			}
+			p, err := dataFile(*policy)
+			if err != nil {
+				return err
+			}
+			if p == nil {
+				return errors.New("--policy required")
+			}
+			seconds, err := parseKeyLifetimeSeconds(*expires, false)
+			if err != nil {
+				return err
+			}
+			input = map[string]any{"name": *name, "expires_in": seconds, "policy": p}
+		}
+	case "workspace-keys update", "workspace-keys rotate", "workspace-keys replace-policy",
 		"personal-keys update", "personal-keys rotate", "workspace-transfers plan", "workspace-transfers approve",
 		"workspace-transfers execute", "directory-mappings bind", "directory-mappings batch":
 		if *file == "" {
@@ -343,6 +363,62 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		if err != nil {
 			return err
 		}
+		if command == "workspace-keys" && operation == "create" {
+			input, err = normalizeWorkspaceKeyFileInput(input, *name, flagSet(f, "name"), *expires, flagSet(f, "expires"))
+			if err != nil {
+				return err
+			}
+		}
+	}
+	if operation == "revoke" && (command == "workspace-keys" || command == "personal-keys" || command == "keys") {
+		if err := c.request(ctx, route.method, path, input, nil, false); err != nil {
+			return err
+		}
+		return c.outputJSON(map[string]any{"id": *id, "revoked": true})
 	}
 	return c.call(ctx, route.method, path, input)
+}
+
+func parseKeyLifetimeSeconds(raw string, allowNever bool) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if allowNever && (trimmed == "never" || trimmed == "0") {
+		return 0, nil
+	}
+	if secs, err := strconv.Atoi(trimmed); err == nil {
+		if secs >= 60 && secs <= 90*86400 {
+			return secs, nil
+		}
+		return 0, errors.New("--expires must be between 60s (60) and 2160h (7776000)")
+	}
+	lifetime, err := time.ParseDuration(trimmed)
+	if err != nil || lifetime < time.Minute || lifetime > 90*24*time.Hour || lifetime%time.Second != 0 {
+		return 0, errors.New("--expires must be a whole-second duration between 60s and 2160h")
+	}
+	return int(lifetime.Seconds()), nil
+}
+
+func normalizeWorkspaceKeyFileInput(raw any, name string, nameSet bool, expires string, expiresSet bool) (any, error) {
+	obj, ok := raw.(map[string]any)
+	if !ok || obj == nil {
+		return raw, nil
+	}
+	if nameSet && name != "" {
+		obj["name"] = name
+	}
+	if expVal, exists := obj["expires_in"]; exists {
+		if s, isStr := expVal.(string); isStr {
+			secs, err := parseKeyLifetimeSeconds(s, false)
+			if err != nil {
+				return nil, fmt.Errorf("invalid expires_in %q in --file: %w", s, err)
+			}
+			obj["expires_in"] = secs
+		}
+	} else if expiresSet {
+		secs, err := parseKeyLifetimeSeconds(expires, false)
+		if err != nil {
+			return nil, err
+		}
+		obj["expires_in"] = secs
+	}
+	return obj, nil
 }

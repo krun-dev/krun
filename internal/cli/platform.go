@@ -3,12 +3,13 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"net/url"
 	"strings"
+
+	"github.com/spf13/pflag"
 )
 
-func auditFlags(f *flag.FlagSet) map[string]*string {
+func auditFlags(f *pflag.FlagSet) map[string]*string {
 	filters := map[string]*string{}
 	for _, key := range strings.Fields("actor action organization resource request_id decision from to sensitive") {
 		filters[key] = f.String(key, "", "Audit filter")

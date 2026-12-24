@@ -3,12 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/url"
 	"time"
 
 	"github.com/krun-dev/krun/internal/securetoken"
+	"github.com/spf13/pflag"
 )
 
 type releaseBuild struct {
@@ -20,14 +20,14 @@ type releaseBuild struct {
 	projectRoot        string
 }
 
-func (b *releaseBuild) flags(f *flag.FlagSet) {
+func (b *releaseBuild) flags(f *pflag.FlagSet) {
 	f.StringVar(&b.id, "build", "", "Reuse a successful build (default: build the bound repository)")
 	f.StringVar(&b.ref, "ref", "", "Git ref for the repository build (default: the bound ref)")
 	f.IntVar(&b.repositoryRevision, "repository-revision", -1, "Expected repository revision (default: read it)")
 	f.DurationVar(&b.timeout, "build-timeout", 15*time.Minute, "Maximum time to wait for the build")
 }
 
-func (b releaseBuild) validate(f *flag.FlagSet) error {
+func (b releaseBuild) validate(f *pflag.FlagSet) error {
 	if flagSet(f, "path") {
 		if err := requireID(b.localPath, "path"); err != nil {
 			return err

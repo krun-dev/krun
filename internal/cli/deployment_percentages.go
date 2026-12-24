@@ -3,12 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/spf13/pflag"
 )
 
 type versionPercentage struct {
@@ -37,32 +37,11 @@ func (c *Client) readDeployment(ctx context.Context, path string) (deploymentVie
 var decimalPercentage = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
 
 // versionDeployArgs allows the version specs and options to be interleaved.
-func versionDeployArgs(f *flag.FlagSet, args []string) ([]string, error) {
-	var specs, options []string
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		if arg == "--" {
-			specs = append(specs, args...)
-			break
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			specs = append(specs, arg)
-			continue
-		}
-		options = append(options, arg)
-		name, _, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		option := f.Lookup(name)
-		if inline || option == nil || len(args) == 0 {
-			continue
-		}
-		if boolean, ok := option.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
-			continue
-		}
-		options = append(options, args[0])
-		args = args[1:]
+func versionDeployArgs(f *pflag.FlagSet, args []string) ([]string, error) {
+	if err := f.Parse(args); err != nil {
+		return nil, err
 	}
-	return specs, parseFlags(f, options)
+	return f.Args(), nil
 }
 
 func versionDeployPercentages(specs []string) ([]versionPercentage, error) {

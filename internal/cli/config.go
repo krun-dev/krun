@@ -2,10 +2,11 @@ package cli
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/spf13/pflag"
 )
 
 const configHelp = `Usage:
@@ -21,7 +22,7 @@ Changing the endpoint clears saved credentials and the default organization.
 
 var organizationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
-func (c *Client) orgFlag(f *flag.FlagSet) *string {
+func (c *Client) orgFlag(f *pflag.FlagSet) *string {
 	return f.String("org", c.Profile.Organization, "Organization short name or ID (overrides the profile default)")
 }
 
@@ -39,8 +40,12 @@ func (c *Client) configure(args []string, saved Profile) error {
 		if len(args) != 1 {
 			return errors.New(usageError)
 		}
-		_, err := fmt.Fprintf(c.Out, "Config: %s\nEndpoint: %s\nOrganization: %s\nCredentials saved: %t\n",
-			c.Path, saved.Endpoint, saved.Organization, saved.Token != "" || saved.RefreshToken != "")
+		cfEndpoint := ""
+		if saved.Endpoint != "" {
+			cfEndpoint = strings.TrimRight(saved.Endpoint, "/") + "/api/v1/cloudflare/client/v4"
+		}
+		_, err := fmt.Fprintf(c.Out, "Config: %s\nEndpoint: %s\nCloudflare API: %s\nOrganization: %s\nCredentials saved: %t\n",
+			c.Path, saved.Endpoint, cfEndpoint, saved.Organization, saved.Token != "" || saved.RefreshToken != "")
 		return err
 	case "get":
 		if len(args) != 2 {

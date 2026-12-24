@@ -30,10 +30,12 @@ import (
 )
 
 const (
-	tailLifetime  = 15 * time.Minute
-	tailOpenTime  = 45 * time.Second
-	tailProtocol  = "trace-v1"
-	maxActiveTail = 32
+	tailLifetime     = 15 * time.Minute
+	tailOpenTime     = 45 * time.Second
+	tailPingInterval = 10 * time.Second
+	tailPingTimeout  = 5 * time.Second
+	tailProtocol     = "trace-v1"
+	maxActiveTail    = 32
 )
 
 type tailHeaderFilter struct {
@@ -321,22 +323,52 @@ func (s *Server) connectWorkerTail(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-
-	query := workerlog.Query{Organization: domain.WorkerNamespace(ticket.Organization, ticket.Workspace), Worker: ticket.Worker, Environment: config.WorkerBaseline}
-	err = workerlog.Follow(ctx, base, query, func(entry workerlog.TailEntry) error {
-		if !matchesTailFilters(ticket.Filters, entry) {
-			return nil
-		}
-		writeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-		defer stop()
-		if ticket.Workspace != "" {
-			parent, err := s.Store.WorkspaceOrganization(writeCtx, ticket.Workspace)
-			if err != nil || parent != ticket.Organization {
-				return domain.Forbidden()
+	go func() {
+		ticker := time.NewTicker(tailPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				pingCtx, stop := context.WithTimeout(ctx, tailPingTimeout)
+				err := conn.Ping(pingCtx)
+				stop()
+				if err != nil {
+					cancel()
+					return
+				}
 			}
 		}
-		return wsjson.Write(writeCtx, conn, tailLogEvent(ticket.Script, entry))
-	})
+	}()
+
+	query := workerlog.Query{Organization: domain.WorkerNamespace(ticket.Organization, ticket.Workspace), Worker: ticket.Worker, Environment: config.WorkerBaseline}
+	for {
+		err = workerlog.Follow(ctx, base, query, func(entry workerlog.TailEntry) error {
+			if !matchesTailFilters(ticket.Filters, entry) {
+				return nil
+			}
+			writeCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+			defer stop()
+			if ticket.Workspace != "" {
+				parent, err := s.Store.WorkspaceOrganization(writeCtx, ticket.Workspace)
+				if err != nil || parent != ticket.Organization {
+					return domain.Forbidden()
+				}
+			}
+			return wsjson.Write(writeCtx, conn, tailLogEvent(ticket.Script, entry))
+		})
+		if err != nil || ctx.Err() != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
 	if ctx.Err() != nil {
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 	} else {

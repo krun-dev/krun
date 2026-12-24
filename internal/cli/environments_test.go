@@ -1,11 +1,12 @@
 package cli
 
 import (
-	"flag"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/pflag"
 )
 
 func TestInvalidHyperdriveBindingsFile(t *testing.T) {
@@ -15,7 +16,7 @@ func TestInvalidHyperdriveBindingsFile(t *testing.T) {
 			if err := os.WriteFile(path, []byte(input), 0600); err != nil {
 				t.Fatal(err)
 			}
-			f := flag.NewFlagSet("update", flag.ContinueOnError)
+			f := pflag.NewFlagSet("update", pflag.ContinueOnError)
 			bindings := workerBindingsFlags(f)
 			if err := f.Parse([]string{"--hyperdrive-bindings-file", path}); err != nil {
 				t.Fatal(err)

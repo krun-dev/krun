@@ -284,9 +284,19 @@ krun workers repository set --workspace WORKSPACE_ID --worker WORKER_ID \
 
 已有 Hyperdrive 配置时，`workers environments update`、`workers previews-base update` 和 `workers configurations create` 都接受 `--hyperdrive-bindings-file`。文件是绑定名到配置 ID 的 JSON 或 YAML 映射，省略保留原绑定，`{}` 清空整组。若用 [Wrangler 直接部署](/docs/guides/workers-hyperdrive.html#使用-wrangler)，在项目配置里声明绑定即可。
 
-### 绑定已有 Hyperdrive 配置
+### 管理与绑定 Hyperdrive 配置
 
-以下示例只写入一个 `DB` 绑定。需要保留其他 Hyperdrive 绑定时，先把它们一起写入文件。设置目标组织、工作空间、Worker、环境和已有配置的 32 位 ID，在 Bash 或 zsh 中执行。
+也可以直接用 `krun hyperdrive` 管理 PostgreSQL Hyperdrive 配置，无需配置 Wrangler 兼容环境变量：
+
+```sh
+krun hyperdrive list --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+krun hyperdrive create postgres-todo-demo --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --connection-string "$ORIGIN_DSN"
+krun hyperdrive get "$HYPERDRIVE_ID" --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+krun hyperdrive delete "$HYPERDRIVE_ID" --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+```
+
+创建配置后将返回的 32 位 `.id` 设为 `HYPERDRIVE_ID`。以下示例只写入一个 `DB` 绑定。需要保留其他 Hyperdrive 绑定时，先把它们一起写入文件。设置目标组织、工作空间、Worker、环境和已有配置的 32 位 ID，在 Bash 或 zsh 中执行。
 
 ```sh
 : "${ORG_ID:?}" "${WORKSPACE_ID:?}" "${WORKER_ID:?}" "${ENV_NAME:?}" "${HYPERDRIVE_ID:?}"
@@ -348,6 +358,20 @@ statements:
 
 `expires` 接受如 `24h` 的时长，或 `0` / `never` 表示永不过期。Key 明文只在创建输出中出现一次。
 
+### 管理工作空间 Key
+
+工作空间 Key 可通过 `--name` + `--expires` + `--policy` 创建，也可使用包含顶层 `name`、`expires_in`（秒数或如 `24h` 的时长）和 `policy` 的 `--file` 文件创建：
+
+```sh
+krun workspace-keys create --org "$ORG_ID" --workspace "$WORKSPACE_ID" \
+  --name deploy-bot --expires 24h --policy policy.yaml
+krun workspace-keys create --org "$ORG_ID" --workspace "$WORKSPACE_ID" --file key.yaml
+krun workspace-keys list --org "$ORG_ID" --workspace "$WORKSPACE_ID"
+krun workspace-keys revoke --org "$ORG_ID" --workspace "$WORKSPACE_ID" --id "$KEY_ID"
+```
+
+`--file` 与 `--name` / `--expires` 同时使用时，命令行参数可补充或覆盖文件中对应字段。`revoke` 返回 `{"id":"...","revoked":true}`。
+
 ## 对象存储
 
 下面的示例会创建桶并上传文件。先用 `krun config show` 和 `krun whoami` 确认目标。使用命名配置时，为每条命令指定同一 `--profile`。准备 jq、cmp 和 `./logo.svg`，在终端设置上文的 `ORG_ID`、`WORKSPACE_ID` 和新桶名 `BUCKET_NAME`，确保下载路径不存在。`cmp` 退出码为 0 表示字节一致。绑定与清理见[常用操作](/docs/guides/agent/cli-recipes.html)。Worker 示例见 [R2 Workers 示例](/docs/guides/examples-r2-workers.html)。
@@ -366,7 +390,7 @@ krun r2 object get "$BUCKET_ID/images/logo.svg" --org "$ORG_ID" --workspace "$WO
 cmp ./logo.svg ./downloaded.svg
 ```
 
-对象路径的第一段可以是桶名或桶的 `id`，其余部分为完整对象键。用桶名时 CLI 需要读取所选工作空间的桶列表。上传可用 `--file` 读取文件，或用 `--pipe` 从标准输入读取。下载可用 `--pipe` 输出原始字节，或用 `--file` 写入文件。覆盖本地文件需显式加 `--force`。使用 `r2 object delete` 删除对象，`r2 object url` 取得短期签名下载地址。使用 `krun r2 bucket update "$BUCKET_ID" --org "$ORG_ID" --workspace "$WORKSPACE_ID" --enabled=false` 停用逻辑桶。
+对象路径的第一段可以是桶名或桶的 `id`，其余部分为完整对象键。`r2 bucket create` 返回体包含 `id`，可直接用 `jq -er .id` 提取。`r2 object list` 同时支持位置参数 `BUCKET` 和 `--bucket`。上传可用 `--file` 读取文件，或用 `--pipe` 从标准输入读取。下载可用 `--pipe` 输出原始字节，或用 `--file` 写入文件。覆盖本地文件需显式加 `--force`。使用 `r2 object delete` 删除对象，`r2 object url` 取得短期签名下载地址。使用 `krun r2 bucket delete "$BUCKET_ID" --org "$ORG_ID" --workspace "$WORKSPACE_ID"`（等价于 `r2 bucket update ... --enabled=false`）停用逻辑桶。
 
 ## 调用 API
 
