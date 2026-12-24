@@ -55,6 +55,11 @@ a:focus-visible,button:focus-visible{outline-offset:3px}
 </main></body></html>`))
 
 func renderAccess(w http.ResponseWriter, status int, data visitorPage) {
+	if data.Approval != "" {
+		// With no-referrer, browsers send Origin: null on the approval POST.
+		// Keep the origin without sending the OAuth callback query in Referer.
+		w.Header().Set("Referrer-Policy", "strict-origin")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = visitorTemplate.Execute(w, data)

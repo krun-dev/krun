@@ -23,6 +23,24 @@ description: 先定位登录身份、资源范围和发布阶段，再决定等�
 | `Could not apply service and environment tags` | Wrangler 未能写入分组标签 | 单独核对退出码、当前部署和业务请求。不要只因标签警告重复发布 |
 | HTTP 404、410、503 | 路由未同步、环境停用、未发布或依赖不可用 | 检查域名、环境 enabled、部署和运行日志。应用也可能主动返回这些状态，结合响应体区分 |
 
+## 已发布但 HTTPS 返回 404
+
+如果部署已 `available`、传播已 `current`，先确认请求是否到达预期 Worker。使用 Bash、curl、jq 和[首次发布](/docs/guides/agent/cli-quickstart.html)的 `krun_agent`、`TARGET`、`ENV_NAME`。将 `WORKER_HOST` 设为待检查的业务主机名。以下命令只读，不跟随登录跳转，不输出 Cookie 或跳转参数。
+
+```bash
+: "${WORKER_HOST:?缺少业务主机名}"
+krun_agent workers environments get "${TARGET[@]}" --env "$ENV_NAME" | jq '{enabled,hosts}'
+krun_agent workers domains get "${TARGET[@]}" | jq '{network_profile,selected,catalog}'
+krun_agent domains list "${TARGET[@]}" | jq '{items,application_hosts}'
+curl -sS --max-time 10 -H 'Accept: text/html' -o /dev/null \
+  -w 'HTTP %{http_code} version=%header{x-krun-version}\n' "https://$WORKER_HOST/"
+```
+
+- `curl` 7.84 之前不支持 `%header{…}`，可改用[首次发布中的响应头检查](/docs/guides/agent/cli-quickstart.html#核对版本与业务响应)。
+- 404 有目标版本头时，先查应用是否处理 `/`、静态目录是否有 `index.html`。没有版本头时，核对 HTTPS 网关、域名后缀、环境和路径绑定。HTTP 能跳转不保证 HTTPS 可用。
+- 若默认域名缺少 HTTPS 路由，请平台管理员核对入口。已有可用的[应用域名](/docs/guides/workers-hostnames.html)时，可在授权范围内将独立主机的根路径前缀 `/` 绑定到同一生产 Worker，再核对 Access 覆盖的域名。无需重复部署或另建 Worker。
+- 切换网络返回 HTTP 409 `WORKER_NETWORK_REASSIGNMENT_REQUIRED` 时，已发布的 Worker 需平台管理员迁移运行实例。先确认确实需要换网。
+
 ## 发布超时或收到 504
 
 先区分构建、发布操作、传播和业务请求。使用 Bash、jq 和[原生 CLI 指南](/docs/guides/agent/cli-quickstart.html)中的 `krun_agent`、`TARGET` 和 `ENV_NAME`。按已取得的 ID 选择下面的检查。

@@ -54,3 +54,5 @@ curl -fsS "$ACCESS_ORIGIN/cdn-cgi/access/certs" | jq -r '.keys[].kid'
 | 配置连接 HTTP 403 `ACCESS_PROTOCOL_REQUIRED` | 运行时过旧或代理吞掉协议头。摘流该节点，升级并检查配置流握手。 |
 | 修改策略后部分请求仍按旧规则执行 | 检查服务池的配置连接及清单同步。断连副本可能仍按旧策略执行，收紧策略时需摘流或等待重新同步。 |
 | 启动提示 `access.enabled is required while protected environments exist` | 数据库中仍有受保护环境。恢复原启用配置和密钥。回退到不支持 Access 的版本前先隔离业务入口，避免将受保护应用暴露为公开应用。 |
+
+验收 `krun access token` 时，分别在首次登录和已有中心会话的浏览器中点「确认授权」。确认页可能由登录回调或登录入口返回，均应保留 `Referrer-Policy: strict-origin`。表单提交到 `/cdn-cgi/access/approve` 后应收到 303，浏览器返回本机 CLI。若为 403 `Invalid origin`，检查网关是否将确认页的策略覆盖为 `no-referrer`，以及是否原样转发了 `Origin`。保留服务端同源校验，不接受 `null` 或缺失的来源。排查时不要记录回调 URL 和一次性码。

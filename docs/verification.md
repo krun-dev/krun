@@ -173,10 +173,13 @@ OIDC 使用受控服务与真实签名 JWT 测试，接入实际身份提供商�
 : "${KRUN_TEST_POSTGRES_URL:?请指定独立的 PostgreSQL 18 测试库}"
 go test -race -count=1 -v ./internal/access ./internal/config ./internal/cli ./internal/control ./internal/storage -run 'Access|Migration'
 npx playwright install chromium
+go test -tags accessbrowser -count=1 -v ./internal/control -run '^TestAccessApprovalBrowser$'
 bash tests/ui/run-worker-access.sh
 ```
 
-浏览器用例会建立独立 schema，启动同源控制台并用真实 CLI 管理环境策略和 Service Token。预期 Playwright 输出 `1 passed`。测试不依赖公司身份源。
+`TestAccessApprovalBrowser` 应输出 `PASS`。它启动本地 HTTPS 认证中心和测试身份源，通过 Playwright 让浏览器在首次登录和复用会话时分别提交原生授权表单，验证来源、回调及查询参数保护。仅用 HTTP 客户端手填 `Origin` 无法发现浏览器受响应头影响而发送 `null` 的问题。CI 使用预装的 Chrome，本地也可设置 `export KRUN_TEST_BROWSER_CHANNEL=chrome` 使用已安装的 Chrome。
+
+控制台浏览器用例会建立独立 schema，启动同源控制台并用真实 CLI 管理环境策略和 Service Token。预期 Playwright 输出 `1 passed`。测试不依赖公司身份源。
 
 Docker Desktop 或 OrbStack 需支持容器通过 `host.docker.internal` 访问宿主机。使用当前目录的 Runtime 镜像联调 Go、Rust 和 workerd。测试替代 Kubernetes 节点发现和上游 OIDC 服务，实际完成浏览器回跳、PKCE、入口凭据验证、业务断言签发及机器凭据撤销。
 
