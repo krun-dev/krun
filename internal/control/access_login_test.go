@@ -86,6 +86,12 @@ func newVisitorFixture(t *testing.T) *visitorFixture {
 				"userinfo_endpoint": origin + "/userinfo",
 				"jwks_uri":          origin + "/certs", "id_token_signing_alg_values_supported": []string{"RS256"},
 			})
+		case "/authorize":
+			// The browser test follows the redirect instead of extracting the grant manually.
+			q := r.URL.Query()
+			v.grants.Store("alice", q)
+			params := url.Values{"state": {q.Get("state")}, "code": {"alice"}}
+			http.Redirect(w, r, q.Get("redirect_uri")+"?"+params.Encode(), http.StatusFound)
 		case "/certs":
 			json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "fixture", Use: "sig", Algorithm: "RS256"}}})
 		case "/token":
@@ -267,6 +273,9 @@ func (v *visitorFixture) begin() string {
 func (v *visitorFixture) authenticate(location, user string, status int) *httptest.ResponseRecorder {
 	v.t.Helper()
 	begin := v.page(location, nil, nil, 302)
+	if got := begin.Result().Header.Get("Referrer-Policy"); got != "no-referrer" {
+		v.t.Fatalf("login redirect Referrer-Policy = %q, want no-referrer", got)
+	}
 	grant := visitorLocation(v.t, begin).Query()
 	if grant.Get("redirect_uri") != "https://access.example.org/cdn-cgi/access/callback/company" || grant.Get("nonce") == "" {
 		v.t.Fatal("invalid OAuth request")
@@ -421,11 +430,31 @@ func (v *visitorFixture) testCLI() {
 		CLIState: securetoken.Random(), Challenge: oauth2.S256ChallengeFromVerifier(verifier)}
 	start := v.internal("start", input, 200)
 	page := v.page(start["location"].(string), nil, nil, 200)
+	if got := page.Result().Header.Get("Referrer-Policy"); got != "strict-origin" {
+		v.t.Fatalf("CLI approval Referrer-Policy = %q, want strict-origin", got)
+	}
 	match := regexp.MustCompile(`name="state" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
 	if len(match) != 2 {
 		v.t.Fatal("missing CLI confirmation")
 	}
-	confirmed := v.page(v.server.Config.Access.PublicURL+accessPrefix+"approve", url.Values{"state": {match[1]}}, page.Result().Cookies()[0], 303)
+	approve := v.server.Config.Access.PublicURL + accessPrefix + "approve"
+	form := url.Values{"state": {match[1]}}
+	flow := page.Result().Cookies()[0]
+	for _, origin := range []string{"", "null", "https://other.example.org"} {
+		req := httptest.NewRequest(http.MethodPost, approve, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		req.AddCookie(v.sso)
+		req.AddCookie(flow)
+		w := httptest.NewRecorder()
+		v.server.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || strings.TrimSpace(w.Body.String()) != "Invalid origin" {
+			v.t.Fatalf("expected origin rejection for %q, got status %d", origin, w.Code)
+		}
+	}
+	confirmed := v.page(approve, form, flow, http.StatusSeeOther)
 	dest := visitorLocation(v.t, confirmed)
 	if dest.Query().Get("state") != input.CLIState || dest.Host != "127.0.0.1:58545" {
 		v.t.Fatal("invalid CLI redirect")

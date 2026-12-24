@@ -36,6 +36,11 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Test native Krun Access approval in Chrome
+        run: go test -count=1 -v -tags accessbrowser ./internal/control -run '^TestAccessApprovalBrowser$'
+        env:
+          KRUN_TEST_BROWSER_CHANNEL: chrome
+          KRUN_TEST_POSTGRES_URL: postgres://krun:krun_test@127.0.0.1:5432/krun_test?sslmode=disable
       - name: Check frontend formatting
         run: npm run check:web-format
       - run: npm run test:permissions

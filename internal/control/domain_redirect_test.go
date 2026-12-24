@@ -224,3 +224,38 @@ func TestConsoleDomainRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserOriginSerialization(t *testing.T) {
+	for _, tc := range []struct {
+		configured string
+		browser    string
+		want       bool
+	}{
+		{"https://Console.Example.org:443", "https://console.example.org", true},
+		{"https://Access.Example.org", "https://access.example.org", true},
+		{"http://LOCALHOST:80", "http://localhost", true},
+		{"https://console.example.org:8443", "https://console.example.org:8443", true},
+		{"https://console.example.org:8443", "https://console.example.org", false},
+		{"https://console.example.org", "http://console.example.org", false},
+		{"https://console.example.org", "https://other.example.org", false},
+		{"https://console.example.org", "null", false},
+	} {
+		s := &Server{Config: appconfig.Config{PublicURL: tc.configured}}
+		r := httptest.NewRequest(http.MethodPost, "/api/auth/csrf", nil)
+		r.Header.Set("Origin", tc.browser)
+		r.Header.Set("X-CSRF-Token", "expected")
+		if got := s.validCSRF(r, "expected"); got != tc.want {
+			t.Errorf("configured %q, browser %q: validCSRF = %v", tc.configured, tc.browser, got)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Add("Origin", "https://console.example.org")
+	req.Header.Add("Origin", "https://other.example.org")
+	if matchesBrowserOrigin(req, "https://console.example.org") {
+		t.Error("ambiguous Origin accepted")
+	}
+	if !sameOriginHost("console.example.org", "https://Console.Example.org:443") ||
+		sameOriginHost("console.example.org:8443", "https://console.example.org") {
+		t.Error("alternate console routing must distinguish non-default ports")
+	}
+}

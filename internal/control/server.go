@@ -295,7 +295,7 @@ func (s *Server) routes() {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.accessMux != nil && sameOriginHost(strings.TrimSuffix(r.Host, ":443"), s.Config.Access.PublicURL) {
+	if s.accessMux != nil && sameOriginHost(r.Host, s.Config.Access.PublicURL) {
 		s.serveAccess(w, r)
 		return
 	}
@@ -393,7 +393,7 @@ func (s *Server) cookie(r *http.Request, kind string) string {
 }
 
 func (s *Server) validCSRF(r *http.Request, expected string) bool {
-	if r.Header.Get("Origin") != s.Config.PublicURL {
+	if !matchesBrowserOrigin(r, s.Config.PublicURL) {
 		return false
 	}
 	value := r.Header.Get("X-CSRF-Token")
@@ -747,7 +747,7 @@ func (s *Server) providersHandler(w http.ResponseWriter, r *http.Request) {
 // csrfHandler issues the token a browser needs before a mutating request. It
 // touches only the session or browser row involved.
 func (s *Server) csrfHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != s.Config.PublicURL {
+	if !matchesBrowserOrigin(r, s.Config.PublicURL) {
 		s.writeError(w, r, problem(403, "CSRF_INVALID", "CSRF verification failed"))
 		return
 	}

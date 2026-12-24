@@ -56,7 +56,7 @@ func (s *Server) accessPage(next func(http.ResponseWriter, *http.Request) error)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		if r.Method == http.MethodPost && r.Header.Get("Origin") != s.Config.Access.PublicURL {
+		if r.Method == http.MethodPost && !matchesBrowserOrigin(r, s.Config.Access.PublicURL) {
 			http.Error(w, "Invalid origin", http.StatusForbidden)
 			return
 		}

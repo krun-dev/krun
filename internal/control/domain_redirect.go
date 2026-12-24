@@ -41,9 +41,31 @@ func (s *Server) initRedirectServer() {
 	s.redirectServer = &alternate
 }
 
+// Browsers lowercase DNS names and omit default ports when serializing an
+// origin. Keep the configured URL intact for registered OAuth redirect URIs.
+func browserAuthority(scheme, host string) string {
+	switch scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return strings.ToLower(host)
+}
+
 func sameOriginHost(host, origin string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && strings.EqualFold(host, u.Host)
+	return err == nil && browserAuthority(u.Scheme, host) == browserAuthority(u.Scheme, u.Host)
+}
+
+func matchesBrowserOrigin(r *http.Request, configured string) bool {
+	values := r.Header.Values("Origin")
+	if len(values) != 1 || values[0] == "" || values[0] == "null" {
+		return false
+	}
+	// Only normalize trusted configuration. Compare the entire header verbatim.
+	u, err := url.Parse(configured)
+	return err == nil && u.Host != "" && values[0] == u.Scheme+"://"+browserAuthority(u.Scheme, u.Host)
 }
 
 func (s *Server) consoleDomainRedirect(source *url.URL) func(http.ResponseWriter, *http.Request) bool {
