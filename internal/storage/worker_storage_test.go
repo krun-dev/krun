@@ -52,6 +52,43 @@ func TestPostgresR2BindingsAndRuntimeAuthorization(t *testing.T) {
 	if _, err := s.RuntimeBucket(ctx, "version-r2", "FORGED", "default"); err == nil {
 		t.Fatal("forged binding allowed")
 	}
+	// An uploaded version may serve its own URL without any deployment.
+	exec := func(query string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE krun_worker_environments SET version_id='' WHERE worker_id='svc-r2';
+		UPDATE krun_worker_versions SET version_url=true WHERE version_id='version-r2';
+		INSERT INTO worker_runtime_bindings(host,pool,worker_id,env_name,enabled,public,fixed_version_id,expires_at)
+		VALUES ('version-r2.workers.test','default','svc-r2','production',true,false,'version-r2',now()+interval '1 hour')`)
+	checkURL := func(want bool) {
+		t.Helper()
+		_, bucketErr := s.RuntimeBucket(ctx, "version-r2", "IMAGES", "default")
+		_, callerErr := s.ServiceBindingCaller(ctx, "version-r2", "default")
+		if (bucketErr == nil) != want || (callerErr == nil) != want {
+			t.Fatalf("version URL allowed=%v: bucket=%v caller=%v", want, bucketErr, callerErr)
+		}
+	}
+	checkURL(true)
+	for _, change := range []string{
+		"pool='other'", "env_name='other'", "worker_id='other'", "enabled=false",
+		"expires_at=now()", "fixed_version_id='other'",
+	} {
+		exec("UPDATE worker_runtime_bindings SET " + change)
+		checkURL(false)
+		exec(`UPDATE worker_runtime_bindings SET pool='default', env_name='production', worker_id='svc-r2',
+			enabled=true, expires_at=now()+interval '1 hour', fixed_version_id='version-r2'`)
+	}
+	exec("UPDATE krun_worker_versions SET version_url=false WHERE version_id='version-r2'")
+	checkURL(false)
+	exec("UPDATE krun_worker_versions SET version_url=true WHERE version_id='version-r2'")
+	checkURL(true)
+	loaded, err = s.Open(ctx, PartitionWorkers)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if version := loaded.Workers.Versions["version-r2"]; version.CreatedBy != "author-id" || version.CreatedByName != "Version Author" {
 		t.Fatalf("version lost author: %+v", version)
 	}

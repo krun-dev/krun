@@ -240,6 +240,9 @@ let controlAvailable = true;
 let failedControlPolls = 0;
 let lastConfigProof = Date.now();
 let activeVersion;
+let hyperdriveReads = 0;
+const previewHost = "version.wrangler.test";
+let previewVersion;
 let untracedVersion;
 let untracedArtifact;
 let untracedDescriptor;
@@ -332,6 +335,7 @@ const server = createServer((request, response) => {
       const host = request.headers["x-krun-host"];
       const alternate = new Map([
         [activeHost, activeVersion],
+        [previewHost, previewVersion],
         [untracedHost, untracedVersion],
         [experimentalHost, experimentalVersion],
       ]);
@@ -364,7 +368,30 @@ const server = createServer((request, response) => {
       response.end(JSON.stringify(experimentalDescriptor));
       return;
     }
-    const assetsVersion = [version, activeVersion, untracedVersion, experimentalVersion].find(
+    if (
+      request.url ===
+      "/api/internal/workers/versions/" + previewVersion.id + "/hyperdrive-direct"
+    ) {
+      hyperdriveReads++;
+      if (hyperdriveReads === 1) {
+        response.writeHead(404);
+        response.end();
+        return;
+      }
+      response.end(
+        JSON.stringify({
+          DB: "postgresql://fixture@database.example.test/orders?sslmode=verify-full",
+        }),
+      );
+      return;
+    }
+    const assetsVersion = [
+      version,
+      activeVersion,
+      previewVersion,
+      untracedVersion,
+      experimentalVersion,
+    ].find(
       (candidate) => request.url === "/api/internal/workers/versions/" + candidate?.id + "/assets",
     );
     if (assetsVersion) {
@@ -432,6 +459,7 @@ try {
   };
   assert.deepEqual(version.compatibility_flags, ["nodejs_compat"]);
   activeVersion = { ...version, id: "rel_wrangler_active" };
+  previewVersion = { ...version, id: "rel_preview", hyperdrive_bindings: { DB: "config" } };
   const untracedMain = {
     name: "untraced.mjs",
     path: "modules/untraced.mjs",
@@ -542,7 +570,7 @@ const config :W.Config = (
  services = [
   (name="entry",worker=(modules=[(name="entry.js",esModule=embed ${JSON.stringify(entryPath)}),${embeddedModules.join(",")}],compatibilityDate="2026-09-28",compatibilityFlags=["experimental","enable_ctx_exports","enable_request_signal","request_signal_passthrough"],bindings=[
    (name="CACHE_SOURCE",text=embed ${JSON.stringify(path.join(runtimeRoot, "cache.js"))}),(name="LOADER",workerLoader=(id="krun-wrangler-artifact-smoke")),
-   (name="PLATFORM",service="platform"),(name="POOL_COORDINATOR",service="platform"),(name="POD_NAME",text="pod"),(name="POD_UID",text="uid"),(name="RUNTIME_TOKEN",text="runtime-token"),(name="MANAGEMENT_TOKEN",text="management-token"),(name="RUNTIME_POOL",text="default"),(name="ASSETS_CACHE_MAX",text="1048576")
+   (name="HYPERDRIVE_DIRECT_EGRESS",service="storage"),(name="PLATFORM",service="platform"),(name="POOL_COORDINATOR",service="platform"),(name="POD_NAME",text="pod"),(name="POD_UID",text="uid"),(name="RUNTIME_TOKEN",text="runtime-token"),(name="MANAGEMENT_TOKEN",text="management-token"),(name="RUNTIME_POOL",text="default"),(name="ASSETS_CACHE_MAX",text="1048576")
   ],globalOutbound="storage")),
   (name="platform",external=(address="127.0.0.1:${platformPort}",http=())),
   (name="storage",network=(allow=["127.0.0.1/32"]))
@@ -720,6 +748,16 @@ const config :W.Config = (
     "streaming activity tracking must not grant experimental flags to user Workers",
   );
   assert.match(output, /compatibility flag experimental is experimental/);
+
+  // A failed source promise is cached by workerd under the loader key.
+  const first = await requestWorker("/run", { host: previewHost });
+  assert.equal(first.status, 503);
+  assert.equal(JSON.parse(first.body).code, "PLATFORM_DEPENDENCY_UNAVAILABLE");
+  assert.equal(hyperdriveReads, 1);
+  const retry = await requestWorker("/run", { host: previewHost });
+  assert.equal(retry.status, 200, retry.body + "\n" + output);
+  assert.equal(retry.headers["x-krun-version"], previewVersion.id);
+  assert.equal(hyperdriveReads, 2);
 
   controlAvailable = false;
   const downloadsBeforeOutage = artifactDownloads;

@@ -26,7 +26,6 @@ try {
   const idleWorker = {
     observeCompletion: true,
     retirementAllowed: true,
-    sourceFailed: false,
     forwarding: 0,
     inFlight: 0,
     lastAccessedAt,

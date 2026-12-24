@@ -35,7 +35,7 @@ func (s *Store) ServiceBindingCaller(ctx context.Context, id, pool string) (doma
 		JOIN krun_resources r ON r.resource_id=v.worker_id AND r.workspace_id=v.org_id AND r.kind='worker'
 		JOIN krun_worker_environments e ON e.worker_id=v.worker_id AND e.env_name=v.env_name
 		WHERE v.version_id=$1 AND p.pool_id=$2 AND p.role='primary' AND p.state='active' AND e.enabled
-		AND (v.version_id IN (e.version_id,e.candidate_version_id) OR EXISTS (
+		AND (v.version_id IN (e.version_id,e.candidate_version_id) OR `+liveVersionURL+` OR EXISTS (
 			SELECT 1 FROM krun_worker_versions src
 			JOIN krun_worker_environments active ON active.worker_id=src.worker_id AND active.env_name=src.env_name
 			CROSS JOIN LATERAL jsonb_each(src.service_bindings) b

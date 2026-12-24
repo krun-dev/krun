@@ -8,7 +8,18 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-// RuntimeBucket resolves exactly one live, currently deployed binding. No hot
+// A Version URL serves before deployment. Require its live route in the
+// authenticated placement, not just the upload flag (which survives expiry).
+// Callers join version v and placement p and check the enabled environment.
+const liveVersionURL = `(v.version_url AND EXISTS (
+	SELECT 1 FROM worker_runtime_bindings route
+	JOIN krun_workers owner ON owner.worker_id=route.worker_id AND owner.org_id=v.org_id
+	WHERE route.worker_id=v.worker_id AND route.env_name=v.env_name
+	AND route.fixed_version_id=v.version_id AND route.pool=p.pool_id
+	AND route.enabled AND route.expires_at>now() AND NOT owner.preview_urls_disabled
+))`
+
+// RuntimeBucket resolves exactly one live binding. No hot
 // path writes or tenant-wide IAM/state load are needed.
 func (s *Store) RuntimeBucket(ctx context.Context, versionID, binding, pool string) (domain.WorkerBucket, error) {
 	var bucket domain.WorkerBucket
@@ -19,8 +30,10 @@ func (s *Store) RuntimeBucket(ctx context.Context, versionID, binding, pool stri
  JOIN krun_worker_environments e ON e.worker_id=v.worker_id AND e.env_name=v.env_name AND e.enabled
  JOIN krun_workers w ON w.worker_id=v.worker_id AND w.org_id=v.org_id
  JOIN krun_organizations o ON o.org_id=r.org_id
- WHERE v.version_id=$1 AND (v.r2_bindings ? $2) AND EXISTS(SELECT 1 FROM krun_worker_placements p WHERE p.worker_id=v.worker_id AND p.org_id=v.org_id AND p.pool_id=$3 AND p.state IN ('preparing','ready','active'))
- AND (v.version_id IN (e.version_id,e.candidate_version_id) OR EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE v.version_id IN (d.version_id,d.candidate_version_id) AND d.committed_at IS NOT NULL AND d.expires_at>now()))`, versionID, binding, pool).Scan(&bucket.ID, &bucket.Organization, &bucket.Name, &bucket.Store, &bucket.Enabled, &bucket.Revision, &bucket.Created)
+ JOIN krun_worker_placements p ON p.worker_id=v.worker_id AND p.org_id=v.org_id
+    AND p.pool_id=$3 AND p.state IN ('preparing','ready','active')
+ WHERE v.version_id=$1 AND (v.r2_bindings ? $2)
+ AND (v.version_id IN (e.version_id,e.candidate_version_id) OR `+liveVersionURL+` OR EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE v.version_id IN (d.version_id,d.candidate_version_id) AND d.committed_at IS NOT NULL AND d.expires_at>now()))`, versionID, binding, pool).Scan(&bucket.ID, &bucket.Organization, &bucket.Name, &bucket.Store, &bucket.Enabled, &bucket.Revision, &bucket.Created)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = domain.NotFound()
 	}
