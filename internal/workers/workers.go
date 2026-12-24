@@ -536,12 +536,7 @@ func (s *Service) WorkerList(ctx context.Context, st *domain.State, p authorizat
 			out = append(out, summary)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Name == out[j].Name {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].Name < out[j].Name
-	})
+	// The native page orders all candidates, including those hidden by permissions.
 	return out, Read, nil
 
 }

@@ -3,8 +3,9 @@ import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { listHyperdrive } from "@/lib/cloudflare";
 import { api, type List } from "@/lib/api";
-import { errorMessage, t } from "@/lib/i18n";
+import { errorMessage, locale, t } from "@/lib/i18n";
 import {
+  creationMicros,
   workspaceBase,
   workspaceHref,
   type Workspace,
@@ -301,15 +302,20 @@ function ResourceList({
         workspace,
         item,
         id: itemID(resource, item),
+        created: creationMicros(item.created_at),
         name: item.name || item.host || item.id || "",
       })),
     )
     .filter(
       ({ id, name }) => id.toLowerCase().includes(query) || name.toLowerCase().includes(query),
     )
-    .sort(
-      (a, b) => a.name.localeCompare(b.name) || a.workspace.name.localeCompare(b.workspace.name),
-    );
+    .sort((a, b) => {
+      if (a.created !== b.created) return b.created - a.created;
+      if (Number.isFinite(a.created) && a.item.id !== b.item.id) {
+        return (a.item.id || "") < (b.item.id || "") ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name) || a.workspace.name.localeCompare(b.workspace.name);
+    });
   const pageSize = 30;
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const currentPage = Math.min(page, pages);
@@ -455,7 +461,7 @@ function ResourceList({
                 {
                   title: t("创建时间"),
                   render: ({ item }) =>
-                    item.created_at ? new Date(item.created_at).toLocaleString() : "—",
+                    item.created_at ? new Date(item.created_at).toLocaleString(locale()) : "—",
                 },
               ]}
             />

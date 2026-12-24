@@ -92,6 +92,7 @@ type Policy struct {
 }
 
 type APIKey struct {
+	Created      time.Time  `json:"created_at,omitzero"`
 	Workspace    string     `json:"workspace_id,omitempty"`
 	CreatedBy    string     `json:"created_by,omitempty"`
 	ID           string     `json:"id"`

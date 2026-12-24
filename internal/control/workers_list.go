@@ -2,7 +2,7 @@ package control
 
 import (
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,9 +32,6 @@ func workerListOptions(r *http.Request) (workerListQuery, error) {
 }
 
 func (query workerListQuery) matches(id string, names ...string) bool {
-	if id <= query.after {
-		return false
-	}
 	search := strings.ToLower(query.search)
 	if strings.Contains(strings.ToLower(id), search) {
 		return true
@@ -69,19 +66,22 @@ func workerPage(st *State, r *http.Request, summaries []workerapp.WorkerSummary)
 			ids = append(ids, resource.ID)
 		}
 	}
-	sort.Strings(ids)
+	slices.SortFunc(ids, func(a, b string) int {
+		return compareCreated(st.Resources[a].Created, a, st.Resources[b].Created, b)
+	})
 	next := ""
 	if len(ids) > query.limit {
 		ids = ids[:query.limit]
-		next = ids[len(ids)-1]
+		last := st.Resources[ids[len(ids)-1]]
+		next = creationCursor(last.Created, last.ID)
 	}
-	included := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		included[id] = true
-	}
-	items := []workerapp.WorkerSummary{}
+	visible := make(map[string]workerapp.WorkerSummary, len(summaries))
 	for _, summary := range summaries {
-		if included[summary.ID] {
+		visible[summary.ID] = summary
+	}
+	items := make([]workerapp.WorkerSummary, 0, len(ids))
+	for _, id := range ids {
+		if summary, ok := visible[id]; ok {
 			summary.Resource = presentResource(st, summary.Resource)
 			items = append(items, summary)
 		}

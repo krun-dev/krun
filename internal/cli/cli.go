@@ -583,7 +583,7 @@ Organizations and access
 Diagnostics
   krun system pool-manifests POOL_ID
   krun check --action ACTION --kind KIND --id ID [--env global]
-  krun platform workers | buckets | api-keys [--q TEXT] [--after ID]
+  krun platform workers | buckets | api-keys [--q TEXT] [--limit N] [--after CURSOR]
   krun platform bucket-usage --org ID [--workspace ID] --id BUCKET_ID [--after CURSOR]
   krun platform overview | info | search | people | spaces | domains | hyperdrive | activity | instances | cleanup | risks | usage | providers | transfers [--q TEXT] [--status STATE] [--month YYYY-MM] [--limit N] [--after OFFSET] [--category build|release] [--from RFC3339]
   krun platform limits --org ID --file FILE | diagnose --file FILE | user --id ID --file FILE

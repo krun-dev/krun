@@ -62,7 +62,7 @@ func cfHyperdriveConfig(config domain.HyperdriveConfig) map[string]any {
 		scheme = "postgresql"
 	}
 	return map[string]any{
-		"id": config.ID, "name": config.Name,
+		"id": config.ID, "name": config.Name, "created_on": config.Created,
 		"origin": map[string]any{
 			"scheme": scheme, "host": config.Host, "port": config.Port,
 			"database": config.Database, "user": config.User,

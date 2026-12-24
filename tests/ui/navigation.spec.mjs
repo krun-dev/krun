@@ -1289,7 +1289,7 @@ test("external collaborators open Workspaces without organization membership", a
         },
       ],
       "/api/v1/orgs/company/workspaces/ws-tools/workers": [
-        { id: "worker-tools", name: "tools-api", kind: "worker", environments: [] },
+        { id: "worker-tools", name: "tools-api", kind: "worker", environments: [], created_at: "2026-10-14T09:00:00Z" },
       ],
     },
   });
@@ -1301,6 +1301,7 @@ test("external collaborators open Workspaces without organization membership", a
   await page.locator("aside").getByRole("link", { name: "Workers", exact: true }).click();
   const orders = page.getByRole("row", { name: /orders-api/ });
   const tools = page.getByRole("row", { name: /tools-api/ });
+  await expect(page.locator("tbody tr").first()).toContainText("tools-api");
   await expect(orders).toContainText("Orders · Example Company");
   await expect(tools).toContainText("Tools · Example Company");
   await expect(page.getByRole("button", { name: "创建 Worker", exact: true })).toHaveCount(0);
@@ -1658,6 +1659,36 @@ async function markPlatform(page, name, controls) {
     .locator(".platform-annotation")
     .evaluateAll((nodes) => nodes.forEach((n) => n.remove()));
 }
+
+test("platform Workers show creation times in server order", async ({ page }) => {
+  await platformFixture(page);
+  const items = [
+    { id: "worker-reports", name: "reports-api", created_at: "2026-12-22T09:30:00Z" },
+    { id: "worker-images", name: "images", created_at: "2026-12-21T07:15:00Z" },
+    { id: "worker-events", name: "events", created_at: "2026-12-18T08:00:00Z" },
+  ].map((item) => ({
+    ...item, organization_id: "org-a", organization_name: "数据平台",
+    workspace_id: "ws-a", workspace_name: "数据服务", pool: "default", enabled: true,
+    bindings: item.name + ".example.com",
+  }));
+  await page.route("**/api/v1/system/inventory/workers?*", (route) => route.fulfill({ json: { items } }));
+  await page.goto(origin + "/?view=system&page=workers&workspace=org-a");
+  const rows = page.locator("tbody tr");
+  await expect(rows).toHaveCount(items.length);
+  for (const [i, item] of items.entries()) {
+    await expect(rows.nth(i).locator("time")).toHaveAttribute("datetime", item.created_at);
+  }
+  await markPlatform(page, "platform-workers-order", [
+    page.locator("aside").getByText("全平台 Workers", { exact: true }),
+    rows.first().locator("time").locator(".."),
+  ]);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.addInitScript(() => localStorage.setItem("krun.theme", "dark"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(rows.first().locator("time")).toBeVisible();
+  await expect(rows.first()).toContainText("reports-api");
+});
 
 test("platform overview filters activity and preserves the system view", async ({ page }) => {
   await platformFixture(page);
