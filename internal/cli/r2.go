@@ -17,10 +17,11 @@ import (
 )
 
 const r2Help = `Usage: krun r2 bucket|object COMMAND [--org ID] [--workspace ID]
-  bucket list|info|create|update
+  bucket list|info|create|update|delete
   object list|head|put|get|delete|url
 
-Bucket creation takes NAME. Bucket info and update take BUCKET.
+Bucket creation takes NAME. Bucket info, update and delete take BUCKET.
+Object list takes BUCKET (positional or --bucket).
 Object head, put, get, delete and url take BUCKET/KEY.
 `
 
@@ -54,24 +55,31 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 	case "list":
 	case "create":
 		operandName = "NAME"
-	case "info", "update":
+	case "info", "update", "delete":
 		operandName = "BUCKET"
 		if action == "update" {
 			f.BoolVar(&enabled, "enabled", true, "Enable or disable the logical bucket")
+		}
+		if action == "update" || action == "delete" {
 			f.Int64Var(&revision, "revision", -1, "Expected bucket revision (default: read it)")
 		}
 	default:
 		return fmt.Errorf("unknown R2 bucket command %q", action)
 	}
 	if operandName != "" {
-		value, args = operand(args)
 		f.Usage = func() {
 			fmt.Fprintf(c.Err, "Usage: krun r2 bucket %s %s [options]\n", action, operandName)
 			f.PrintDefaults()
 		}
-	}
-	if err := parseFlags(f, args); err != nil {
-		return err
+		var err error
+		value, err = parseFlagsWithOperand(f, args, operandName)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := parseFlags(f, args); err != nil {
+			return err
+		}
 	}
 	base, err := scope.base()
 	if err != nil {
@@ -80,9 +88,6 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 	path := base + "/buckets"
 	if action == "list" {
 		return c.call(ctx, "GET", path, nil)
-	}
-	if err := requireOperand(value, operandName); err != nil {
-		return err
 	}
 	if action == "create" {
 		name, err := resourcename.Make(value, 3, resourcename.ResourceMax)
@@ -103,7 +108,9 @@ func (c *Client) r2Bucket(ctx context.Context, action string, args []string) err
 	if action == "info" {
 		return c.call(ctx, "GET", path, nil)
 	}
-	if !flagSet(f, "enabled") {
+	if action == "delete" {
+		enabled = false
+	} else if !flagSet(f, "enabled") {
 		return errors.New("specify --enabled=true or --enabled=false")
 	}
 	if revision < 0 {
@@ -124,12 +131,15 @@ func (c *Client) r2Object(ctx context.Context, action string, args []string) err
 	var limit int
 	var force, pipe bool
 	if action == "list" {
-		f.StringVar(&bucket, "bucket", "", "Bucket name or ID")
+		f.StringVar(&bucket, "bucket", "", "Bucket name or ID (also accepted as a positional argument)")
 		f.StringVar(&prefix, "prefix", "", "Object key prefix")
 		f.StringVar(&cursor, "cursor", "", "Pagination cursor")
 		f.IntVar(&limit, "limit", 100, "Page size (1–1000)")
+		f.Usage = func() {
+			fmt.Fprintln(c.Err, "Usage: krun r2 object list [BUCKET] [options]")
+			f.PrintDefaults()
+		}
 	} else {
-		reference, args = operand(args)
 		f.Usage = func() {
 			fmt.Fprintf(c.Err, "Usage: krun r2 object %s BUCKET/KEY [options]\n", action)
 			f.PrintDefaults()
@@ -153,8 +163,23 @@ func (c *Client) r2Object(ctx context.Context, action string, args []string) err
 	default:
 		return fmt.Errorf("unknown R2 object command %q", action)
 	}
-	if err := parseFlags(f, args); err != nil {
-		return err
+	if action == "list" {
+		positionalBucket, err := parseFlagsWithOptionalOperand(f, args)
+		if err != nil {
+			return err
+		}
+		if positionalBucket != "" {
+			if bucket != "" && bucket != positionalBucket {
+				return errors.New("bucket positional argument conflicts with --bucket")
+			}
+			bucket = positionalBucket
+		}
+	} else {
+		var err error
+		reference, err = parseFlagsWithOperand(f, args, "BUCKET/KEY")
+		if err != nil {
+			return err
+		}
 	}
 	base, err := scope.base()
 	if err != nil {
@@ -163,7 +188,7 @@ func (c *Client) r2Object(ctx context.Context, action string, args []string) err
 	query := url.Values{}
 	if action == "list" {
 		if bucket == "" || limit < 1 || limit > 1000 {
-			return errors.New("--bucket is required and --limit must be between 1 and 1000")
+			return errors.New("BUCKET (or --bucket) is required and --limit must be between 1 and 1000")
 		}
 		query.Set("prefix", prefix)
 		query.Set("cursor", cursor)
@@ -171,7 +196,7 @@ func (c *Client) r2Object(ctx context.Context, action string, args []string) err
 	} else {
 		bucket, key, _ = strings.Cut(reference, "/")
 		if bucket == "" || key == "" {
-			return errors.New("BUCKET/KEY is required before the options")
+			return errors.New("BUCKET/KEY is required")
 		}
 		query.Set("key", key)
 	}

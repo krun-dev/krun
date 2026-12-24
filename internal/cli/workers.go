@@ -64,13 +64,24 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 func (c *Client) workerLogEntries(ctx context.Context, args []string) error {
 	f := flags("workers log-entries", c.Err)
 	target := c.workerFlags(f)
-	environment := f.String("environment", "production", "Worker environment")
+	env := f.String("env", "production", "Worker environment")
+	environment := f.String("environment", "", "Alias for --env")
 	minutes := f.Int("minutes", 60, "Look back this many minutes (1–1440)")
 	limit := f.Int("limit", 100, "Maximum number of log entries (1–200)")
 	level := f.String("level", "", "Log level: debug, log, info, warn, error")
 	base, err := target.path(f, args)
 	if err != nil {
 		return err
+	}
+	selectedEnv := *env
+	if flagSet(f, "environment") {
+		if flagSet(f, "env") && *env != *environment {
+			return errors.New("--env and --environment cannot disagree")
+		}
+		selectedEnv = *environment
+	}
+	if selectedEnv == "" {
+		return errors.New("--env is required")
 	}
 	if *minutes < 1 || *minutes > 1440 || *limit < 1 || *limit > 200 {
 		return errors.New("--minutes must be 1–1440 and --limit must be 1–200")
@@ -84,7 +95,7 @@ func (c *Client) workerLogEntries(ctx context.Context, args []string) error {
 	if *level != "" {
 		query.Set("level", *level)
 	}
-	path := base + "/environments/" + url.PathEscape(*environment) + "/log-entries?" + query.Encode()
+	path := base + "/environments/" + url.PathEscape(selectedEnv) + "/log-entries?" + query.Encode()
 	return c.call(ctx, "GET", path, nil)
 }
 

@@ -65,7 +65,7 @@ func (s *Server) cfBucketCreate(st *domain.State, p authorization.Principal, r *
 		return nil, 0, domain.Problem(422, "UNSUPPORTED_STORAGE_OPTION", "Bucket placement and storage class are deployment configured")
 	}
 	out, err := s.Application(r).BucketCreate(st, p, accountID(r), input.Name)
-	return map[string]any{"name": out.Name, "creation_date": out.Created, "location": "auto", "storage_class": "Standard"}, 200, err
+	return map[string]any{"id": out.ID, "name": out.Name, "creation_date": out.Created, "location": "auto", "storage_class": "Standard"}, 200, err
 }
 
 func (s *Server) cfBucketDelete(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {

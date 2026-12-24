@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"net/url"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/securetoken"
+	"github.com/spf13/pflag"
 )
 
 type resourceScope struct {
@@ -19,7 +19,7 @@ type resourceScope struct {
 	workspace *string
 }
 
-func (c *Client) resourceFlags(f *flag.FlagSet) resourceScope {
+func (c *Client) resourceFlags(f *pflag.FlagSet) resourceScope {
 	return resourceScope{
 		org:       c.orgFlag(f),
 		workspace: f.String("workspace", "", "Workspace ID"),
@@ -57,14 +57,14 @@ type workerScope struct {
 	worker *string
 }
 
-func (c *Client) workerFlags(f *flag.FlagSet) workerScope {
+func (c *Client) workerFlags(f *pflag.FlagSet) workerScope {
 	return workerScope{
 		resourceScope: c.resourceFlags(f),
 		worker:        f.String("worker", "", "Worker ID, locator or full resource path"),
 	}
 }
 
-func parseFlags(f *flag.FlagSet, args []string) error {
+func parseFlags(f *pflag.FlagSet, args []string) error {
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -72,6 +72,32 @@ func parseFlags(f *flag.FlagSet, args []string) error {
 		return errors.New("unexpected positional arguments")
 	}
 	return nil
+}
+
+func parseFlagsWithOperand(f *pflag.FlagSet, args []string, name string) (string, error) {
+	if err := f.Parse(args); err != nil {
+		return "", err
+	}
+	if f.NArg() == 0 {
+		return "", fmt.Errorf("%s is required", name)
+	}
+	if f.NArg() > 1 {
+		return "", errors.New("unexpected positional arguments")
+	}
+	return f.Arg(0), nil
+}
+
+func parseFlagsWithOptionalOperand(f *pflag.FlagSet, args []string) (string, error) {
+	if err := f.Parse(args); err != nil {
+		return "", err
+	}
+	if f.NArg() > 1 {
+		return "", errors.New("unexpected positional arguments")
+	}
+	if f.NArg() == 1 {
+		return f.Arg(0), nil
+	}
+	return "", nil
 }
 
 func cloudflareAccount(account string) string {
@@ -106,14 +132,23 @@ func organizationPath(org string) (string, error) {
 	return "/api/v1/orgs/" + url.PathEscape(org), nil
 }
 
-func (s workerScope) path(f *flag.FlagSet, args []string) (string, error) {
+func (s workerScope) path(f *pflag.FlagSet, args []string) (string, error) {
 	if err := parseFlags(f, args); err != nil {
 		return "", err
 	}
 	return s.resolvedPath(f)
 }
 
-func (s workerScope) resolvedPath(f *flag.FlagSet) (string, error) {
+func (s workerScope) pathWithOperand(f *pflag.FlagSet, args []string, name string) (string, string, error) {
+	value, err := parseFlagsWithOperand(f, args, name)
+	if err != nil {
+		return "", "", err
+	}
+	base, err := s.resolvedPath(f)
+	return base, value, err
+}
+
+func (s workerScope) resolvedPath(f *pflag.FlagSet) (string, error) {
 	base, err := s.collectionPath(f)
 	if err != nil {
 		return "", err
@@ -124,7 +159,7 @@ func (s workerScope) resolvedPath(f *flag.FlagSet) (string, error) {
 	return base + "/" + url.PathEscape(*s.worker), nil
 }
 
-func (s workerScope) collectionPath(f *flag.FlagSet) (string, error) {
+func (s workerScope) collectionPath(f *pflag.FlagSet) (string, error) {
 	if err := resolveScopedPath(f, "workers", s.org, s.workspace, s.worker); err != nil {
 		return "", err
 	}
@@ -135,11 +170,11 @@ func (s workerScope) collectionPath(f *flag.FlagSet) (string, error) {
 	return base + "/workers", nil
 }
 
-func resolveResourcePath(f *flag.FlagSet, collection string, org, resource *string) error {
+func resolveResourcePath(f *pflag.FlagSet, collection string, org, resource *string) error {
 	return resolveScopedPath(f, collection, org, nil, resource)
 }
 
-func resolveScopedPath(f *flag.FlagSet, collection string, org, workspace, resource *string) error {
+func resolveScopedPath(f *pflag.FlagSet, collection string, org, workspace, resource *string) error {
 	if !strings.Contains(*resource, "/") {
 		return nil
 	}
@@ -165,7 +200,7 @@ func resolveScopedPath(f *flag.FlagSet, collection string, org, workspace, resou
 	return nil
 }
 
-func environmentFlag(f *flag.FlagSet) *string {
+func environmentFlag(f *pflag.FlagSet) *string {
 	return f.String("env", "", "Target environment name (required)")
 }
 
@@ -191,7 +226,7 @@ func (c *Client) environment(ctx context.Context, base, name string) (domain.Wor
 	return domain.WorkerEnvironment{}, fmt.Errorf("environment %q is unavailable", name)
 }
 
-func idempotencyFlag(f *flag.FlagSet) *string {
+func idempotencyFlag(f *pflag.FlagSet) *string {
 	return f.String("idempotency-key", "", "Reuse this key with identical inputs to retry submission")
 }
 
@@ -217,7 +252,7 @@ func (c *Client) revision(ctx context.Context, base, env string, revision int, c
 	return current.Revision, nil
 }
 
-func revisionFlag(f *flag.FlagSet, description string) *int {
+func revisionFlag(f *pflag.FlagSet, description string) *int {
 	return f.Int("revision", -1, description+" (default: read the current revision)")
 }
 

@@ -222,7 +222,7 @@ func (s *Server) routes() {
 	s.workersRoutes(m)
 	s.cloudflareRoutes(m)
 	m.useScope(scopeNone)
-	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, notFound()) })
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
 	s.routeScopes = m.scopes
 	s.internalMux = http.NewServeMux()
 	s.internalMux.HandleFunc("GET /healthz", readyHandler)
@@ -257,7 +257,7 @@ func (s *Server) routes() {
 		m.Handle("/api/internal/workers/", proxy)
 	}
 	if s.Config.StaticDir == "" {
-		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, notFound()) })
+		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
 		return
 	}
 	staticRoot := s.Config.StaticDir
@@ -278,6 +278,10 @@ func (s *Server) routes() {
 	publicOrigin, _ := url.Parse(s.Config.PublicURL)
 	redirect := s.consoleDomainRedirect(publicOrigin)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if isMistypedCloudflarePath(r.URL.Path) {
+			s.writeError(w, r, s.notFoundForRequest(r))
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" {
 			s.writeError(w, r, notFound())
 			return
@@ -296,6 +300,22 @@ func (s *Server) routes() {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) notFoundForRequest(r *http.Request) error {
+	if isMistypedCloudflarePath(r.URL.Path) {
+		return problem(404, "RESOURCE_NOT_FOUND", "Resource not found. For Cloudflare-compatible APIs (Wrangler/cf), set CLOUDFLARE_API_BASE_URL to <origin>/api/v1/cloudflare/client/v4")
+	}
+	return notFound()
+}
+
+func isMistypedCloudflarePath(path string) bool {
+	if strings.HasPrefix(path, "/api/v1/cloudflare/") && !strings.HasPrefix(path, "/api/v1/cloudflare/client/v4/") {
+		return true
+	}
+	return strings.HasPrefix(path, "/accounts/") ||
+		strings.HasPrefix(path, "/client/v4/") ||
+		strings.HasPrefix(path, "/api/cloudflare/")
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

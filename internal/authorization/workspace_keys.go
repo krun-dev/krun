@@ -1,7 +1,9 @@
 package authorization
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/krun-dev/krun/internal/domain"
 )
@@ -74,8 +76,15 @@ func ValidateWorkspacePolicy(st *domain.State, p Principal, workspace string, po
 				!slices.Contains(workspaceRoleActions("workspace_admin"), action) {
 				return domain.Forbidden()
 			}
-			if !workspaceTokenAction(action) || !slices.Contains(actions[action], selector.Kind) {
-				return domain.Invalid("POLICY_INVALID", "Action is unavailable for the selected resource")
+			if !workspaceTokenAction(action) {
+				return domain.Invalid("POLICY_INVALID", fmt.Sprintf("Action %q is unavailable for Workspace Keys", action))
+			}
+			if !slices.Contains(actions[action], selector.Kind) {
+				supported := strings.Join(actions[action], ", ")
+				if supported == "" {
+					return domain.Invalid("POLICY_INVALID", fmt.Sprintf("Unknown action %q for resource kind %q", action, selector.Kind))
+				}
+				return domain.Invalid("POLICY_INVALID", fmt.Sprintf("Action %q is unavailable for resource kind %q (supported kinds: %s)", action, selector.Kind, supported))
 			}
 			envs := statement.Conditions.Environments
 			// A Worker read may be narrowed to named environments. Unrestricted

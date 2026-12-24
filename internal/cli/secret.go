@@ -27,7 +27,7 @@ func (c *Client) secret(ctx context.Context, args []string) error {
 	target := c.workerFlags(f)
 	env := f.String("env", "", "Target environment")
 	preview := f.Bool("previews-base", false, "Apply to defaults for new previews")
-	var valueFile, name, bulkFile string
+	var valueFile, name, bulkFile, operandName string
 	var revision *int
 	var key *string
 	var stage *bool
@@ -37,12 +37,9 @@ func (c *Client) secret(ctx context.Context, args []string) error {
 		revision = revisionFlag(f, "Expected deployment revision")
 		key = idempotencyFlag(f)
 		stage = f.Bool("stage", false, "Save the new version without deploying it")
-		operandName := "NAME"
+		operandName = "NAME"
 		if action == "bulk" {
-			bulkFile, args = operand(args)
 			operandName = "FILE"
-		} else {
-			name, args = operand(args)
 		}
 		f.Usage = func() {
 			fmt.Fprintf(c.Err, "Usage: krun secret %s %s [options]\n", action, operandName)
@@ -55,7 +52,19 @@ func (c *Client) secret(ctx context.Context, args []string) error {
 		return fmt.Errorf("unknown secret command %q; use krun secret --help", action)
 	}
 
-	base, err := target.path(f, args)
+	var base string
+	var err error
+	if operandName != "" {
+		var value string
+		base, value, err = target.pathWithOperand(f, args, operandName)
+		if action == "bulk" {
+			bulkFile = value
+		} else {
+			name = value
+		}
+	} else {
+		base, err = target.path(f, args)
+	}
 	if err != nil {
 		return err
 	}

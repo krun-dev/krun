@@ -3,14 +3,15 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/krun-dev/krun/internal/configfile"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/spf13/pflag"
 )
 
 type bindingsFlags struct {
@@ -20,7 +21,7 @@ type bindingsFlags struct {
 	metadata   *string
 }
 
-func workerBindingsFlags(f *flag.FlagSet) bindingsFlags {
+func workerBindingsFlags(f *pflag.FlagSet) bindingsFlags {
 	return bindingsFlags{
 		variables:  f.String("vars-file", "", "JSON or YAML variable map (replaces all variables)"),
 		buckets:    f.String("r2-bindings-file", "", "JSON or YAML map of binding names to bucket names (replaces all R2 bindings)"),
@@ -29,9 +30,9 @@ func workerBindingsFlags(f *flag.FlagSet) bindingsFlags {
 	}
 }
 
-func flagSet(f *flag.FlagSet, name string) bool {
+func flagSet(f *pflag.FlagSet, name string) bool {
 	found := false
-	f.Visit(func(option *flag.Flag) {
+	f.Visit(func(option *pflag.Flag) {
 		if option.Name == name {
 			found = true
 		}
@@ -50,7 +51,7 @@ func decodeInputFile(path string, output any) error {
 	return configfile.Decode(path, raw, output)
 }
 
-func (b bindingsFlags) input(f *flag.FlagSet) (map[string]any, error) {
+func (b bindingsFlags) input(f *pflag.FlagSet) (map[string]any, error) {
 	input := map[string]any{}
 	if *b.variables != "" {
 		var value map[string]any
@@ -179,22 +180,50 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 		return errors.New("specify at least one configuration change")
 	}
 	expected := *revision
-	if expected < 0 {
+	var currentEnv *domain.WorkerEnvironment
+	if expected < 0 || *bindings.buckets != "" || flagSet(f, "hyperdrive-bindings-file") {
 		if preview {
 			var current domain.WorkerEnvironment
 			if err := c.request(ctx, "GET", path, nil, &current, false); err != nil {
 				return err
 			}
-			expected = current.ConfigRevision
+			currentEnv = &current
 		} else {
-			expected, err = c.revision(ctx, base, env, expected, true)
+			current, err := c.environment(ctx, base, env)
 			if err != nil {
 				return err
+			}
+			currentEnv = &current
+		}
+		if expected < 0 {
+			expected = currentEnv.ConfigRevision
+		}
+	}
+	if currentEnv != nil {
+		if nextR2, ok := input["r2_buckets"].(map[string]string); ok {
+			if removed := removedBindingNames(currentEnv.R2Bindings, nextR2); len(removed) > 0 {
+				fmt.Fprintf(c.Err, "Warning: --r2-bindings-file replaces all R2 bindings; removing existing binding(s): %s\n", strings.Join(removed, ", "))
+			}
+		}
+		if nextHD, ok := input["hyperdrive_bindings"].(map[string]string); ok {
+			if removed := removedBindingNames(currentEnv.HyperdriveBindings, nextHD); len(removed) > 0 {
+				fmt.Fprintf(c.Err, "Warning: --hyperdrive-bindings-file replaces all Hyperdrive bindings; removing existing binding(s): %s\n", strings.Join(removed, ", "))
 			}
 		}
 	}
 	input["expected_revision"] = expected
 	return c.call(ctx, "PATCH", path, input)
+}
+
+func removedBindingNames[V any](current map[string]V, next map[string]string) []string {
+	var removed []string
+	for name := range current {
+		if _, exists := next[name]; !exists {
+			removed = append(removed, name)
+		}
+	}
+	slices.Sort(removed)
+	return removed
 }
 
 func (c *Client) configurations(ctx context.Context, args []string) error {
