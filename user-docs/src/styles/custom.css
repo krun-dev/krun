@@ -3,7 +3,7 @@
   --sl-color-accent: #197c50;
   --sl-color-accent-high: #105a39;
   --sl-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --sl-content-width: 740px;
+  --sl-content-width: 72rem;
   --sl-nav-height: 70px;
 }
 :root[data-theme="light"] {
@@ -22,8 +22,20 @@
 .main-frame {
   background: var(--sl-color-bg);
 }
+/* Starlight uses the same size for the heading and its anchor wrapper. */
+.sl-markdown-content {
+  --sl-text-h2: var(--sl-text-2xl);
+  --sl-text-h3: var(--sl-text-xl);
+  --sl-text-h4: var(--sl-text-lg);
+}
+.sl-markdown-content .sl-heading-wrapper {
+  --sl-anchor-icon-size: 1rem;
+  --sl-anchor-icon-gap: 0.5rem;
+}
+.sl-markdown-content .sl-anchor-link {
+  color: var(--sl-color-accent);
+}
 .sl-markdown-content h2 {
-  font-size: 1.3rem;
   letter-spacing: -0.025em;
 }
 
@@ -52,7 +64,9 @@
   height: 0.5rem;
   border-radius: 50%;
   background: #ef8181;
-  box-shadow: 0.75rem 0 #eac46f, 1.5rem 0 #66ce9e;
+  box-shadow:
+    0.75rem 0 #eac46f,
+    1.5rem 0 #66ce9e;
   opacity: 1;
   mask-image: none;
 }
@@ -120,13 +134,22 @@
   font-weight: 700;
 }
 .krun-title-row {
+  container-type: inline-size;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
   gap: 1rem;
 }
+.krun-title-row > :first-child {
+  flex: 1 1 34rem;
+  min-width: 0;
+}
 .krun-title-row h1 {
-  font-size: clamp(2.4rem, 5vw, 3.375rem);
+  font-size: clamp(2.4rem, 5.6cqi, 3.375rem);
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   letter-spacing: -0.055em;
 }
 .krun-title-row h1::after {
@@ -157,12 +180,6 @@
   color: #b42318;
   font-size: 13px;
 }
-@media (max-width: 700px) {
-  .krun-title-row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-}
 
 .krun-eyebrow {
   color: #218b5a;
@@ -191,7 +208,8 @@
   letter-spacing: 0;
   text-decoration: none;
 }
-.sidebar-content details:has(> ul > li > a[href="/docs/guides/cloudflare-workers.html"])
+.sidebar-content
+  details:has(> ul > li > a[href="/docs/guides/cloudflare-workers.html"])
   > summary
   .group-label
   > .large {
@@ -241,14 +259,38 @@
     --sl-nav-pad-x: calc(var(--sl-sidebar-pad-x) + 0.5rem);
   }
 }
-@media (min-width: 72rem) {
+@media screen and (min-width: 72rem) {
   :root {
-    --sl-sidebar-width: 20rem;
-    --sl-sidebar-pad-x: max(1rem, calc(var(--sl-sidebar-width) - 210px - 22px));
-    --sl-content-pad-x: 3rem;
+    /* Center the navigation and article together, keeping the outer gutter outside the links. */
+    --krun-nav-width: 20rem;
+    --krun-toc-width: 0rem;
+    --sl-content-pad-x: clamp(2rem, 3vw, 4rem);
+    --sl-sidebar-pad-x: max(
+      1.5rem,
+      (100vw - var(--krun-nav-width) - var(--sl-content-width) - var(--krun-toc-width)) / 2 -
+        var(--sl-content-pad-x)
+    );
+    --sl-sidebar-width: calc(var(--sl-sidebar-pad-x) + var(--krun-nav-width));
   }
   .sidebar-content {
-    padding-right: 22px;
+    padding-inline-end: 1rem;
+  }
+  .main-frame {
+    padding-inline-end: calc(var(--sl-sidebar-pad-x) + var(--krun-toc-width));
+  }
+}
+@media screen and (min-width: 96rem) {
+  :root:has(.krun-inline-toc) {
+    --krun-toc-width: 19rem;
+  }
+  .krun-inline-toc {
+    position: fixed;
+    inset-block-start: calc(var(--sl-nav-height) + 1.5rem);
+    inset-inline-end: var(--sl-sidebar-pad-x);
+    width: var(--krun-toc-width);
+    max-height: calc(100dvh - var(--sl-nav-height) - 3rem);
+    overflow-y: auto;
+    margin-top: 0;
   }
 }
 .main-pane main .content-panel {
@@ -307,7 +349,7 @@ html[data-has-toc] {
   font-weight: 600;
 }
 .krun-inline-toc nav > ul {
-  columns: 14rem 2;
+  columns: 14rem 3;
   column-gap: 1rem;
 }
 .krun-inline-toc nav > ul > li {
