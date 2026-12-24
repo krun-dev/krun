@@ -578,8 +578,8 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 			}
 			out, status, appErr = fn(st, p, r)
 			if appErr != nil {
-				if r.Method != http.MethodGet && r.Method != http.MethodHead {
-					s.audit(st, p, r, r.Method+" "+r.Pattern, r.PathValue("org"), false)
+				if r.Method != http.MethodGet && r.Method != http.MethodHead && !hasDeniedAudit(st.PendingAudits) {
+					s.audit(st, p, r, failedRequestAuditAction(r), r.PathValue("org"), false)
 				}
 			}
 			return appErr
@@ -636,6 +636,26 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 
 func (s *Server) audit(st *State, p Principal, r *http.Request, action, target string, allowed bool) {
 	audit.Record(st, p, r.Header.Get("X-Krun-Request-ID"), action, target, allowed)
+}
+
+func hasDeniedAudit(entries []Audit) bool {
+	for _, entry := range entries {
+		if !entry.Allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func failedRequestAuditAction(r *http.Request) string {
+	pattern := strings.TrimSpace(r.Pattern)
+	if pattern == "" {
+		return r.Method + " " + r.URL.Path
+	}
+	if strings.HasPrefix(pattern, r.Method+" ") {
+		return pattern
+	}
+	return r.Method + " " + pattern
 }
 
 func (s *Server) require(st *State, p Principal, r *http.Request, action string, t Target) error {

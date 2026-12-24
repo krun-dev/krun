@@ -246,7 +246,7 @@ export function AuditPage({ base, refresh }: { base: string; refresh: number }) 
           <span>{t("每页")}</span>
           <div className="w-24">
             <SelectField
-              label={t("审计每页条数")}
+              ariaLabel={t("审计每页条数")}
               value={limit}
               onChange={(value) => {
                 setLimit(value);

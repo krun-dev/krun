@@ -5,6 +5,8 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -233,5 +235,58 @@ func TestAuditCSVExportAuthorizationAndQuery(t *testing.T) {
 	}
 	if rows := getAuditCSV(t, s, path); len(rows) != 1 {
 		t.Fatalf("empty export should contain just the header, got %d rows", len(rows))
+	}
+}
+
+func TestFailedRequestAuditAction(t *testing.T) {
+	tests := []struct {
+		name    string
+		method  string
+		path    string
+		pattern string
+		want    string
+	}{
+		{
+			name:    "go 1.22 method-prefixed route pattern",
+			method:  http.MethodPut,
+			path:    "/api/v1/orgs/org-a/workspaces/ws-a/workers/w-a/environments/production/access",
+			pattern: "PUT /api/v1/orgs/{org}/workspaces/{workspace}/workers/{resource}/environments/{environment}/access",
+			want:    "PUT /api/v1/orgs/{org}/workspaces/{workspace}/workers/{resource}/environments/{environment}/access",
+		},
+		{
+			name:    "path-only route pattern",
+			method:  http.MethodPost,
+			path:    "/api/v1/orgs/org-a/workspaces",
+			pattern: "/api/v1/orgs/{org}/workspaces",
+			want:    "POST /api/v1/orgs/{org}/workspaces",
+		},
+		{
+			name:    "empty route pattern falls back to request path",
+			method:  http.MethodDelete,
+			path:    "/api/v1/orgs/org-a/workspaces/ws-a",
+			pattern: "",
+			want:    "DELETE /api/v1/orgs/org-a/workspaces/ws-a",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, tt.path, nil)
+			r.Pattern = tt.pattern
+			if got := failedRequestAuditAction(r); got != tt.want {
+				t.Fatalf("failedRequestAuditAction() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHasDeniedAudit(t *testing.T) {
+	if hasDeniedAudit(nil) {
+		t.Fatal("expected false for empty audits")
+	}
+	if hasDeniedAudit([]Audit{{Allowed: true}}) {
+		t.Fatal("expected false when only allowed audits exist")
+	}
+	if !hasDeniedAudit([]Audit{{Allowed: true}, {Allowed: false}}) {
+		t.Fatal("expected true when a denied audit exists")
 	}
 }
