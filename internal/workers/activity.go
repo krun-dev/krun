@@ -48,7 +48,7 @@ func (s *Service) WorkerActivity(st *domain.State, p authorization.Principal, re
 	operations := make([]domain.WorkerOperation, 0, len(st.Workers.Operations))
 	for _, op := range st.Workers.Operations {
 		if op.Worker == target.ID && op.Organization == workerAccount(target) && visible[op.Environment] {
-			operations = append(operations, op)
+			operations = append(operations, publicWorkerOperation(target, op))
 		}
 	}
 	return summarizeWorkerActivity(visible, builds, operations)

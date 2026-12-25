@@ -43,3 +43,31 @@ func TestPublicWorkerOperationUsesOrganizationAndWorkspaceIDs(t *testing.T) {
 		t.Fatalf("unexpected JSON fields: %s", string(raw))
 	}
 }
+
+func TestActivityAndOverviewOperationTokenMatch(t *testing.T) {
+	stored := domain.WorkerOperation{
+		ID:           "op-1",
+		Kind:         "publish",
+		Worker:       "wrk-1",
+		Organization: "ws-eed5",
+		Environment:  "production",
+		State:        "queued",
+	}
+	target := authorization.Target{
+		Organization: "org-1",
+		Workspace:    "ws-eed5",
+		ID:           "wrk-1",
+	}
+	visible := map[string]bool{"production": true}
+	fromActivity, err := summarizeWorkerActivity(visible, nil, []domain.WorkerOperation{publicWorkerOperation(target, stored)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromOverview, err := summarizeWorkerActivity(visible, nil, []domain.WorkerOperation{publicWorkerOperation(target, stored)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fromActivity.Active || fromActivity.Token != fromOverview.Token {
+		t.Fatalf("activity token mismatch: %+v vs %+v", fromActivity, fromOverview)
+	}
+}
