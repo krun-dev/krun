@@ -5,6 +5,7 @@
 !entry.js
 !dev-log-receiver.js
 !assets.js
+!site-bar.js
 !cache.js
 !service.js
 !storage.js
