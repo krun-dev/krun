@@ -62,6 +62,13 @@ func TestWorkerAccessManagement(t *testing.T) {
 		t.Fatalf("unexpected policy %+v: %v", out, err)
 	}
 	call("PUT", "", accessInput, 409)
+	// Full GET responses (including read-only fields) must be accepted by PUT while unknown fields remain rejected.
+	fullGet := call("GET", "", "", 200)
+	var echoed accessPolicyResponse
+	if err := json.Unmarshal([]byte(call("PUT", "", fullGet, 200)), &echoed); err != nil || echoed.PolicyVersion != 3 || echoed.Aud != out.Aud {
+		t.Fatalf("echoed GET policy failed: %+v: %v", echoed, err)
+	}
+	call("PUT", "", `{"mode":"public","policy_version":3,"unknown_field":true}`, 400)
 	payload := fmt.Sprintf(`{"name":"build","expires_at":%q}`, time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
 	var token struct {
 		ID     string `json:"client_id"`
@@ -71,7 +78,7 @@ func TestWorkerAccessManagement(t *testing.T) {
 		t.Fatal("creation failed", err)
 	}
 	p, _, err := store.AccessPolicy(t.Context(), "svc-a", "production")
-	if err != nil || p.PolicyVersion != 2 || len(p.ServiceTokens) != 1 || p.ServiceTokens[0].SecretHash != securetoken.Digest(token.Secret) {
+	if err != nil || p.PolicyVersion != 3 || len(p.ServiceTokens) != 1 || p.ServiceTokens[0].SecretHash != securetoken.Digest(token.Secret) {
 		t.Fatal("incorrect stored service token", err)
 	}
 	for _, body := range []string{
@@ -86,11 +93,47 @@ func TestWorkerAccessManagement(t *testing.T) {
 	}
 	call("DELETE", "/service-tokens/"+token.ID, "", 404)
 	p, _, err = store.AccessPolicy(t.Context(), "svc-a", "production")
-	if err != nil || p.RevokedBeforeMS == 0 || p.ReauthAfterMS == 0 || p.PolicyVersion != 4 || p.ServiceTokens[0].RevokedAt == nil {
+	if err != nil || p.RevokedBeforeMS == 0 || p.ReauthAfterMS == 0 || p.PolicyVersion != 5 || p.ServiceTokens[0].RevokedAt == nil {
 		t.Fatal("revocation/version mismatch", err)
 	}
 	if other, _, err := store.AccessPolicy(t.Context(), "svc-a", "fix-demo"); err != nil || other.PolicyVersion != 1 || other.Mode != "public" {
 		t.Fatal("environment leaked", err)
+	}
+}
+
+func TestDecodeAccessUpdateAllowsReadOnlyFields(t *testing.T) {
+	s := &Server{Config: config.Config{Access: workerAccessFixture()}}
+	echoed := accessPolicyResponse{
+		AccessPolicy: domain.AccessPolicy{
+			AccessSettings: accessSettingsFixture(),
+			WorkerID:       "worker-123",
+			Environment:    "production",
+			Aud:            "aud-123",
+		},
+		Enabled:        true,
+		CanManage:      true,
+		Domains:        []string{"app.example.test"},
+		PrimaryDomains: []string{"app.example.test"},
+		FixedDomains:   []string{"d-123-app.example.test"},
+	}
+	raw, err := json.Marshal(echoed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	change, _, err := s.decodeAccessChange("update", req)
+	if err != nil {
+		t.Fatalf("expected echoed GET payload to decode, got %v", err)
+	}
+	if change.Settings.PolicyVersion != 1 || change.Settings.Mode != "restricted" || len(change.Settings.Allow) != 1 {
+		t.Fatalf("unexpected decoded settings: %+v", change.Settings)
+	}
+
+	badReq := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"mode":"public","policy_version":1,"unknown_field":true}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	if _, _, err := s.decodeAccessChange("update", badReq); err == nil {
+		t.Fatal("expected unknown field to be rejected")
 	}
 }
 

@@ -87,11 +87,14 @@ func (s *Server) decodeAccessChange(action string, r *http.Request) (storage.Acc
 	c := storage.AccessChange{Action: action}
 	switch action {
 	case "update":
-		var in domain.AccessSettings
+		// Accept read-only fields echoed back from GET .../access so older CLIs and
+		// get->edit->set workflows stay compatible when new read-only fields are added,
+		// while still rejecting unknown fields via strict JSON decoding.
+		var in accessPolicyResponse
 		if err := body(r, &in); err != nil {
 			return c, "", err
 		}
-		settings, err := access.Normalize(s.Config.Access, in)
+		settings, err := access.Normalize(s.Config.Access, in.AccessSettings)
 		c.Settings = settings
 		return c, "", err
 	case "revoke":

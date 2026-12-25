@@ -1866,6 +1866,7 @@ mod tests {
         )
         .unwrap();
         assert!(!request.headers.contains_key("cf-access-client-secret"));
+        assert!(!request.headers.contains_key("x-krun-access-sub"));
         let mut headers = String::new();
         for (name, value) in &request.headers {
             if name != "host" {
@@ -1888,7 +1889,13 @@ mod tests {
         assert!(
             second
                 .identity
-                .contains(&("x-krun-access-sub", "service:ci".into()))
+                .contains(&("x-krun-access-private", "1".into()))
+        );
+        assert!(
+            !second
+                .identity
+                .iter()
+                .any(|(name, _)| *name == "x-krun-access-sub")
         );
         let (mut client, mut session) = make_session(headers).await;
         assert!(

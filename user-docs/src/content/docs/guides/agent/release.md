@@ -38,7 +38,7 @@ curl -fsS "$ACCOUNT_URL/workers/scripts" -H "Authorization: Bearer $CLOUDFLARE_A
 发布前检查 Key 的 `worker.update`、`worker.version.create`、`worker.version.read` 和 `worker.publish` 权限。首次创建还需要 `worker.create`。
 
 1. 记录源提交和当前稳定版本，检查 `assets.directory` 和打包目录，排除 `.env`、`.dev.vars`、`.npmrc` 等凭据文件。
-2. 在项目目录运行 `npx --yes wrangler@4.173.1 deploy --dry-run --outdir .worker-build`。按[存储指南](/docs/guides/agent/data.html)核对绑定名、目标资源和权限。缺少预期的 `DB` 或 `FILES` 时先修复配置。
+2. 在项目目录运行 `npx --yes wrangler@4.173.1 deploy --dry-run --outdir .worker-build`。按[存储指南](/docs/guides/agent/data.html)核对绑定名、目标资源和权限。缺少预期的 `DB` 或 `FILES` 时先修复配置。注意：如果实际发布改走原生 `krun` CLI 或控制台源码上传，`dry-run` 或构建日志列出 `FILES`/`DB` 并不能证明线上已绑定，发布前须在目标环境配置并核对已发布版本的 `r2_buckets` 或 `hyperdrive` 绑定。
 3. 选择一种获准的发布方式，按 [Wrangler 发布步骤](/docs/guides/cloudflare-workers.html#使用-wrangler)操作，或按[原生 CLI 首次发布](/docs/guides/agent/cli-quickstart.html)上传。缺少兼容 API 地址时不要执行 Wrangler 发布。
 
 如果使用环境 API 配置了服务绑定，Wrangler 未提交任何服务绑定时会沿用原配置和授权人。提交非空的 `services` 列表前，核对所有需要保留的绑定和目标调用权限。显式解绑步骤见 [Wrangler 配置指南](/docs/guides/wrangler-configuration.md.txt)。

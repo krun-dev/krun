@@ -91,7 +91,7 @@ export function accessFixture(descriptor) {
         } else assert.equal(body.token, session);
         const user = body.token === secondSession ? secondUser : identity;
         return send({
-          assertion: jwt(machine ? { sub: "service:ci" } : user, "krun-access-assertion+jwt"),
+          assertion: jwt(machine ? { sub: "", type: "app", common_name: "ci" } : user, "krun-access-assertion+jwt"),
           expires_at: exp,
         });
       }
@@ -208,7 +208,8 @@ export function accessFixture(descriptor) {
     });
     await updateAccess();
     const machine = await (await get(app, service)).json();
-    assert.equal(machine["x-krun-access-sub"], "service:ci");
+    assert.equal(machine["x-krun-access-sub"], undefined);
+    assert.ok(machine["cf-access-jwt-assertion"]);
     assert.equal(machine["cf-access-client-secret"], undefined);
     assert.equal(machine["cf-access-client-id"], undefined);
     assert.equal((await get(app, service)).status, 200);
