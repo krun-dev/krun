@@ -72,6 +72,7 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 	}
 	unique := []hashEntry{}
 	seen := map[string]bool{}
+	files := make([]domain.WorkerAssetSessionFile, 0, len(names))
 	for _, name := range names {
 		f := manifest[name]
 		clean, valid := artifact.WorkerAssetPath(strings.TrimPrefix(name, "/"))
@@ -83,7 +84,7 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 			return AssetUploadSession{}, domain.Problem(413, "WORKER_ASSETS_INVALID", "Assets exceed size limit")
 		}
 		kind, _ := artifact.WorkerAssetType(clean)
-		a.Files = append(a.Files, domain.WorkerAssetSessionFile{
+		files = append(files, domain.WorkerAssetSessionFile{
 			Path:        clean,
 			Hash:        f.Hash,
 			Size:        f.Size,
@@ -96,28 +97,20 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 		}
 	}
 
-	// Store the per-file manifest as one S3 object so Postgres stays O(1) rows
-	// per upload session regardless of whether the site has 10 or 20,000 files.
-	if w.PutObject != nil && len(a.Files) > 0 {
+	if len(files) > 0 {
 		if err := w.EnsureBucket(ctx); err != nil {
 			return AssetUploadSession{}, err
 		}
-		rawManifest, err := json.Marshal(a.Files)
+		rawManifest, err := json.Marshal(files)
 		if err != nil {
 			return AssetUploadSession{}, err
 		}
 		if err := w.PutBytes(ctx, assetSessionManifestKey(a.Organization, a.ID), rawManifest, objectstore.PutObjectOptions{ContentType: "application/json"}); err != nil {
 			return AssetUploadSession{}, err
 		}
-		sessionRow := a
-		sessionRow.Files = nil
-		if err := w.Service.Store.InsertWorkerAssetSession(ctx, sessionRow); err != nil {
-			return AssetUploadSession{}, err
-		}
-	} else {
-		if err := w.Service.Store.InsertWorkerAssetSession(ctx, a); err != nil {
-			return AssetUploadSession{}, err
-		}
+	}
+	if err := w.Service.Store.InsertWorkerAssetSession(ctx, a); err != nil {
+		return AssetUploadSession{}, err
 	}
 
 	buckets := [][]string{}
@@ -143,25 +136,22 @@ func (w *Controller) StartAssetUpload(ctx context.Context, ref WorkerRef, manife
 	return AssetUploadSession{Token: token, Buckets: buckets}, nil
 }
 
-func (w *Controller) loadAssetSessionFiles(ctx context.Context, a domain.WorkerAssetSession) ([]domain.WorkerAssetSessionFile, bool, error) {
-	if len(a.Files) > 0 {
-		return a.Files, true, nil
-	}
+func (w *Controller) loadAssetSessionFiles(ctx context.Context, a domain.WorkerAssetSession) ([]domain.WorkerAssetSessionFile, error) {
 	if w.S3 == nil {
-		return nil, false, nil
+		return nil, nil
 	}
 	raw, err := w.GetObject(ctx, assetSessionManifestKey(a.Organization, a.ID))
 	if err != nil {
 		if objectstore.ToErrorResponse(err).Code == "NoSuchKey" {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, err
+		return nil, err
 	}
 	var files []domain.WorkerAssetSessionFile
 	if err := json.Unmarshal(raw, &files); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return files, false, nil
+	return files, nil
 }
 
 func AssetUploadHash(name string, raw []byte) string {
@@ -175,7 +165,7 @@ func AssetUploadHash(name string, raw []byte) string {
 }
 
 func (w *Controller) UploadAssetFile(ctx context.Context, a domain.WorkerAssetSession, hash string, raw []byte) error {
-	files, legacyDB, err := w.loadAssetSessionFiles(ctx, a)
+	files, err := w.loadAssetSessionFiles(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -196,16 +186,10 @@ func (w *Controller) UploadAssetFile(ctx context.Context, a domain.WorkerAssetSe
 		return err
 	}
 	digest := artifact.BytesDigest(raw)
-	if err := w.PutBytes(ctx, selected.ObjectKey, raw, objectstore.PutObjectOptions{
+	return w.PutBytes(ctx, selected.ObjectKey, raw, objectstore.PutObjectOptions{
 		ContentType:  selected.ContentType,
 		UserMetadata: map[string]string{"krun-sha256": digest},
-	}); err != nil {
-		return err
-	}
-	if legacyDB {
-		return w.Service.Store.MarkWorkerAssetUploaded(ctx, a.ID, hash, selected.ContentType)
-	}
-	return nil
+	})
 }
 
 func (w *Controller) CompleteAssetUpload(ctx context.Context, org, token string) (string, error) {
@@ -213,17 +197,9 @@ func (w *Controller) CompleteAssetUpload(ctx context.Context, org, token string)
 	if err != nil {
 		return "", err
 	}
-	files, legacyDB, err := w.loadAssetSessionFiles(ctx, a)
+	files, err := w.loadAssetSessionFiles(ctx, a)
 	if err != nil {
 		return "", err
-	}
-	if legacyDB {
-		for _, f := range files {
-			if !f.Uploaded {
-				return "", nil
-			}
-		}
-		return assetCompletionToken(token, a.Expires), nil
 	}
 	if len(files) == 0 {
 		return assetCompletionToken(token, a.Expires), nil
@@ -263,7 +239,7 @@ func (w *Controller) UploadedAssetSources(ctx context.Context, ref WorkerRef, to
 	if a.Worker != ref.Worker {
 		return nil, nil, domain.Forbidden()
 	}
-	files, legacyDB, err := w.loadAssetSessionFiles(ctx, a)
+	files, err := w.loadAssetSessionFiles(ctx, a)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -281,9 +257,6 @@ func (w *Controller) UploadedAssetSources(ctx context.Context, ref WorkerRef, to
 	}
 	statCache := map[string]AssetSourceRef{}
 	for _, f := range files {
-		if legacyDB && !f.Uploaded {
-			return nil, nil, domain.Conflict("ASSETS_NOT_READY", "Asset upload is incomplete")
-		}
 		cached, ok := statCache[f.ObjectKey]
 		if !ok {
 			info, statErr := w.S3.StatObject(ctx, w.Config.ArtifactStorage.Bucket, f.ObjectKey, objectstore.StatObjectOptions{})
@@ -328,8 +301,6 @@ func (w *Controller) UploadedAssetSources(ctx context.Context, ref WorkerRef, to
 }
 
 // UploadedAssets resolves only a completed capability for this exact Worker.
-// Kept for callers/tests that materialize bytes directly; Wrangler upload uses
-// UploadedAssetSources to avoid buffering all assets in memory.
 func (w *Controller) UploadedAssets(ctx context.Context, ref WorkerRef, token string, config domain.WorkerAssetsConfig) (*artifact.WorkerManifestAssets, map[string][]byte, error) {
 	manifest, sources, err := w.UploadedAssetSources(ctx, ref, token, config)
 	if err != nil {

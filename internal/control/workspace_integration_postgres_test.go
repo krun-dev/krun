@@ -417,7 +417,8 @@ func TestWorkspaceMoveKeepsPublishedWorkerAndFencesOldWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uploads := &workerapp.Controller{Service: s.workerApplication(nil)}
+	assetCfg, assetS3 := newTestAssetS3(t)
+	uploads := &workerapp.Controller{Service: s.workerApplication(nil), Config: assetCfg, S3: assetS3, PutObject: assetS3.PutObject}
 	ref := workerapp.WorkerRef{Organization: "org-a", Workspace: w.ID, Worker: worker.ID}
 	assetSession, err := uploads.StartAssetUpload(stale, ref, map[string]workerapp.AssetUploadFile{
 		"/fixture.txt": {Hash: workerapp.AssetUploadHash("fixture.txt", []byte("fixture")), Size: 7},

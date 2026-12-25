@@ -230,9 +230,16 @@ if(dispatchInput.build_mode==='wrangler'){
  const module=Buffer.from(result.outputFiles[0].contents);if(module.length>10*1024*1024)throw new Error('Compiled module too large');
  const manifest={schema_version:2,profile:'workerd-bundle-v2',compatibility_date:compatibilityDate,compatibility_flags:input.compatibility_flags||[],main_module:'index.js',modules:[{name:'index.js',path:'modules/index.js',type:'esm',sha256:hash(module),size_bytes:module.length}]};
  if(hasAssets)manifest.assets={directory:input.assets.directory,base_path:input.assets.base_path||'',_headers:rules._headers||input.assets._headers||'',_redirects:rules._redirects||input.assets._redirects||'',binding:input.assets.binding||'',run_worker_first:input.assets.run_worker_first||[],not_found_handling:input.assets.not_found_handling||'',html_handling:input.assets.html_handling||'',files:assetEntries.map(([name,data])=>({path:name,sha256:hash(data),size_bytes:data.length,content_type:contentType(name)}))};
+ const externalizeAssets=Boolean(input.assets_upload_url);
  const parts=[tarFile('manifest.json',Buffer.from(JSON.stringify(manifest))),tarFile('modules/index.js',module)];
- if(hasAssets)for(const [name,data] of assetEntries)parts.push(tarFile('assets/'+name,data));
+ if(hasAssets&&!externalizeAssets)for(const [name,data] of assetEntries)parts.push(tarFile('assets/'+name,data));
  const archive=gzipSync(Buffer.concat([...parts,Buffer.alloc(1024)]),{level:6});
+ if(hasAssets&&externalizeAssets&&assetEntries.length>0){
+  const assetParts=[];for(const [name,data] of assetEntries)assetParts.push(tarFile('assets/'+name,data));
+  const assetsTar=Buffer.concat([...assetParts,Buffer.alloc(1024)]);
+  const assetsUpload=await fetch(input.assets_upload_url,{method:'PUT',body:assetsTar,signal:AbortSignal.timeout(60000)});
+  if(!assetsUpload.ok)throw new Error('Assets tar upload failed ('+assetsUpload.status+')');
+ }
  const upload=await fetch(input.upload_url,{method:'PUT',body:archive,signal:AbortSignal.timeout(15000)});if(!upload.ok)throw new Error('Artifact upload failed ('+upload.status+')');
  console.log('Compiled bytes:',module.length);if(hasAssets)console.log('Assets:',assetEntries.length,'files');
  console.log('Archive SHA-256:',hash(archive));console.log('Uploaded; awaiting platform finalize');

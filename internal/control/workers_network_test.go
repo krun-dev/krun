@@ -334,7 +334,7 @@ func captureBuildJob(t *testing.T, build WorkerBuild) (map[string]any, map[strin
 	defer srv.Close()
 
 	k := &kubernetes.Client{Base: srv.URL, Namespace: "workers-mvp", NpmRegistry: "https://npm.example.test/", Client: srv.Client()}
-	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.example.test/source", "https://storage.example.test/upload", "builder:test", "Never"); err != nil {
+	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.example.test/source", "https://storage.example.test/upload", "https://storage.example.test/assets", "builder:test", "Never"); err != nil {
 		t.Fatal(err)
 	}
 	return submitted, inputSecret
@@ -447,7 +447,7 @@ func TestBuildJobCleansInputSecretWhenJobCreationFails(t *testing.T) {
 	defer srv.Close()
 	k := &kubernetes.Client{Base: srv.URL, Namespace: "workers-mvp", Client: srv.Client()}
 	build := WorkerBuild{Job: "krun-build-cleanup", Entrypoint: "index.js", CompatibilityDate: workerartifact.WorkerDefaultCompatibilityDate}
-	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.test/source", "https://storage.test/upload", "builder:test", "Never"); err == nil {
+	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.test/source", "https://storage.test/upload", "https://storage.test/assets", "builder:test", "Never"); err == nil {
 		t.Fatal("job creation failure was ignored")
 	}
 	if !deleted {
@@ -477,7 +477,7 @@ func TestBuildJobReattachesRecreatedInputSecret(t *testing.T) {
 	defer srv.Close()
 	k := &kubernetes.Client{Base: srv.URL, Namespace: "workers-mvp", Client: srv.Client()}
 	build := WorkerBuild{Job: "krun-build-reattach", Entrypoint: "index.js", CompatibilityDate: workerartifact.WorkerDefaultCompatibilityDate}
-	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.test/source", "https://storage.test/upload", "builder:test", "Never"); err != nil {
+	if err := k.EnsureBuildJob(context.Background(), build, WorkerBuildPrivate{}, "https://source.test/source", "https://storage.test/upload", "https://storage.test/assets", "builder:test", "Never"); err != nil {
 		t.Fatal(err)
 	}
 	if !secretPatched || jobPatched {

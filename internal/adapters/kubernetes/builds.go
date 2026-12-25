@@ -43,7 +43,7 @@ func BuildResourceLabels(b domain.WorkerBuild) map[string]string {
 	}
 }
 
-func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, private domain.WorkerBuildPrivate, sourceURL, uploadURL, image, pullPolicy string) error {
+func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, private domain.WorkerBuildPrivate, sourceURL, uploadURL, assetsUploadURL, image, pullPolicy string) error {
 	envInput := k.builderInputMode == "env"
 	buildMode := "direct"
 	configPath := private.ConfigPath
@@ -72,14 +72,18 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		return e
 	}
 	// The untrusted build phase never receives this payload. In particular it
-	// cannot race the trusted packer by writing to the one-shot upload URL.
-	packInput, e := json.Marshal(map[string]any{
+	// cannot race the trusted packer by writing to the one-shot upload URLs.
+	packPayload := map[string]any{
 		"build_mode":          buildMode,
 		"config_path":         configPath,
 		"upload_url":          uploadURL,
 		"compatibility_date":  b.CompatibilityDate,
 		"compatibility_flags": b.CompatibilityFlags,
-	})
+	}
+	if assetsUploadURL != "" {
+		packPayload["assets_upload_url"] = assetsUploadURL
+	}
+	packInput, e := json.Marshal(packPayload)
 	if e != nil {
 		return e
 	}
@@ -88,7 +92,7 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		// Direct uploads only run the platform's fixed esbuild pipeline. They do
 		// not execute repository build or lifecycle scripts, so they retain the
 		// original single-container contract and can upload their own result.
-		directInput, marshalErr := json.Marshal(map[string]any{
+		directPayload := map[string]any{
 			"build_mode":          buildMode,
 			"entrypoint":          b.Entrypoint,
 			"source_url":          sourceURL,
@@ -96,7 +100,11 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 			"compatibility_date":  b.CompatibilityDate,
 			"compatibility_flags": b.CompatibilityFlags,
 			"upload_url":          uploadURL,
-		})
+		}
+		if assetsUploadURL != "" {
+			directPayload["assets_upload_url"] = assetsUploadURL
+		}
+		directInput, marshalErr := json.Marshal(directPayload)
 		if marshalErr != nil {
 			return marshalErr
 		}

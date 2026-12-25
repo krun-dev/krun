@@ -364,13 +364,22 @@ export async function packWranglerProject(input,workRoot){
  if(modules.length>MODULES_MAX||modules.reduce((sum,module)=>sum+module.data.length,0)>MODULES_TOTAL_MAX)throw new Error('Wrangler output exceeds module limits');modules.sort((a,b)=>a.name===wrapperName?-1:b.name===wrapperName?1:a.name.localeCompare(b.name));
  const assetFiles=await collectAssets(projectRoot,assets),manifest={schema_version:2,profile:'workerd-bundle-v2',compatibility_date:compatibility.date,compatibility_flags:compatibility.flags,main_module:wrapperName,modules:modules.map(module=>({name:module.name,path:'modules/'+module.name,type:module.type,sha256:hash(module.data),size_bytes:module.data.length}))};
  if(assets)manifest.assets={...assets,files:assetFiles.map(file=>({path:file.name,sha256:hash(file.data),size_bytes:file.data.length,content_type:file.content_type}))};
- const parts=[tarFile('manifest.json',Buffer.from(JSON.stringify(manifest)))];for(const module of modules)parts.push(tarFile('modules/'+module.name,module.data));for(const file of assetFiles)parts.push(tarFile('assets/'+file.name,file.data));const archive=gzipSync(Buffer.concat([...parts,Buffer.alloc(1024)]),{level:6});
+ const externalizeAssets=Boolean(input.assets_upload_url);
+ const parts=[tarFile('manifest.json',Buffer.from(JSON.stringify(manifest)))];for(const module of modules)parts.push(tarFile('modules/'+module.name,module.data));
+ if(!externalizeAssets){for(const file of assetFiles)parts.push(tarFile('assets/'+file.name,file.data));}
+ const archive=gzipSync(Buffer.concat([...parts,Buffer.alloc(1024)]),{level:6});
+ if(externalizeAssets&&assetFiles.length>0){
+  const assetParts=[];for(const file of assetFiles)assetParts.push(tarFile('assets/'+file.name,file.data));
+  const assetsTar=Buffer.concat([...assetParts,Buffer.alloc(1024)]);
+  const assetsUpload=await fetch(input.assets_upload_url,{method:'PUT',body:assetsTar,signal:AbortSignal.timeout(60000)});
+  if(!assetsUpload.ok)throw new Error('Assets tar upload failed ('+assetsUpload.status+')');
+ }
  const upload=await fetch(input.upload_url,{method:'PUT',body:archive,signal:AbortSignal.timeout(15000)});if(!upload.ok)throw new Error('Artifact upload failed ('+upload.status+')');
  console.log('Wrangler:',WRANGLER_VERSION);console.log('Modules:',modules.length,'files,',modules.reduce((sum,module)=>sum+module.data.length,0),'bytes');if(assets)console.log('Assets:',assetFiles.length,'files');console.log('Archive SHA-256:',hash(archive));console.log('Uploaded; awaiting platform finalize');return {archive,manifest};
 }
 
 export async function buildWranglerProject(input,workRoot){
- if(Object.hasOwn(input,'upload_url'))throw new Error('Wrangler build input must not contain upload_url');if(!input.source_url)throw new Error('Source bundle URL missing');
+ if(Object.hasOwn(input,'upload_url')||Object.hasOwn(input,'assets_upload_url'))throw new Error('Wrangler build input must not contain upload_url');if(!input.source_url)throw new Error('Source bundle URL missing');
  await mkdir(workRoot,{recursive:true});const canonicalWorkRoot=await realpath(workRoot),projectRoot=path.join(canonicalWorkRoot,'src'),response=await fetch(input.source_url,{signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('Source bundle download failed ('+response.status+')');const compressed=await responseBuffer(response,SOURCE_COMPRESSED_MAX,'Source bundle download'),files=unpackWranglerSource(compressed);await writeProject(files,projectRoot);
  const initial=await resolveWranglerConfig(projectRoot,input.config_path);normalizeCompatibility(input,initial.config);const pkg=await projectPackage(projectRoot);rejectCloudflareDeploy(pkg?.scripts?.build,'package.json build script');rejectCloudflareDeploy(initial.config.build?.command,'Wrangler custom build command');const manager=await installProject(projectRoot,canonicalWorkRoot,pkg);await prepareBuildEnvironment(canonicalWorkRoot);await runPackageBuild(projectRoot,canonicalWorkRoot,pkg,initial.config,manager);
  const effectiveBefore=await resolveWranglerConfig(projectRoot,input.config_path),result=await runWranglerCLI(projectRoot,canonicalWorkRoot,effectiveBefore.absolute,input),effective=await resolveWranglerConfig(projectRoot,input.config_path);normalizeCompatibility(input,effective.config);
@@ -378,7 +387,7 @@ export async function buildWranglerProject(input,workRoot){
 }
 
 export async function runWranglerMode(input,_inputPath,workRoot,phase){
- if(input.build_mode!=='wrangler')throw new Error('Invalid Wrangler build mode');if(phase==='build')return buildWranglerProject(input,workRoot);if(phase==='pack')return packWranglerProject(input,workRoot);if(phase==='all'){if(!input.upload_url)throw new Error('Artifact upload URL missing');const buildInput={...input};delete buildInput.upload_url;await buildWranglerProject(buildInput,workRoot);return packWranglerProject(input,workRoot);}throw new Error('KRUN_BUILD_PHASE must be build, pack, or all');
+ if(input.build_mode!=='wrangler')throw new Error('Invalid Wrangler build mode');if(phase==='build')return buildWranglerProject(input,workRoot);if(phase==='pack')return packWranglerProject(input,workRoot);if(phase==='all'){if(!input.upload_url)throw new Error('Artifact upload URL missing');const buildInput={...input};delete buildInput.upload_url;delete buildInput.assets_upload_url;await buildWranglerProject(buildInput,workRoot);return packWranglerProject(input,workRoot);}throw new Error('KRUN_BUILD_PHASE must be build, pack, or all');
 }
 
 export {WRANGLER_VERSION};

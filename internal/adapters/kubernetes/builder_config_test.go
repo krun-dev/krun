@@ -44,7 +44,7 @@ func TestBuildJobUsesConfiguredResourcesAndScheduling(t *testing.T) {
 			if repository {
 				b.Repository = &domain.WorkerBuildRepository{ConfigPath: "wrangler.jsonc"}
 			}
-			if err := k.EnsureBuildJob(context.Background(), b, domain.WorkerBuildPrivate{}, "https://source", "https://upload", "builder:test", "Never"); err != nil {
+			if err := k.EnsureBuildJob(context.Background(), b, domain.WorkerBuildPrivate{}, "https://source", "https://upload", "https://assets-upload", "builder:test", "Never"); err != nil {
 				t.Fatal(err)
 			}
 			for _, metadata := range []map[string]any{
@@ -117,7 +117,7 @@ func TestBuildJobEnvInputSeparatesPhases(t *testing.T) {
 			if tc.repository {
 				b.Repository = &domain.WorkerBuildRepository{ConfigPath: "wrangler.jsonc"}
 			}
-			if err := k.EnsureBuildJob(context.Background(), b, domain.WorkerBuildPrivate{}, "https://source", "https://upload", "builder:test", "Never"); err != nil {
+			if err := k.EnsureBuildJob(context.Background(), b, domain.WorkerBuildPrivate{}, "https://source", "https://upload", "https://assets-upload", "builder:test", "Never"); err != nil {
 				t.Fatal(err)
 			}
 			pod := job["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)

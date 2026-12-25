@@ -17,28 +17,11 @@ func WorkerArtifactManifestKey(a domain.WorkerArtifact) string {
 }
 
 func (w *Controller) CollectArtifactAssets(ctx context.Context, a domain.WorkerArtifact) (bool, error) {
-	keys, err := w.Service.Store.ArtifactAssetObjects(ctx, a.ID, 1000)
+	prefixes, err := w.Service.Store.ArtifactAssetObjects(ctx, a.ID, 1000)
 	if err != nil {
 		return false, err
 	}
-	// Separate O(1) prefix markers (ending with "/") from legacy per-file keys.
-	var prefixes, exact []string
-	for _, key := range keys {
-		if strings.HasSuffix(key, "/") {
-			prefixes = append(prefixes, key)
-		} else {
-			exact = append(exact, key)
-		}
-	}
-	if len(exact) > 0 {
-		if err = w.removeObjectKeys(ctx, a.Bucket, exact); err != nil {
-			return false, err
-		}
-		if err = w.Service.Store.DeleteArtifactAssetObjects(ctx, a.ID, exact); err != nil {
-			return false, err
-		}
-	}
-	moreWork := len(keys) == 1000
+	moreWork := len(prefixes) == 1000
 	for _, prefix := range prefixes {
 		batch := make([]string, 0, 1000)
 		truncated := false
@@ -108,7 +91,7 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 		failures = append(failures, err)
 	}
 	if err := w.RemoveWorkerObjects(ctx, "uploads/", func(key string, modified time.Time) bool {
-		return strings.Contains(key, "/cf-assets/") && !modified.IsZero() && modified.Before(time.Now().UTC().Add(-storage.WorkerUploadRetain))
+		return (strings.Contains(key, "/cf-assets/") || strings.HasSuffix(key, "/assets.tar")) && !modified.IsZero() && modified.Before(time.Now().UTC().Add(-storage.WorkerUploadRetain))
 	}); err != nil {
 		failures = append(failures, err)
 	}
