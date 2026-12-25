@@ -212,7 +212,7 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 	if id, err := WorkerIdempotent(st, key, request); err != nil {
 		return nil, Read, err
 	} else if id != "" {
-		return st.Workers.Operations[id], Read, nil
+		return publicWorkerOperation(target, st.Workers.Operations[id]), Read, nil
 	}
 	c, exists := st.Workers.Configurations[ref.Item]
 	if !exists || c.Worker != ref.Worker || c.Organization != ref.RuntimeNamespace() || c.Environment != ref.Environment {

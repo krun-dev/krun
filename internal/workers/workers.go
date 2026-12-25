@@ -203,7 +203,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 	operations := []domain.WorkerOperation{}
 	for _, operation := range st.Workers.Operations {
 		if operation.Kind != domain.WorkerVersionURLOperation && operation.Worker == t.ID && operation.Organization == workerAccount(t) && versionVisible[operation.Environment] {
-			operations = append(operations, operation)
+			operations = append(operations, publicWorkerOperation(t, operation))
 		}
 	}
 	activity, err := summarizeWorkerActivity(versionVisible, builds, operations)

@@ -136,7 +136,7 @@ jq '{enabled,can_manage,available_providers,available_rule_types,domains,policy_
 
 ### 新站点允许登录后访问
 
-以下示例仅用于刚创建、仍为公开模式的新环境。把 `PROVIDER_ID` 设为上一步 `available_providers` 中确认的身份源 ID。示例仅开放账号字段，没有匿名放行路径。已有策略请保留原有允许和排除规则，避免扩大访问范围。
+以下示例仅用于刚创建、仍为公开模式的新环境。把 `PROVIDER_ID` 设为上一步 `available_providers` 中确认的身份源 ID。示例仅开放账号字段，没有匿名放行路径。已有策略请保留原有允许和排除规则，避免扩大访问范围。提交 `krun access set` 时，`policy_version` 必须传入 `krun access get` 返回的**当前版本号**（不要自行加 1），保存成功后由服务端自动递增。
 
 ```bash
 : "${PROVIDER_ID:?请选择身份源 ID}"
@@ -212,7 +212,7 @@ krun access revoke "${target[@]}" --reauthenticate
 
 ## 用个人身份或服务令牌访问
 
-将 `APP_ORIGIN` 替换为受保护的业务域 HTTPS 地址，不带路径。个人调用在运行 CLI 的同一台机器上打开浏览器，核对目标域后批准。CLI 在本机接收一次性码，换取只对该业务主机有效的入口凭据。需要手动打开链接时加 `--browser=false`。
+将 `APP_ORIGIN` 替换为受保护的业务域 HTTPS 地址，不带路径。个人调用在运行 CLI 的同一台机器上打开浏览器，核对目标域后批准。CLI 在本机回环地址接收一次性码，换取只对该业务主机有效的入口凭据，调用时通过 `cf-access-token` 请求头（或 `CF_Authorization` Cookie）传递，不能使用 `Authorization: Bearer`。需要手动打开链接时加 `--browser=false`（登录链接会输出到 `stderr`）；无浏览器或无法回调本机的无头/自动化环境请改用下方的服务令牌。
 
 ```bash
 APP_ORIGIN='APP_ORIGIN'
@@ -253,11 +253,11 @@ curl -sS -o /dev/null -w '身份 %{http_code}\n' "$APP_ORIGIN/cdn-cgi/access/get
 | 版本已生效，业务域 HTTPS 返回 404 | 按[网关和路由排查步骤](/docs/guides/agent/troubleshooting.html#已发布但-https-返回-404)核对域名和目标环境。 |
 | `enabled: false` 或 HTTP 503 `ACCESS_DISABLED` | 平台未开启 Access。请平台管理员检查主配置中的 `access.enabled` 和身份源。 |
 | HTTP 409 `ACCESS_ENVIRONMENT_NOT_READY` | 尚未初始化网络。用 `krun workers network list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 查询方案，将 `PROFILE_ID` 换成所选 ID 后执行 `krun workers network set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --network-profile PROFILE_ID`。 |
-| HTTP 409 `ACCESS_VERSION_CONFLICT` | 有其他写入。保留修改，用 `krun access get` 重新读取，合并后按新版本提交。 |
+| HTTP 409 `ACCESS_VERSION_CONFLICT` | `policy_version` 与服务端当前版本不一致（可能自行加了 1 或存在并发写入）。用 `krun access get` 重新读取，保留其中的当前 `policy_version` 合并修改后再提交。 |
 | HTTP 409 `ACCESS_SHARED_HOST` | 同一主机有其他来源或没有启用根路径前缀。先在「路由与域名」分配独立主机并启用前缀 `/`。 |
 | HTTP 409 `ACCESS_TOKEN_LIMIT` | 已有 100 个有效服务令牌。先撤销不用的令牌再创建。 |
 | HTTP 422 `ACCESS_POLICY_INVALID` | 核对开放的规则类型、身份源、规则总数和路径格式。 |
-| 受保护业务域 HTTP 401 | 个人凭据缺失、过期或早于当前策略版本。按上文重新执行 `krun access token --url "$APP_ORIGIN"`。机器调用请核对服务令牌。 |
+| 受保护业务域 HTTP 401 | 个人凭据缺失、传递方式错误、过期或早于当前策略版本。按上文重新执行 `krun access token --url "$APP_ORIGIN"`，并通过 `cf-access-token: <token>` 请求头（或 `CF_Authorization` Cookie）发送，勿用 `Authorization: Bearer`。机器调用请核对服务令牌。 |
 | 登录后 HTTP 403 | 当前身份不满足策略。检查身份源、允许与排除规则。若仅身份接口返回 403，检查身份传递方式和凭据类型。 |
 
 策略保存后，用浏览器隐私窗口访问每个受保护域名，确认出现登录流程。再用获准账号和被排除账号分别访问，前者应进入业务，后者应看到 403。验证服务令牌时，用同一组凭据请求同一条受保护路径，撤销前应能访问，撤销后应返回 401。自动化工具可读取[本页 Markdown](/docs/guides/workers-access.md.txt)。
