@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { VersionConfiguration } from "./version-configuration";
-import { Status } from "./shared";
+import { Status, workerURL } from "./shared";
 
 export function VersionDetails({
   base,
@@ -122,6 +122,24 @@ export function VersionDetails({
             ) : null}
             {env.version_id === version.id && env.confirmed_version_id !== version.id ? (
               <p>{t("正在生效的版本")}</p>
+            ) : null}
+            {version.preview_hosts?.length ? (
+              <div className="grid gap-2 border-t pt-3">
+                <h4 className="font-medium">{t("预览地址")}</h4>
+                <div className="grid gap-1">
+                  {version.preview_hosts.map((host) => (
+                    <a
+                      key={host}
+                      href={workerURL(host)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="break-all font-mono text-xs underline"
+                    >
+                      {host}
+                    </a>
+                  ))}
+                </div>
+              </div>
             ) : null}
             <div className="grid gap-2 border-t pt-3">
               <h4 className="font-medium">{t("关联构建")}</h4>

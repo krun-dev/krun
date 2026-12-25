@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accessDraft, accessDraftValid, accessPayload } from "./worker-access.ts";
+import {
+  accessDraft,
+  accessDraftValid,
+  accessPayload,
+  splitAccessDomains,
+} from "./worker-access.ts";
 
 const initial = {
   enabled: true,
@@ -70,4 +75,35 @@ test("changing mode removes only inapplicable grants and disclosure settings", (
     assert.deepEqual(open[key], []);
   }
   assert.equal(open.identity_delivery, "none");
+});
+
+test("splitAccessDomains prefers structured primary and fixed domain arrays", () => {
+  const split = splitAccessDomains({
+    domains: [
+      "qun.workers.kanyun.run",
+      "d-0a3770f8baeb9f1297a7-qun.workers.kanyun.run",
+      "v-12345678-qun.workers.kanyun.run",
+    ],
+    primary_domains: ["qun.workers.kanyun.run"],
+    fixed_domains: [
+      "d-0a3770f8baeb9f1297a7-qun.workers.kanyun.run",
+      "v-12345678-qun.workers.kanyun.run",
+    ],
+  });
+  assert.deepEqual(split.primary, ["qun.workers.kanyun.run"]);
+  assert.deepEqual(split.fixed, [
+    "d-0a3770f8baeb9f1297a7-qun.workers.kanyun.run",
+    "v-12345678-qun.workers.kanyun.run",
+  ]);
+});
+
+test("splitAccessDomains falls back to host pattern when legacy response omits grouped domains", () => {
+  const split = splitAccessDomains({
+    domains: [
+      "d-0a3770f8baeb9f1297a7-qun.workers-office.kanyun.com",
+      "qun.workers-office.kanyun.com",
+    ],
+  });
+  assert.deepEqual(split.primary, ["qun.workers-office.kanyun.com"]);
+  assert.deepEqual(split.fixed, ["d-0a3770f8baeb9f1297a7-qun.workers-office.kanyun.com"]);
 });

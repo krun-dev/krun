@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, LoaderCircle, Rocket } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, LoaderCircle, Rocket } from "lucide-react";
 import { api, APIError } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
 import {
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { OperationPanel } from "./version";
-import { Status, workerURL } from "./shared";
+import { Status } from "./shared";
 import { useCollectionPage } from "@/lib/collection-page";
 import { CollectionPagination, CollectionToolbar } from "@/components/collection-controls";
 import { VersionDetails } from "./version-details";
@@ -41,6 +41,8 @@ type Deployment = {
   committed_at?: string;
   operation_id: string;
 };
+
+type SubTab = "versions" | "deployments";
 
 function versionState(
   version: Version,
@@ -98,7 +100,11 @@ export function VersionsPanel({
   selectOperation: (id: string) => void;
   deployed: (operation: Operation) => void;
 }) {
+  const [subTab, setSubTab] = useState<SubTab>("versions");
   const [selectedVersion, setSelectedVersion] = useState("");
+  const [expandedDeploymentHosts, setExpandedDeploymentHosts] = useState<Record<string, boolean>>(
+    {},
+  );
   const progress = useRef<HTMLDivElement>(null);
   const focusedVersion = useRef("");
   const [busy, setBusy] = useState(false);
@@ -111,7 +117,7 @@ export function VersionsPanel({
   const [stale, setStale] = useState(false);
   const submitting = useRef(false);
   const deploymentKey = useRef("");
-  const createdCard = useRef<HTMLDivElement>(null);
+  const createdRow = useRef<HTMLTableRowElement>(null);
   const active = operations.some((item) => item.environment === env.name && pending(item.state));
   const refreshKey = JSON.stringify([
     Object.keys(data.versions).sort(),
@@ -122,12 +128,12 @@ export function VersionsPanel({
   ]);
   const versionPage = useCollectionPage<Version>(
     base + "/versions?environment=" + encodeURIComponent(env.name),
-    true,
+    subTab === "versions",
     refreshKey,
   );
   const deploymentPage = useCollectionPage<Deployment>(
     base + "/deployments?environment=" + encodeURIComponent(env.name),
-    true,
+    subTab === "deployments",
     refreshKey,
   );
   const versions = [...(versionPage.items || [])];
@@ -147,18 +153,31 @@ export function VersionsPanel({
     weight <= 100000 &&
     (weight === 0 || weight === 100000 || (weight >= 10 && weight <= 99990));
   const canSplit = !!env.version_id && confirmation?.version.id !== env.version_id;
+  const confirmedVersion = env.confirmed_version_id
+    ? data.versions[env.confirmed_version_id]
+    : undefined;
 
   useEffect(() => {
     if (!createdVersion || focusedVersion.current === createdVersion.id) return;
+    setSubTab("versions");
     const frame = requestAnimationFrame(() => {
-      if (createdCard.current) {
-        createdCard.current.focus({ preventScroll: true });
-        createdCard.current.scrollIntoView({ block: "nearest" });
+      if (createdRow.current) {
+        createdRow.current.focus({ preventScroll: true });
+        createdRow.current.scrollIntoView({ block: "nearest" });
         focusedVersion.current = createdVersion.id;
       }
     });
     return () => cancelAnimationFrame(frame);
   }, [createdVersion?.id, versionPage.items]);
+
+  async function copyHost(host: string) {
+    try {
+      await navigator.clipboard.writeText(host);
+      notify(t("已复制"));
+    } catch {
+      notify(t("复制失败，请手动复制。"));
+    }
+  }
 
   async function deploy() {
     if (!confirmation || submitting.current || stale || !validPercentage) {
@@ -212,63 +231,89 @@ export function VersionsPanel({
   }
 
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 gap-4">
       <section
         aria-label={t("当前部署")}
-        className="grid gap-3 rounded-md border bg-muted/30 p-4"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3"
       >
-        <h3 className="font-medium">
-          {env.name} · {t("当前部署")}
-        </h3>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>{t("当前生效版本")}</span>
-          {env.confirmed_version_id ? (
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto min-w-0 shrink whitespace-normal break-all p-0 text-left font-mono"
-              onClick={() => setSelectedVersion(env.confirmed_version_id!)}
-            >
-              {env.confirmed_version_id}
-            </Button>
-          ) : (
-            <span className="text-muted-foreground">{t("尚无已确认生效的版本")}</span>
-          )}
-          {!env.enabled ? <Badge variant="outline">{t("已禁用")}</Badge> : null}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <h3 className="font-medium">
+            {env.name} · {t("当前部署")}
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">{t("当前生效版本")}</span>
+            {env.confirmed_version_id ? (
+              <>
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto min-w-0 shrink p-0 font-mono text-xs"
+                  title={env.confirmed_version_id}
+                  onClick={() => setSelectedVersion(env.confirmed_version_id!)}
+                >
+                  {shortID(env.confirmed_version_id)}
+                </Button>
+                {confirmedVersion?.tag ? (
+                  <Badge
+                    variant="secondary"
+                    title={confirmedVersion.tag}
+                    className="max-w-48 truncate"
+                  >
+                    {confirmedVersion.tag}
+                  </Badge>
+                ) : null}
+              </>
+            ) : (
+              <span className="text-xs text-muted-foreground">{t("尚无已确认生效的版本")}</span>
+            )}
+            {!env.enabled ? <Badge variant="outline">{t("已禁用")}</Badge> : null}
+          </div>
+          {env.candidate_version ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted-foreground">
+                {t("灰度版本")} · {(env.candidate_weight ?? 0) / 1000}%
+              </span>
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto min-w-0 shrink p-0 font-mono text-xs"
+                title={env.candidate_version}
+                onClick={() => setSelectedVersion(env.candidate_version!)}
+              >
+                {shortID(env.candidate_version)}
+              </Button>
+            </div>
+          ) : null}
+          {env.version_id && env.version_id !== env.confirmed_version_id ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <LoaderCircle
+                size={14}
+                className="animate-spin"
+              />
+              <span className="text-muted-foreground">{t("正在生效的版本")}</span>
+              <Button
+                variant="link"
+                size="sm"
+                className="h-auto min-w-0 shrink p-0 font-mono text-xs"
+                title={env.version_id}
+                onClick={() => setSelectedVersion(env.version_id!)}
+              >
+                {shortID(env.version_id)}
+              </Button>
+            </div>
+          ) : null}
         </div>
-        {env.candidate_version ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span>
-              {t("灰度版本")} · {(env.candidate_weight ?? 0) / 1000}%
-            </span>
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto min-w-0 shrink whitespace-normal break-all p-0 text-left font-mono"
-              onClick={() => setSelectedVersion(env.candidate_version!)}
-            >
-              {env.candidate_version}
-            </Button>
-          </div>
-        ) : null}
-        {env.version_id && env.version_id !== env.confirmed_version_id ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <LoaderCircle
-              size={14}
-              className="animate-spin"
-            />
-            <span>{t("正在生效的版本")}</span>
-            <Button
-              variant="link"
-              size="sm"
-              className="h-auto min-w-0 shrink whitespace-normal break-all p-0 text-left font-mono"
-              onClick={() => setSelectedVersion(env.version_id!)}
-            >
-              {env.version_id}
-            </Button>
-          </div>
+        {env.confirmed_version_id ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSelectedVersion(env.confirmed_version_id!)}
+          >
+            {t("查看详情")}
+          </Button>
         ) : null}
       </section>
+
       <div
         ref={progress}
         className="scroll-mt-6"
@@ -282,317 +327,458 @@ export function VersionsPanel({
           />
         ) : null}
       </div>
-      <section
-        aria-label={t("版本列表")}
-        className="grid gap-3"
-      >
-        <div>
-          <h3 className="font-medium">
-            {env.name} · {t("版本列表")}
-          </h3>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {t(
-              "版本固定代码与创建时的环境配置。待部署版本不会改变线上流量；选择“部署此版本”后才会启动发布。",
-            )}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("需要提前准备版本时，在“构建”的更多操作中选择“创建待部署版本”。")}
-          </p>
-        </div>
-        <CollectionToolbar
-          page={versionPage}
-          label={t("搜索版本 ID、标签、说明或保存者")}
-        />
-        {versionPage.error ? (
-          <p
-            role="alert"
-            className="text-sm text-destructive"
+
+      <div className="grid min-w-0 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label={t("版本与部署视图")}
+            className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs"
           >
-            {versionPage.error}
-          </p>
-        ) : null}
-        {versionPage.loading ? (
-          <p
-            role="status"
-            className="text-sm text-muted-foreground"
-          >
-            {t("正在加载版本…")}
-          </p>
-        ) : null}
-        <div className="grid gap-3">
-          {environmentVersions.length === 0 && !versionPage.loading && !versionPage.error ? (
-            <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-              {versionPage.search || versionPage.hasPrevious
-                ? t("没有匹配的版本。")
-                : t("此环境还没有版本。可以直接发布成功构建，或先创建待部署版本。")}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "versions"}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium transition-colors",
+                subTab === "versions"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setSubTab("versions")}
+            >
+              {t("版本列表")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === "deployments"}
+              className={cn(
+                "rounded-md px-3 py-1.5 font-medium transition-colors",
+                subTab === "deployments"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setSubTab("deployments")}
+            >
+              {t("部署记录与固定地址")}
+            </button>
+          </div>
+          {subTab === "versions" ? (
+            <p className="text-xs text-muted-foreground">
+              {t("版本固定代码与创建时的环境配置，在“构建”更多操作中可提前创建待部署版本。")}
             </p>
           ) : (
-            environmentVersions.map((version) => {
-              const justCreated = version.id === createdVersion?.id;
-              const awaitingDeployment =
-                justCreated &&
-                version.id !== env.version_id &&
-                !operations.some((item) => item.version_id === version.id);
-              const sourceBuilds = data.builds.filter(
-                (build) => build.artifact_id === version.artifact_id,
-              );
-              const state = versionState(version, env, data, operations);
-              return (
-                <div
-                  key={version.id}
-                  ref={justCreated ? createdCard : undefined}
-                  tabIndex={-1}
-                  aria-label={t("版本 {{id}}", { id: version.id })}
-                  className={cn(
-                    "grid scroll-mt-6 gap-3 rounded-md border p-4 outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                    justCreated && "border-primary/40 bg-primary/5",
-                  )}
-                >
-                  {awaitingDeployment ? (
-                    <p
-                      role="status"
-                      className="flex items-center gap-2 text-sm text-primary"
-                    >
-                      <Check size={16} />
-                      {t("待部署版本已创建，线上部署未改变。")}
-                    </p>
-                  ) : null}
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="link"
-                          size="sm"
-                          className="h-auto p-0 font-mono"
-                          title={version.id}
-                          onClick={() => setSelectedVersion(version.id)}
-                        >
-                          {shortID(version.id)}
-                        </Button>
-                        {version.tag ? (
-                          <Badge
-                            title={version.tag}
-                            variant="secondary"
-                            className="max-w-64 truncate"
-                          >
-                            {version.tag}
-                          </Badge>
-                        ) : null}
-                        <Badge variant="outline">{state}</Badge>
-                      </div>
-                      <p className="mt-2 break-words text-xs text-muted-foreground">
-                        {t("保存者")} ·{" "}
-                        <span title={version.created_by}>
-                          {version.created_by_name || version.created_by || t("未记录")}
-                        </span>
-                      </p>
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        {t("创建时间")} ·{" "}
-                        <time dateTime={version.created_at}>
-                          {new Date(version.created_at).toLocaleString()}
-                        </time>
-                      </p>
-                      {version.preview_hosts?.map((host) => (
-                        <a
-                          key={host}
-                          href={workerURL(host)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-2 block break-all font-mono text-xs underline"
-                        >
-                          {host}
-                        </a>
-                      ))}
-                      {version.message ? (
-                        <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-                          {version.message}
-                        </p>
-                      ) : null}
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={
-                        busy ||
-                        active ||
-                        !env.enabled ||
-                        (version.id === env.version_id && !env.candidate_version)
-                      }
-                      onClick={() => {
-                        deploymentKey.current = crypto.randomUUID();
-                        setError("");
-                        setStale(false);
-                        setPercentage(
-                          version.id === env.candidate_version
-                            ? String((env.candidate_weight ?? 0) / 1000)
-                            : "100",
-                        );
-                        setConfirmation({
-                          version,
-                          revision: env.deployment_revision,
-                        });
-                      }}
-                    >
-                      <Rocket size={14} />
-                      {t("部署此版本")}
-                    </Button>
-                  </div>
-                  <dl className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-                    <div>
-                      <dt>{t("关联构建")}</dt>
-                      <dd className="mt-1 grid gap-2 break-all">
-                        {sourceBuilds.length
-                          ? sourceBuilds.map((build) => (
-                              <div key={build.id}>
-                                <code title={build.id}>{shortID(build.id)}</code>
-                                {build.repository_source ? (
-                                  <p className="mt-1">
-                                    {build.repository_source.repository} ·{" "}
-                                    {build.repository_source.ref} ·{" "}
-                                    {build.repository_source.commit?.slice(0, 12)}
-                                  </p>
-                                ) : null}
-                              </div>
-                            ))
-                          : t("无关联构建记录")}
-                      </dd>
-                    </div>
-                  </dl>
-                  <details className="border-t pt-3">
-                    <summary className="cursor-pointer text-sm">{t("查看冻结配置")}</summary>
-                    <div className="mt-3">
-                      <VersionConfiguration config={version} />
-                    </div>
-                  </details>
-                </div>
-              );
-            })
+            <p className="text-xs text-muted-foreground">
+              {t("固定地址在部署验证通过并提交后生成，按需展开查看或复制。")}
+            </p>
           )}
         </div>
-        <CollectionPagination page={versionPage} />
-      </section>
-      <section
-        aria-label={t("部署记录与固定地址")}
-        className="grid gap-3"
-      >
-        <h3 className="font-medium">{t("部署记录与固定地址")}</h3>
-        <CollectionToolbar
-          page={deploymentPage}
-          label={t("搜索部署 ID、版本 ID 或状态")}
-        />
-        {deploymentPage.error ? (
-          <p
-            role="alert"
-            className="text-sm text-destructive"
+
+        {subTab === "versions" ? (
+          <section
+            aria-label={t("版本列表")}
+            className="grid min-w-0 gap-3"
           >
-            {deploymentPage.error}
-          </p>
-        ) : null}
-        {deploymentPage.loading ? (
-          <p
-            role="status"
-            className="text-sm text-muted-foreground"
-          >
-            {t("正在加载部署记录…")}
-          </p>
-        ) : null}
-        {deploymentPage.items?.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {deploymentPage.search || deploymentPage.hasPrevious
-              ? t("没有匹配的部署记录。")
-              : t("尚无部署记录。固定地址在部署验证通过并提交后生成。")}
-          </p>
-        ) : null}
-        {deploymentPage.items?.map((deployment) => (
-          <div
-            key={deployment.id}
-            className="grid gap-2 rounded-md border p-3 text-sm"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <code title={deployment.id}>{shortID(deployment.id)}</code>
-              <Status state={deployment.state} />
-              {deployment.version_id === env.confirmed_version_id &&
-              deployment.state === "available" ? (
-                <Badge>{t("当前生效版本")}</Badge>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t("版本")}</span>
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto p-0 font-mono"
-                title={deployment.version_id}
-                onClick={() => setSelectedVersion(deployment.version_id)}
+            <CollectionToolbar
+              page={versionPage}
+              label={t("搜索版本 ID、标签、说明或保存者")}
+            />
+            {versionPage.error ? (
+              <p
+                role="alert"
+                className="text-sm text-destructive"
               >
-                {shortID(deployment.version_id)}
-              </Button>
-            </div>
-            {deployment.candidate_version ? (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span>
-                  {t("灰度版本")} · {(deployment.candidate_weight ?? 0) / 1000}%
-                </span>
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 font-mono"
-                  onClick={() => setSelectedVersion(deployment.candidate_version!)}
-                >
-                  {shortID(deployment.candidate_version)}
-                </Button>
+                {versionPage.error}
+              </p>
+            ) : null}
+            {versionPage.loading ? (
+              <p
+                role="status"
+                className="text-sm text-muted-foreground"
+              >
+                {t("正在加载版本…")}
+              </p>
+            ) : null}
+            {environmentVersions.length === 0 && !versionPage.loading && !versionPage.error ? (
+              <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+                {versionPage.search || versionPage.hasPrevious
+                  ? t("没有匹配的版本。")
+                  : t("此环境还没有版本。可以直接发布成功构建，或先创建待部署版本。")}
+              </p>
+            ) : environmentVersions.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/40 text-muted-foreground">
+                      <th className="px-3.5 py-2.5 font-medium">{t("版本与状态")}</th>
+                      <th className="px-3 py-2.5 font-medium">{t("说明与关联构建")}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-medium">
+                        {t("保存者与时间")}
+                      </th>
+                      <th className="whitespace-nowrap px-3.5 py-2.5 text-right font-medium">
+                        {t("操作")}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {environmentVersions.map((version) => {
+                      const justCreated = version.id === createdVersion?.id;
+                      const awaitingDeployment =
+                        justCreated &&
+                        version.id !== env.version_id &&
+                        !operations.some((item) => item.version_id === version.id);
+                      const sourceBuilds = data.builds.filter(
+                        (build) => build.artifact_id === version.artifact_id,
+                      );
+                      const primaryBuild = sourceBuilds[0];
+                      const state = versionState(version, env, data, operations);
+                      const isCurrent =
+                        version.id === env.version_id && version.id === env.confirmed_version_id;
+                      return (
+                        <tr
+                          key={version.id}
+                          ref={justCreated ? createdRow : undefined}
+                          tabIndex={-1}
+                          aria-label={t("版本 {{id}}", { id: version.id })}
+                          className={cn(
+                            "scroll-mt-6 transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                            justCreated && "bg-primary/5",
+                          )}
+                        >
+                          <td className="px-3.5 py-2.5 align-middle whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button
+                                variant="link"
+                                size="sm"
+                                className="h-auto p-0 font-mono text-xs"
+                                title={version.id}
+                                onClick={() => setSelectedVersion(version.id)}
+                              >
+                                {shortID(version.id)}
+                              </Button>
+                              {version.tag ? (
+                                <Badge
+                                  title={version.tag}
+                                  variant="secondary"
+                                  className="max-w-40 truncate"
+                                >
+                                  {version.tag}
+                                </Badge>
+                              ) : null}
+                              <Badge variant={isCurrent ? "default" : "outline"}>{state}</Badge>
+                            </div>
+                            {awaitingDeployment ? (
+                              <p
+                                role="status"
+                                className="mt-1 flex items-center gap-1 text-primary"
+                              >
+                                <Check size={12} />
+                                {t("待部署版本已创建，线上部署未改变。")}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="min-w-52 px-3 py-2.5 align-middle">
+                            {version.message ? (
+                              <p
+                                title={version.message}
+                                className="max-w-md truncate font-medium text-foreground"
+                              >
+                                {version.message}
+                              </p>
+                            ) : null}
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                              {primaryBuild ? (
+                                <>
+                                  <code title={primaryBuild.id}>{shortID(primaryBuild.id)}</code>
+                                  {primaryBuild.repository_source ? (
+                                    <span className="truncate">
+                                      {primaryBuild.repository_source.repository} ·{" "}
+                                      {primaryBuild.repository_source.ref}
+                                      {primaryBuild.repository_source.commit
+                                        ? ` · ${primaryBuild.repository_source.commit.slice(0, 12)}`
+                                        : ""}
+                                    </span>
+                                  ) : null}
+                                  {sourceBuilds.length > 1 ? (
+                                    <span>+{sourceBuilds.length - 1}</span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span>{t("无关联构建记录")}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 align-middle text-muted-foreground">
+                            <div
+                              className="max-w-36 truncate text-foreground"
+                              title={version.created_by}
+                            >
+                              {version.created_by_name || version.created_by || t("未记录")}
+                            </div>
+                            <time dateTime={version.created_at}>
+                              {new Date(version.created_at).toLocaleString()}
+                            </time>
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right align-middle">
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => setSelectedVersion(version.id)}
+                              >
+                                {t("详情")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                disabled={
+                                  busy ||
+                                  active ||
+                                  !env.enabled ||
+                                  (version.id === env.version_id && !env.candidate_version)
+                                }
+                                onClick={() => {
+                                  deploymentKey.current = crypto.randomUUID();
+                                  setError("");
+                                  setStale(false);
+                                  setPercentage(
+                                    version.id === env.candidate_version
+                                      ? String((env.candidate_weight ?? 0) / 1000)
+                                      : "100",
+                                  );
+                                  setConfirmation({
+                                    version,
+                                    revision: env.deployment_revision,
+                                  });
+                                }}
+                              >
+                                <Rocket size={12} />
+                                {t("部署此版本")}
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             ) : null}
-            {deployment.message ? <p className="break-words">{deployment.message}</p> : null}
-            <span className="text-xs text-muted-foreground">
-              {t("部署时间")} ·{" "}
-              <time dateTime={deployment.created_at}>
-                {new Date(deployment.created_at).toLocaleString()}
-              </time>
-            </span>
-            {deployment.committed_at ? (
-              <span className="text-xs text-muted-foreground">
-                {t("提交时间")} ·{" "}
-                <time dateTime={deployment.committed_at}>
-                  {new Date(deployment.committed_at).toLocaleString()}
-                </time>
-              </span>
-            ) : null}
-            {deployment.hosts.map((host) => (
-              <a
-                className="break-all underline"
-                key={host}
-                href={"https://" + host}
-                target="_blank"
-                rel="noreferrer"
+            <CollectionPagination page={versionPage} />
+          </section>
+        ) : (
+          <section
+            aria-label={t("部署记录与固定地址")}
+            className="grid min-w-0 gap-3"
+          >
+            <CollectionToolbar
+              page={deploymentPage}
+              label={t("搜索部署 ID、版本 ID 或状态")}
+            />
+            {deploymentPage.error ? (
+              <p
+                role="alert"
+                className="text-sm text-destructive"
               >
-                {host}
-              </a>
-            ))}
-            <span className="text-xs text-muted-foreground">
-              {t("保留至")} {new Date(deployment.expires_at).toLocaleString()}
-            </span>
-            {operations.some((item) => item.id === deployment.operation_id) ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="justify-self-start"
-                onClick={() => {
-                  selectOperation(deployment.operation_id);
-                  requestAnimationFrame(() =>
-                    progress.current?.scrollIntoView({
-                      block: "nearest",
-                      behavior: "smooth",
-                    }),
-                  );
-                }}
-              >
-                {t("查看发布进度")}
-              </Button>
+                {deploymentPage.error}
+              </p>
             ) : null}
-          </div>
-        ))}
-        <CollectionPagination page={deploymentPage} />
-      </section>
+            {deploymentPage.loading ? (
+              <p
+                role="status"
+                className="text-sm text-muted-foreground"
+              >
+                {t("正在加载部署记录…")}
+              </p>
+            ) : null}
+            {deploymentPage.items?.length === 0 ? (
+              <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+                {deploymentPage.search || deploymentPage.hasPrevious
+                  ? t("没有匹配的部署记录。")
+                  : t("尚无部署记录。固定地址在部署验证通过并提交后生成。")}
+              </p>
+            ) : deploymentPage.items && deploymentPage.items.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b bg-muted/40 text-muted-foreground">
+                      <th className="px-3.5 py-2.5 font-medium">{t("部署 ID 与状态")}</th>
+                      <th className="px-3 py-2.5 font-medium">{t("版本")}</th>
+                      <th className="px-3 py-2.5 font-medium">{t("固定地址")}</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-medium">
+                        {t("时间与保留期")}
+                      </th>
+                      <th className="whitespace-nowrap px-3.5 py-2.5 text-right font-medium">
+                        {t("操作")}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {deploymentPage.items.map((deployment) => {
+                      const hostsExpanded = !!expandedDeploymentHosts[deployment.id];
+                      const hasOperation = operations.some(
+                        (item) => item.id === deployment.operation_id,
+                      );
+                      return (
+                        <tr
+                          key={deployment.id}
+                          className="transition-colors hover:bg-muted/30"
+                        >
+                          <td className="whitespace-nowrap px-3.5 py-2.5 align-middle">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <code title={deployment.id}>{shortID(deployment.id)}</code>
+                              <Status state={deployment.state} />
+                              {deployment.version_id === env.confirmed_version_id &&
+                              deployment.state === "available" ? (
+                                <Badge>{t("当前生效版本")}</Badge>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 align-middle">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                variant="link"
+                                size="sm"
+                                className="h-auto p-0 font-mono text-xs"
+                                title={deployment.version_id}
+                                onClick={() => setSelectedVersion(deployment.version_id)}
+                              >
+                                {shortID(deployment.version_id)}
+                              </Button>
+                              {deployment.candidate_version ? (
+                                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                  <span>
+                                    {t("灰度版本")} {(deployment.candidate_weight ?? 0) / 1000}%
+                                  </span>
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="h-auto p-0 font-mono text-xs"
+                                    onClick={() =>
+                                      setSelectedVersion(deployment.candidate_version!)
+                                    }
+                                  >
+                                    {shortID(deployment.candidate_version)}
+                                  </Button>
+                                </span>
+                              ) : null}
+                            </div>
+                            {deployment.message ? (
+                              <p
+                                title={deployment.message}
+                                className="mt-0.5 max-w-xs truncate text-muted-foreground"
+                              >
+                                {deployment.message}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2.5 align-middle">
+                            {deployment.hosts.length > 0 ? (
+                              <div className="grid gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 justify-self-start gap-1 px-2 text-xs"
+                                  aria-expanded={hostsExpanded}
+                                  onClick={() =>
+                                    setExpandedDeploymentHosts((current) => ({
+                                      ...current,
+                                      [deployment.id]: !current[deployment.id],
+                                    }))
+                                  }
+                                >
+                                  <span>
+                                    {t("{{count}} 个固定地址", {
+                                      count: deployment.hosts.length,
+                                    })}
+                                  </span>
+                                  {hostsExpanded ? (
+                                    <ChevronUp size={12} />
+                                  ) : (
+                                    <ChevronDown size={12} />
+                                  )}
+                                </Button>
+                                {hostsExpanded ? (
+                                  <div className="grid gap-1 font-mono">
+                                    {deployment.hosts.map((host) => (
+                                      <div
+                                        key={host}
+                                        className="flex items-center gap-1.5"
+                                      >
+                                        <a
+                                          className="break-all underline"
+                                          href={"https://" + host}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                        >
+                                          {host}
+                                        </a>
+                                        <button
+                                          type="button"
+                                          aria-label={t("复制 {{name}}", { name: host })}
+                                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                                          onClick={() => void copyHost(host)}
+                                        >
+                                          <Copy size={12} />
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 align-middle text-muted-foreground">
+                            <div>
+                              <time dateTime={deployment.committed_at || deployment.created_at}>
+                                {new Date(
+                                  deployment.committed_at || deployment.created_at,
+                                ).toLocaleString()}
+                              </time>
+                            </div>
+                            <div>
+                              {t("保留至")} {new Date(deployment.expires_at).toLocaleString()}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right align-middle">
+                            {hasOperation ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                onClick={() => {
+                                  selectOperation(deployment.operation_id);
+                                  requestAnimationFrame(() =>
+                                    progress.current?.scrollIntoView({
+                                      block: "nearest",
+                                      behavior: "smooth",
+                                    }),
+                                  );
+                                }}
+                              >
+                                {t("查看发布进度")}
+                              </Button>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            <CollectionPagination page={deploymentPage} />
+          </section>
+        )}
+      </div>
+
       <VersionDetails
         base={base}
         id={selectedVersion}

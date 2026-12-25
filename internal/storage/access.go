@@ -91,27 +91,70 @@ func (s *Store) AccessPolicyByHost(ctx context.Context, host string) (domain.Acc
 	return p, g, tx.Commit(ctx)
 }
 
-func (s *Store) AccessPolicy(ctx context.Context, worker, env string) (domain.AccessPolicy, []string, error) {
+type AccessDomains struct {
+	Primary []string
+	Fixed   []string
+}
+
+func (d AccessDomains) All() []string {
+	seen := make(map[string]struct{}, len(d.Primary)+len(d.Fixed))
+	out := make([]string, 0, len(d.Primary)+len(d.Fixed))
+	for _, host := range d.Primary {
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		out = append(out, host)
+	}
+	for _, host := range d.Fixed {
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		out = append(out, host)
+	}
+	return out
+}
+
+func (s *Store) AccessPolicyDetail(ctx context.Context, worker, env string) (domain.AccessPolicy, AccessDomains, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return domain.AccessPolicy{}, nil, err
+		return domain.AccessPolicy{}, AccessDomains{}, err
 	}
 	defer tx.Rollback(ctx)
 	p, err := readAccessPolicy(ctx, tx, worker, env)
 	if err != nil {
-		return p, nil, err
+		return p, AccessDomains{}, err
 	}
-	var hosts []string
-	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT host FROM worker_runtime_bindings WHERE worker_id=$1 AND env_name=$2
- AND (expires_at IS NULL OR expires_at>now()) ORDER BY host)
- FROM krun_worker_environments WHERE worker_id=$1 AND env_name=$2`, worker, env).Scan(&hosts)
+	var primary, fixed []string
+	err = tx.QueryRow(ctx, `SELECT
+ ARRAY(SELECT DISTINCT host FROM worker_runtime_bindings WHERE worker_id=$1 AND env_name=$2
+ AND fixed_version_id='' AND (expires_at IS NULL OR expires_at>now()) ORDER BY host),
+ ARRAY(SELECT DISTINCT host FROM worker_runtime_bindings WHERE worker_id=$1 AND env_name=$2
+ AND fixed_version_id<>'' AND (expires_at IS NULL OR expires_at>now()) ORDER BY host)
+ FROM krun_worker_environments WHERE worker_id=$1 AND env_name=$2`, worker, env).Scan(&primary, &fixed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return p, nil, domain.NotFound()
+		return p, AccessDomains{}, domain.NotFound()
 	}
+	if err != nil {
+		return p, AccessDomains{}, err
+	}
+	if primary == nil {
+		primary = []string{}
+	}
+	if fixed == nil {
+		fixed = []string{}
+	}
+	domains := AccessDomains{Primary: primary, Fixed: fixed}
+	return p, domains, tx.Commit(ctx)
+}
+
+func (s *Store) AccessPolicy(ctx context.Context, worker, env string) (domain.AccessPolicy, []string, error) {
+	p, domains, err := s.AccessPolicyDetail(ctx, worker, env)
 	if err != nil {
 		return p, nil, err
 	}
-	return p, hosts, tx.Commit(ctx)
+	return p, domains.All(), nil
 }
 
 // Every write takes the same environment lock, including token rotation. Policy,

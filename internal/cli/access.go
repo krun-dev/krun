@@ -97,7 +97,8 @@ func (c *Client) access(ctx context.Context, args []string, endpoint string) err
 		// Allow editing a saved GET response. Leave unknown keys for strict server validation.
 		for _, key := range []string{
 			"worker_id", "environment", "aud", "revoked_before_ms", "reauth_after_ms", "service_tokens",
-			"enabled", "can_manage", "issuer", "jwks_url", "domains", "available_providers", "available_rule_types",
+			"enabled", "can_manage", "issuer", "jwks_url", "domains", "primary_domains", "fixed_domains",
+			"available_providers", "available_rule_types",
 			"rule_types", "max_rules_per_policy",
 		} {
 			delete(policy, key)
