@@ -86,7 +86,15 @@ export type WorkerNetworkProfile = {
   approval_required: boolean;
   default: boolean;
 };
+export type WorkerSiteBar = {
+  globally_disabled: boolean;
+  enabled: boolean;
+  auto_hide_seconds: number;
+  can_manage: boolean;
+  revision: number;
+};
 export type WorkerRouting = {
+  site_bar?: WorkerSiteBar;
   selected: string[];
   catalog: WorkerDomain[];
   revision: number;

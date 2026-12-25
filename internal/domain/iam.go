@@ -153,6 +153,7 @@ type Audit struct {
 }
 
 type State struct {
+	GlobalSiteBar        SiteBarSettings
 	WorkspaceTransfers   map[string]WorkspaceTransfer
 	DirectoryMappings    map[string]DirectoryMapping
 	DirectoryGrants      map[string]DirectoryGrant
@@ -176,8 +177,8 @@ type State struct {
 	// PendingAudits belongs to this loaded/mutated snapshot. Keeping it on the
 	// request-local State (and out of JSON) prevents concurrent requests from
 	// clearing or flushing one another's audit decisions.
-	PendingAudits                []Audit                `json:"-"`
-	PendingKeyRotation           map[string]time.Time   `json:"-"`
+	PendingAudits      []Audit              `json:"-"`
+	PendingKeyRotation map[string]time.Time `json:"-"`
 	// PendingLogin is a request-local command applied by persistIAM in the same
 	// transaction as the user/JIT mutation and login audit. It is intentionally
 	// absent from JSON snapshots.

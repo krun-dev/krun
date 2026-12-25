@@ -94,6 +94,8 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	m.useScope(scopeWorkerActivity)
 	registerWorker("GET", "/activity", protect(false, s.workerActivity))
 	m.useScope(scopeWorker)
+	registerWorker("GET", "/site-bar", protect(false, s.workerSiteBar))
+	registerWorker("PUT", "/site-bar", protect(false, s.workerSiteBar))
 	registerWorker("GET", "/domains", protect(false, s.workerRoutingDomains))
 	registerWorker("GET", "/hostnames", hostnameEndpoint(s.workerManagedHostnames))
 	registerWorker("POST", "/hostnames", hostnameEndpoint(s.workerSaveCustomDomain))
@@ -350,4 +352,24 @@ func (s *Server) workerOperationList(st *State, p Principal, r *http.Request) (a
 func (s *Server) workerVersionGet(st *State, p Principal, r *http.Request) (any, int, error) {
 	out, outcome, err := s.workerApplication(r).WorkerVersionGet(r.Context(), st, p, workerRef(r))
 	return out, workerHTTPStatus(outcome), err
+}
+
+func (s *Server) workerSiteBar(st *State, p Principal, r *http.Request) (any, int, error) {
+	action := "worker.read"
+	if r.Method == http.MethodPut {
+		action = "worker.update"
+	}
+	target, err := s.workerTarget(st, r, appconfig.WorkerBaseline, action, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	var update *workerapp.SiteBarUpdate
+	if r.Method == http.MethodPut {
+		update = &workerapp.SiteBarUpdate{}
+		if err := body(r, update); err != nil {
+			return nil, 0, err
+		}
+	}
+	result, err := s.workerApplication(r).WorkerSiteBar(st, p, target, update)
+	return result, http.StatusOK, err
 }

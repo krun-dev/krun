@@ -2,40 +2,33 @@
 import DefaultPageTitle from "@astrojs/starlight/components/PageTitle.astro";
 import TableOfContents from "@astrojs/starlight/components/TableOfContents.astro";
 
-const { entry, toc } = Astro.locals.starlightRoute;
+const { entry, toc, sidebar } = Astro.locals.starlightRoute;
 const hasSections = toc?.items.some((item) => item.slug !== "_top" || item.children.length > 0);
 const id = entry.id.replace(/\.(md|mdx)$/, "") || "index";
 const source = `/docs/${id}.md.txt`;
-const isInternal = id === "internal" || id.startsWith("internal/");
-const isNetworkPage = id === "guides/workers-hostnames";
-const workerPages = [
-  "guides/component-workers",
-  "guides/workers-runtime-compatibility",
-  "guides/workers-observability",
-];
-const deploymentPages = ["guides/deploy-project", "guides/git-repositories", "guides/deploy-local-project", "guides/workers-gradual-deployments"];
-const gitProviderPages = ["guides/gitlab-integration", "guides/github-integration"];
-const wranglerPages = ["guides/cloudflare-workers", "guides/wrangler-configuration"];
-const isAgentGuide = id.startsWith("guides/agent/");
-const cliSection = isAgentGuide ? ["命令行工具", "Agent 与自动化"] : ["命令行工具"];
-const section = isInternal
-  ? ["内部文档"]
-  : wranglerPages.includes(id)
-    ? ["命令行工具", "Wrangler 使用指南"]
-    : id === "guides/krun-cli" || isAgentGuide
-      ? cliSection
-      : gitProviderPages.includes(id)
-        ? ["组件", "计算 · Workers", "项目部署", "Git 仓库"]
-        : deploymentPages.includes(id)
-          ? ["组件", "计算 · Workers", "项目部署"]
-          : workerPages.includes(id)
-            ? ["组件", "计算 · Workers"]
-            : id === "guides/component-object-storage"
-              ? ["组件", "存储"]
-              : isNetworkPage
-                ? ["组件", "网络"]
-                : ["开始使用"];
-const eyebrow = isInternal ? "● INTERNAL ONLY" : isNetworkPage ? "● NETWORKING" : "● GETTING STARTED";
+// Use the same groups as the rendered navigation, including optional docs.
+function currentGroups(items: typeof sidebar): string[] | undefined {
+  for (const item of items) {
+    if (item.type === "link") {
+      if (item.isCurrent) return [];
+    } else {
+      const groups = currentGroups(item.entries);
+      if (groups) return [item.label, ...groups];
+    }
+  }
+}
+
+const section = currentGroups(sidebar) ?? [];
+const categories: Record<string, string> = {
+  "开始使用": "GETTING STARTED",
+  "网站开发": "WEB DEVELOPMENT",
+  "组件": "COMPONENTS",
+  "命令行工具": "CLI",
+  "示例": "EXAMPLES",
+};
+const eyebrow = id.startsWith("internal/")
+  ? "● INTERNAL ONLY"
+  : "● " + (section.includes("网络") ? "NETWORKING" : categories[section[0]] ?? "KRUN");
 ---
 <div class="krun-breadcrumb">文档 <span>/</span> {section.map((label) => <>{label} <span>/</span>{" "}</>)} {Astro.locals.starlightRoute.entry.data.title}</div>
 <div class="krun-title-row">

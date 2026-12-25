@@ -70,6 +70,21 @@ export default defineConfig({
       sidebar: [
         { label: "开始使用", items: ["index", "guides/concepts", "guides/organizations", "guides/platform-admin"] },
         {
+          label: "网站开发",
+          items: [
+            "guides/web-development",
+            "guides/agent/prompts",
+            "guides/agent/start",
+            { label: "静态网站", slug: "guides/examples-static-site" },
+            { label: "全栈应用与本地测试", slug: "guides/agent/worker" },
+            "guides/agent/identity",
+            "guides/agent/data",
+            "guides/site-bar",
+            "guides/agent/migrate",
+            "guides/agent/release",
+          ],
+        },
+        {
           label: "组件",
           items: [
             {
@@ -133,7 +148,6 @@ export default defineConfig({
             "guides/examples-postgres-todo",
             "guides/examples-hono",
             "guides/examples-astro",
-            "guides/examples-static-site",
           ],
         },
       ],

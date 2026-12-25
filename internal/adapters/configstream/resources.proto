@@ -35,4 +35,6 @@ message Frame {
   bool applied = 14;
   // Random per-connection proof, verified through the Pod management listener.
   string session_proof = 15;
+  // Global JSON policy sent on welcome and only when changed on status.
+  bytes site_bar = 16;
 }

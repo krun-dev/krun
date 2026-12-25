@@ -17,6 +17,7 @@ type Frame struct {
 	Epoch           string
 	PodUID          string
 	SessionProof    string
+	SiteBar         []byte
 	Refs            []domain.ResourceRef
 	Resources       []domain.RuntimeResource
 	Error           string
@@ -89,6 +90,7 @@ func Marshal(f Frame) []byte {
 		b = intField(b, 14, 1)
 	}
 	b = bytesField(b, 15, []byte(f.SessionProof))
+	b = bytesField(b, 16, f.SiteBar)
 	return b
 }
 
@@ -256,6 +258,8 @@ func Unmarshal(b []byte) (Frame, error) {
 			out.Applied = f.integer != 0
 		case 15:
 			out.SessionProof = string(f.text)
+		case 16:
+			out.SiteBar = append([]byte(nil), f.text...)
 		}
 		return nil
 	})

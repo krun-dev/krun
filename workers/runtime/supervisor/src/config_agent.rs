@@ -92,6 +92,8 @@ pub struct Frame {
     pub applied: bool,
     #[prost(string, tag = "15")]
     pub session_proof: String,
+    #[prost(bytes = "vec", tag = "16")]
+    pub site_bar: Vec<u8>,
 }
 
 impl Frame {
@@ -157,6 +159,7 @@ impl Bundle {
 struct State {
     access_required: bool,
     head_sequence: u64,
+    site_bar: Value,
     verify_millis: u64,
     epoch: String,
     authorized: bool,
@@ -273,6 +276,7 @@ impl Agent {
             state: Mutex::new(State {
                 access_required: false,
                 head_sequence: 0,
+                site_bar: Value::Null,
                 verify_millis,
                 epoch: String::new(),
                 authorized: false,
@@ -312,6 +316,7 @@ impl Agent {
         json!({
             "sequence": state.head_sequence,
             "config_epoch": state.epoch,
+            "site_bar": state.site_bar,
             "pool": self.settings.pool,
             "config_fresh": fresh,
             "config_sync_healthy": state.connected,
@@ -1145,6 +1150,7 @@ impl Agent {
                                     self.fence(Some(&frame.epoch));
                                     break;
                                 }
+                                state.site_bar = serde_json::from_slice(&frame.site_bar).unwrap_or(Value::Null);
                                 state.epoch = frame.epoch.clone();
                                 state.authorized = true;
                                 state.applied = false;
@@ -1218,6 +1224,9 @@ impl Agent {
                                 break;
                             }
                             state.confirm(frame.confirmed_unix_millis, frame.fresh);
+                            if !frame.site_bar.is_empty() {
+                                state.site_bar = serde_json::from_slice(&frame.site_bar).unwrap_or(Value::Null);
+                            }
                             state.applied = frame.applied;
                         }
                         "snapshot" => {
@@ -2375,6 +2384,7 @@ mod tests {
             assert_eq!(Frame::decode(hello).unwrap().r#type, "hello");
             let welcome = Frame {
                 r#type: "welcome".into(),
+                site_bar: br#"{"disabled":false,"revision":0}"#.to_vec(),
                 epoch: "epoch".into(),
                 nonce: 1,
                 confirmed_unix_millis: wall_millis(),
@@ -2420,6 +2430,19 @@ mod tests {
                         .await
                         .unwrap();
                 }
+                let status = Frame {
+                    r#type: "status".into(),
+                    epoch: "epoch".into(),
+                    nonce: 3,
+                    site_bar: br#"{"disabled":true,"revision":1}"#.to_vec(),
+                    confirmed_unix_millis: wall_millis(),
+                    fresh: true,
+                    ..Frame::default()
+                };
+                socket
+                    .send(WsMessage::Binary(status.encode_to_vec().into()))
+                    .await
+                    .unwrap();
                 // Allow the consumer to ACK before intentionally dropping transport.
                 let _ = timeout(Duration::from_secs(1), socket.next()).await;
                 break;
@@ -2435,12 +2458,14 @@ mod tests {
             }
             sleep(Duration::from_millis(10)).await;
         }
+        assert_eq!(agent.head().unwrap()["site_bar"]["disabled"], false);
         let bundle = agent.resolve("site.test", "/").await.unwrap();
         let value: Value = serde_json::from_slice(&bundle.body).unwrap();
         assert_eq!(value["route"]["version"], "one");
         server.await.unwrap();
         sleep(Duration::from_millis(30)).await;
         assert!(!agent.state.lock().unwrap().connected);
+        assert_eq!(agent.head().unwrap()["site_bar"]["disabled"], true);
         assert_eq!(
             agent.resolve("site.test", "/").await.unwrap().handle,
             bundle.handle

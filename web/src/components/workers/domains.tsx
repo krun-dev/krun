@@ -2,8 +2,14 @@ import { useState } from "react";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
-import { type Environment, type WorkerDomain, type WorkerNetworkProfile } from "@/lib/workers";
+import {
+  type Environment,
+  type WorkerDomain,
+  type WorkerNetworkProfile,
+  type WorkerSiteBar,
+} from "@/lib/workers";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -24,6 +30,7 @@ export function WorkerDomains({
   domains,
   networkProfiles,
   currentProfile,
+  siteBar,
   environments,
   revision,
   active,
@@ -34,6 +41,7 @@ export function WorkerDomains({
   domains: WorkerDomain[];
   networkProfiles: WorkerNetworkProfile[];
   currentProfile?: WorkerNetworkProfile;
+  siteBar?: WorkerSiteBar;
   environments: Environment[];
   revision: number;
   active: boolean;
@@ -46,6 +54,23 @@ export function WorkerDomains({
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState<WorkerDomain | null>(null);
   const describe = (d: WorkerDomain) => (d.label ? `*.${d.domain}（${d.label}）` : `*.${d.domain}`);
+
+  async function changeSiteBar(enabled: boolean) {
+    if (!siteBar?.can_manage || busy) return;
+    setBusy(true);
+    try {
+      await api<WorkerSiteBar>(base + "/site-bar", "PUT", {
+        enabled,
+        expected_revision: siteBar.revision,
+      });
+      notify(t("顶栏设置已保存，配置同步后刷新站点生效。"));
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      reload();
+      setBusy(false);
+    }
+  }
 
   async function persist(next: string[]) {
     setBusy(true);
@@ -105,6 +130,29 @@ export function WorkerDomains({
 
   return (
     <>
+      {siteBar ? (
+        <Card className="py-0 shadow-none">
+          <CardContent className="grid gap-2 p-5">
+            <label className="flex w-fit items-center gap-2 font-medium">
+              <Checkbox
+                checked={siteBar.enabled}
+                disabled={busy || !siteBar.can_manage}
+                onCheckedChange={(checked) => void changeSiteBar(checked === true)}
+              />
+              {t("显示 KRUN 站点顶栏")}
+              {siteBar.globally_disabled && (
+                <Badge variant="secondary">{t("平台已全局关闭，保留此站点设置")}</Badge>
+              )}
+            </label>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "适用于此 Worker 所有环境的普通网页。顶栏在 {{seconds}} 秒后自动收起。访客手动关闭后，当前域名的 Cookie 有效期间不再显示。",
+                { seconds: siteBar.auto_hide_seconds },
+              )}
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
       {profiles.length > 1 ? (
         <Card className="py-0 shadow-none">
           <CardContent className="grid gap-4 p-5">

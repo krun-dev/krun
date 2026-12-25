@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	models "github.com/krun-dev/krun/internal/storage/models"
 
 	"reflect"
@@ -87,6 +88,21 @@ func (s *Store) persistIAM(ctx context.Context, before, after *domain.State, aud
 }
 
 func writeIAMDiff(ctx context.Context, tx ormTransaction, before, after *domain.State) error {
+	if after.GlobalSiteBar != before.GlobalSiteBar {
+		payload, err := json.Marshal(after.GlobalSiteBar)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO krun_meta(key,value) VALUES('site_bar',$1)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value
+ WHERE (krun_meta.value::jsonb->>'revision')::int=$2`, string(payload), before.GlobalSiteBar.Revision)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return domain.Conflict("REVISION_CONFLICT", "Global site bar configuration changed")
+		}
+	}
 	if err := writeIdentitySources(ctx, tx, before, after); err != nil {
 		return err
 	}

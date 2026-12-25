@@ -1189,6 +1189,7 @@ function WorkerDetail({
               domains={domains}
               networkProfiles={networkProfiles}
               currentProfile={routing?.network_profile}
+              siteBar={routing?.site_bar}
               environments={data.environments}
               revision={routing?.revision ?? data.domainsRevision}
               active={active}

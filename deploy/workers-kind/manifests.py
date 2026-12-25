@@ -293,6 +293,7 @@ const config :W.Config = (
   (name="entry",worker=(modules=[
    (name="entry.js",esModule=embed "/app/entry.js"),
    (name="assets.js",esModule=embed "/app/assets.js"),
+   (name="site-bar.js",esModule=embed "/app/site-bar.js"),
    (name="service.js",esModule=embed "/app/service.js"),
    (name="cache.js",esModule=embed "/app/cache.js"),
    (name="storage/signature.js",esModule=embed "/app/storage/signature.js"),
@@ -333,6 +334,7 @@ const config :W.Config = (
   (name="entry",worker=(modules=[
    (name="entry.js",esModule=embed "/app/entry.js"),
    (name="assets.js",esModule=embed "/app/assets.js"),
+   (name="site-bar.js",esModule=embed "/app/site-bar.js"),
    (name="service.js",esModule=embed "/app/service.js"),
    (name="cache.js",esModule=embed "/app/cache.js"),
    (name="storage/signature.js",esModule=embed "/app/storage/signature.js"),

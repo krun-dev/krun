@@ -240,6 +240,10 @@ workers:
     pod_cache_bytes: 67108864
     pod_cache_entries: 65536
     pod_cold_concurrency: 4
+  # 普通网页的 KRUN 顶栏自动收起时间。手动关闭仅对当前主机生效。
+  site_bar_auto_hide_seconds: 30
+  # 默认使用 public_url 下的 /docs/。可改成访客能打开的 HTTPS 建站指南。
+  # site_bar_guide_url: https://example.com/docs/
   gradual_asset_retention_seconds: 86400
   reconcile_concurrency: 8
   namespace: workers-mvp

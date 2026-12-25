@@ -23,6 +23,8 @@ func (s *Server) apiRoutes(m *recordingMux) {
 	m.HandleFunc("POST /api/v1/orgs", s.protected(true, s.orgCreate))
 	m.HandleFunc("GET /api/v1/orgs/{org}", s.protected(false, s.orgDetail))
 	m.HandleFunc("GET /api/v1/orgs/{org}/permissions", s.protected(false, s.orgPermissions))
+	m.HandleFunc("GET /api/v1/system/config/site-bar", s.protected(true, s.systemSiteBar))
+	m.HandleFunc("PUT /api/v1/system/config/site-bar", s.protected(true, s.systemSiteBar))
 	m.HandleFunc("GET /api/v1/system/config", s.protected(true, s.systemConfig))
 	m.HandleFunc("GET /api/v1/system/config/runtime-pools/{pool}/manifests", s.protected(true, s.systemRuntimePoolManifests))
 	m.HandleFunc("GET /api/v1/system/reports/{report}", s.protected(true, s.platformReport))

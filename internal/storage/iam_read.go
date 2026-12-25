@@ -240,6 +240,10 @@ func readMeta(results pgx.BatchResults, st *domain.State) error {
 		switch key {
 		case "revision":
 			st.Revision = parseIntDefault(value)
+		case "site_bar":
+			if err := json.Unmarshal([]byte(value), &st.GlobalSiteBar); err != nil {
+				return err
+			}
 		case "bootstrapped":
 			st.Bootstrapped = value == "1"
 		}

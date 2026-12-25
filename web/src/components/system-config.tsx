@@ -1,5 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { t } from "@/lib/i18n";
+import { errorMessage, t } from "@/lib/i18n";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Loading, PageHeader } from "./common";
@@ -34,6 +39,125 @@ const egressLabels: Record<string, string> = {
   direct: "直连",
   "connect-proxy": "CONNECT 代理",
 };
+
+type GlobalSiteBar = {
+  enabled: boolean;
+  revision: number;
+  can_manage: boolean;
+  guide_url: string;
+  auto_hide_seconds: number;
+  default_guide_url: string;
+  default_auto_hide_seconds: number;
+};
+
+function SiteBarControl({ refresh }: { refresh: number }) {
+  const path = "/api/v1/system/config/site-bar";
+  const [local, setLocal] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const { data, error, loading } = useData<GlobalSiteBar>(path, refresh + local);
+  async function change(enabled: boolean, settings?: FormData) {
+    if (!data?.can_manage || busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await api<GlobalSiteBar>(path, "PUT", {
+        enabled,
+        expected_revision: data.revision,
+        ...(settings
+          ? {
+              guide_url: String(settings.get("guide_url")).trim(),
+              auto_hide_seconds: Number(settings.get("auto_hide_seconds")),
+            }
+          : {}),
+      });
+      setMessage(t("顶栏设置已保存，配置同步后刷新站点生效。"));
+    } catch (e) {
+      setMessage(errorMessage(e));
+    } finally {
+      setBusy(false);
+      setLocal((v) => v + 1);
+    }
+  }
+  return (
+    <Card className="mb-6 shadow-none">
+      <CardContent className="grid gap-2">
+        {error ? (
+          <ErrorState error={error} />
+        ) : data ? (
+          <label className="flex w-fit items-center gap-2 font-medium">
+            <Checkbox
+              checked={data.enabled}
+              disabled={loading || busy || !data.can_manage}
+              onCheckedChange={(v) => void change(v === true)}
+            />
+            {t("全局允许显示 KRUN 站点顶栏")}
+          </label>
+        ) : (
+          <Loading />
+        )}
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "关闭后，所有 Worker 在配置同步后停止展示顶栏。重新开启时保留各站点设置和访客的关闭选择。",
+          )}
+        </p>
+        {data && (
+          <form
+            key={data.revision}
+            className="mt-2 grid gap-4 md:grid-cols-[minmax(0,1fr)_11rem_auto] md:items-end"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void change(data.enabled, new FormData(e.currentTarget));
+            }}
+          >
+            <label className="grid min-w-0 gap-2 text-sm">
+              {t("「我也想建站」跳转地址")}
+              <Input
+                name="guide_url"
+                type="url"
+                pattern="https://.+"
+                maxLength={2048}
+                disabled={!data.can_manage || busy || loading}
+                defaultValue={data.guide_url}
+                placeholder={data.default_guide_url}
+              />
+            </label>
+            <label className="grid gap-2 text-sm">
+              {t("自动收起时间（秒）")}
+              <Input
+                name="auto_hide_seconds"
+                type="number"
+                min={1}
+                max={86400}
+                step={1}
+                disabled={!data.can_manage || busy || loading}
+                defaultValue={data.auto_hide_seconds || ""}
+                placeholder={String(data.default_auto_hide_seconds)}
+              />
+            </label>
+            <Button
+              type="submit"
+              disabled={!data.can_manage || busy || loading}
+            >
+              {t("保存顶栏设置")}
+            </Button>
+          </form>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {t("仅支持 HTTPS 链接。字段留空时使用部署默认值。全局开关单独生效。")}
+        </p>
+        {message && (
+          <p
+            role="status"
+            className="text-sm"
+          >
+            {message}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 function WorkersConfig({
   workers,
@@ -170,10 +294,14 @@ export default function SystemConfigPage({ refresh }: { refresh: number }) {
       ) : error ? (
         <ErrorState error={error} />
       ) : data?.workers ? (
-        <WorkersConfig
-          workers={data.workers}
-          deployment={data.deployment}
-        />
+        <>
+          {" "}
+          <SiteBarControl refresh={refresh} />{" "}
+          <WorkersConfig
+            workers={data.workers}
+            deployment={data.deployment}
+          />
+        </>
       ) : (
         <p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
           {t("未配置 Workers 运行池。")}

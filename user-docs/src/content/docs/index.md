@@ -7,6 +7,8 @@ sidebar:
 
 krun 是一个自托管应用平台。它使用 Cloudflare 开源的 [workerd](https://github.com/cloudflare/workerd) 运行 Workers，并提供构建、发布、环境和资源管理。推荐用 Cloudflare 的 Wrangler 打包并发布，用 Cloudflare CLI（`cf`）查看版本和构建日志。
 
+**我要建站**　[快速建站](/docs/guides/web-development.html) · [复制 AI 建站提示词](/docs/guides/agent/prompts.html) · [查看 Agent 开发流程](/docs/guides/agent/start.html)
+
 ## 适用场景
 
 推荐将 krun Workers 用于轻量 HTTP API、请求处理和静态资产等工作。**不推荐将服务端渲染（SSR）作为主要应用模式，也不推荐运行 CPU 密集型业务**，例如大规模计算、视频转码或模型推理。页面优先采用静态构建，再通过 Worker API 获取需要的动态数据；计算密集型任务请选择适合该负载的独立计算服务，并按实际网络与权限配置接入。
@@ -79,16 +81,4 @@ curl --fail --show-error https://replace-with-worker-host/health
 
 ## 给编码 Agent
 
-可以把本页的「复制 Markdown」结果交给 Agent，并附上任务、项目路径、目标组织、工作空间和环境。原文地址为 `{{KRUN_ORIGIN}}/docs/index.md.txt`。
-
-Agent 应先检查现有代码、项目配置和测试，按任务读取下列资料；遵循已有项目约定，完成实现和适当测试，并报告验证结果。发布需要明确目标和适当权限；无法取得凭据或访问环境时，说明阻塞和已完成的本地验证，不要索取密码或把密钥写入仓库。
-
-| 任务 | 应读取的 Markdown 原文 |
-| --- | --- |
-| 用 Wrangler 发布、用 cf 检查版本和日志 | [部署与验收](/docs/guides/cloudflare-workers.md.txt) · [Workers 观测](/docs/guides/workers-observability.md.txt) |
-| 编码前的能力边界和 Agent 指引 | [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.md.txt) · [Workers 组件](/docs/guides/component-workers.md.txt) |
-| 项目配置与发布 | [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.md.txt) · [部署概览](/docs/guides/deploy-project.md.txt) |
-| 文件与数据库 | [对象存储](/docs/guides/component-object-storage.md.txt) · [PostgreSQL / Hyperdrive](/docs/guides/workers-hyperdrive.md.txt) |
-| 参考项目 | [示例总览](/docs/guides/worker-examples.md.txt) |
-
-更多项目参考：[Hono](/docs/guides/examples-hono.html)、[Astro](/docs/guides/examples-astro.html)、[静态页面](/docs/guides/examples-static-site.html)、[Workers + R2](/docs/guides/examples-r2-workers.html)和 [Workers + PostgreSQL](/docs/guides/examples-postgres-todo.html)。[基础概念](/docs/guides/concepts.html)介绍组织、环境和版本；[文档索引](/docs/llms.txt)列出更多内容。krun CLI 是可选的管理工具，安装和用法见 [krun CLI 指南](/docs/guides/krun-cli.html)。
+将[Agent 开发流程](/docs/guides/agent/start.md.txt)交给 Agent，附上你的需求和项目目录。流程会按任务指向开发、迁移、数据、测试和发布指南。只使用命令行管理资源时，参阅 [krun CLI 指南](/docs/guides/krun-cli.html)。

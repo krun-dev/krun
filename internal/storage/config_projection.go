@@ -36,7 +36,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.preview_urls_disabled, s.domains
+	rows, err := tx.Query(ctx, `SELECT s.worker_id, s.org_id, r.org_id, s.network_profile, r.locator, COALESCE(r.workspace_id,''), s.workers_dev_disabled, s.site_bar_disabled, s.preview_urls_disabled, s.domains
 		FROM krun_workers s
 		JOIN krun_resources r ON r.resource_id=s.worker_id AND r.kind='worker' AND r.workspace_id=s.org_id
 		JOIN krun_organizations o ON o.org_id=r.org_id
@@ -47,9 +47,9 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 	}
 	for rows.Next() {
 		var worker, namespace, organization, profile, locator, workspace string
-		var workersDevDisabled, previewURLsDisabled bool
+		var workersDevDisabled, siteBarDisabled, previewURLsDisabled bool
 		var domainsRaw []byte
-		if err = rows.Scan(&worker, &namespace, &organization, &profile, &locator, &workspace, &workersDevDisabled, &previewURLsDisabled, &domainsRaw); err != nil {
+		if err = rows.Scan(&worker, &namespace, &organization, &profile, &locator, &workspace, &workersDevDisabled, &siteBarDisabled, &previewURLsDisabled, &domainsRaw); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -65,7 +65,7 @@ func (s *Store) EdgeConfigState(ctx context.Context, ids []string) (*domain.Stat
 		}
 		st.Organizations[organization] = domain.Organization{ID: organization}
 		st.Resources[worker] = domain.Resource{ID: worker, Kind: "worker", Organization: organization, Workspace: workspace, Locator: locator}
-		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: namespace, NetworkProfile: profile, Domains: domains, WorkersDevDisabled: workersDevDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
+		st.Workers.Workers[worker] = domain.Worker{Worker: worker, Organization: namespace, NetworkProfile: profile, Domains: domains, WorkersDevDisabled: workersDevDisabled, SiteBarDisabled: siteBarDisabled, PreviewURLsDisabled: previewURLsDisabled, Environments: map[string]domain.WorkerEnvironment{}}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()

@@ -20,6 +20,7 @@ func CloneState(src *State) (*State, error) {
 	dst.DirectoryGrants = maps.Clone(src.DirectoryGrants)
 	dst.AccessBlocks = maps.Clone(src.AccessBlocks)
 	dst.Revision = src.Revision
+	dst.GlobalSiteBar = src.GlobalSiteBar
 	dst.Bootstrapped = src.Bootstrapped
 	dst.Sources = cloneStringMap(src.Sources)
 	dst.Users = maps.Clone(src.Users)

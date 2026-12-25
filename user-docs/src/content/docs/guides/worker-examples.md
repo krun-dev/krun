@@ -39,4 +39,4 @@ description: 按 Workers + R2、PostgreSQL、Hono、Astro 和静态页面选择�
 
 R2 和 PostgreSQL 示例需要先创建相应资源、配置 binding，并将项目中的桶名或 Hyperdrive 配置 ID 替换为实际值；具体步骤见各示例页。部署后访问目标环境的地址验证业务行为。
 
-每篇指南都提供 Markdown 原文，将页面 URL 末尾的 `.html` 替换为 `.md.txt` 即可读取。给编码 Agent 的入口见 [Quick Start](/docs/)。krun CLI 可用于资源管理，详见 [CLI 指南](/docs/guides/krun-cli.html)。
+每篇指南都提供 Markdown 原文，将页面 URL 末尾的 `.html` 替换为 `.md.txt` 即可读取。给编码 Agent 的入口见 [Agent 开发流程](/docs/guides/agent/start.md.txt)。krun CLI 可用于资源管理，详见 [CLI 指南](/docs/guides/krun-cli.html)。

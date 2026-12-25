@@ -44,19 +44,20 @@ type RuntimeRouteDirty struct {
 }
 
 type RuntimeBinding struct {
-	bun.BaseModel  `bun:"table:worker_runtime_bindings,alias:worker_runtime_bindings"`
-	Host           string     `bun:"host,pk"`
-	RouteKey       string     `bun:"route_key,pk"`
-	Pool           string     `bun:"pool"`
-	WorkerID       string     `bun:"worker_id"`
-	EnvName        string     `bun:"env_name"`
-	MatchType      string     `bun:"match_type"`
-	Path           string     `bun:"path"`
-	Enabled        bool       `bun:"enabled"`
-	Public         bool       `bun:"public"`
-	ScriptName     string     `bun:"script_name"`
-	FixedVersionID string     `bun:"fixed_version_id"`
-	ExpiresAt      *time.Time `bun:"expires_at"`
+	bun.BaseModel   `bun:"table:worker_runtime_bindings,alias:worker_runtime_bindings"`
+	Host            string     `bun:"host,pk"`
+	RouteKey        string     `bun:"route_key,pk"`
+	Pool            string     `bun:"pool"`
+	WorkerID        string     `bun:"worker_id"`
+	EnvName         string     `bun:"env_name"`
+	MatchType       string     `bun:"match_type"`
+	Path            string     `bun:"path"`
+	Enabled         bool       `bun:"enabled"`
+	Public          bool       `bun:"public"`
+	ScriptName      string     `bun:"script_name"`
+	FixedVersionID  string     `bun:"fixed_version_id"`
+	SiteBarDisabled bool       `bun:"site_bar_disabled"`
+	ExpiresAt       *time.Time `bun:"expires_at"`
 }
 
 type RuntimeResourceAck struct {

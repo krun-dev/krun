@@ -235,6 +235,7 @@ func (s *Service) WorkerRoutingDomains(ctx context.Context, st *domain.State, p 
 	ws := s.WorkerView(st, t)
 	profile, _ := s.Config.Workers.NetworkProfile(ws.NetworkProfile)
 	return map[string]any{
+		"site_bar": s.siteBarView(st, p, t, ws),
 		"selected": s.SyncWorkerDomains(ws), "catalog": s.DomainCatalogForProfile(profile), "revision": ws.DomainsRevision,
 		"network_profile": WorkerNetworkProfileView{ID: profile.ID, Name: profile.Name, Description: profile.Description, ApprovalRequired: profile.Approval == "required", Default: profile.Default},
 	}, Read, nil

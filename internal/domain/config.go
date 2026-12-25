@@ -14,18 +14,19 @@ type RetainedWorkerVersion struct {
 
 type EdgeConfigRoute struct {
 	WorkerGradualRelease
-	ScriptName  string                  `json:"script_name,omitempty"`
-	Environment string                  `json:"environment,omitempty"`
-	Public      bool                    `json:"public,omitempty"`
-	Retained    []RetainedWorkerVersion `json:"retained_versions,omitempty"`
-	Expires     *time.Time              `json:"expires_at,omitempty"`
-	Worker      string                  `json:"worker_id,omitempty"`
-	Host        string                  `json:"host"`
-	Path        string                  `json:"path,omitempty"`
-	Match       string                  `json:"match,omitempty"`
-	Enabled     bool                    `json:"enabled"`
-	Version     string                  `json:"version"`
-	Pool        string                  `json:"pool"`
+	SiteBarDisabled bool                    `json:"site_bar_disabled,omitempty"`
+	ScriptName      string                  `json:"script_name,omitempty"`
+	Environment     string                  `json:"environment,omitempty"`
+	Public          bool                    `json:"public,omitempty"`
+	Retained        []RetainedWorkerVersion `json:"retained_versions,omitempty"`
+	Expires         *time.Time              `json:"expires_at,omitempty"`
+	Worker          string                  `json:"worker_id,omitempty"`
+	Host            string                  `json:"host"`
+	Path            string                  `json:"path,omitempty"`
+	Match           string                  `json:"match,omitempty"`
+	Enabled         bool                    `json:"enabled"`
+	Version         string                  `json:"version"`
+	Pool            string                  `json:"pool"`
 }
 
 func (r EdgeConfigRoute) Key() string {

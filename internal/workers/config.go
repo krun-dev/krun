@@ -201,6 +201,10 @@ func RuntimeBindingsFromState(st *domain.State, config *appconfig.WorkersConfig)
 		}
 	}
 
+	// Include fixed version URLs, custom routes and every preview environment.
+	for i := range out {
+		out[i].SiteBarDisabled = st.Workers.Workers[out[i].Worker].SiteBarDisabled
+	}
 	sort.Slice(out, func(i, j int) bool { return edgeRouteLess(out[i].EdgeConfigRoute, out[j].EdgeConfigRoute) })
 	return out
 }

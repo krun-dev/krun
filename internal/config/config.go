@@ -174,6 +174,9 @@ func (c *Config) Validate() error {
 		return errors.New("public_url must be an origin without a subpath")
 	}
 	c.PublicURL = strings.TrimSuffix(c.PublicURL, "/")
+	if c.Workers != nil && c.Workers.SiteBarGuideURL == "" {
+		c.Workers.SiteBarGuideURL = c.PublicURL + "/docs/"
+	}
 	host := u.Hostname()
 	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
 	if c.Development && !loopback {

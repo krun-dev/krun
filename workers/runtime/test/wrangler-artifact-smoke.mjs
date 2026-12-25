@@ -200,6 +200,15 @@ export default {
       await caches.default.put("https://fixture.test" + path + search, new Response("release"));
       return new Response(null, { status: 204 });
     }
+    if (path === "/site-bar") {
+      const page = "<html><body>hello</body></html>";
+      return new Response(page, {headers:{
+        "content-length":String(page.length),
+        "content-type":"text/html; charset=utf-8",
+        "cache-control": search === "?original" ? "no-transform" : "no-store",
+        "x-app-cookie":request.headers.get("cookie") || "-",
+      }});
+    }
     if (path === "/background") {
       return (ctx.exports.test ?? ctx.exports.Named).fetch(request);
     }
@@ -237,6 +246,7 @@ let version = null;
 let descriptor = null;
 let artifactDownloads = 0;
 let controlAvailable = true;
+let siteBarPolicy = { disabled: false };
 let failedControlPolls = 0;
 let lastConfigProof = Date.now();
 let activeVersion;
@@ -323,6 +333,7 @@ const server = createServer((request, response) => {
       serveConfigFixture(
         response,
         configHead({
+          site_bar: siteBarPolicy,
           config_sync_healthy: controlAvailable,
           config_fresh: controlAvailable,
           config_current: controlAvailable,
@@ -554,6 +565,7 @@ export class SmokeManagement extends Management {
   );
   const embeddedModules = [
     "assets.js",
+    "site-bar.js",
     "service.js",
     "cache.js",
     "storage/binding.js",
@@ -611,14 +623,14 @@ const config :W.Config = (
   assert.ok(validation, "workerd did not become ready\n" + output);
   const validationText = await validation.text();
   assert.equal(validation.status, 200, validationText + "\n" + output);
-  function requestWorker(path, { firstChunk, host = fixtureHost } = {}) {
+  function requestWorker(path, { firstChunk, host = fixtureHost, headers = {} } = {}) {
     return new Promise((resolve, reject) => {
       const request = httpRequest(
         {
           hostname: "127.0.0.1",
           port: privatePort,
           path,
-          headers: { host },
+          headers: { host, ...headers },
         },
         (incoming) => {
           const chunks = [];
@@ -661,6 +673,40 @@ const config :W.Config = (
   assert.ok(artifactDownloads >= 1, "runtime never downloaded the Wrangler artifact");
   assert.equal((await requestWorker("/run", { host: activeHost })).status, 200);
   assert.equal((await requestWorker("/background", { host: untracedHost })).body, "scheduled");
+  const navigation = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+  const original = "<html><body>hello</body></html>";
+  const decorated = await requestWorker("/site-bar", { headers: navigation });
+  assert.match(decorated.body, /<script data-krun-site-bar-loader>/);
+  assert.equal(
+    decorated.body.replace(/<script data-krun-site-bar-loader>[\s\S]*?<\/script>/, ""),
+    original,
+  );
+  assert.equal(decorated.headers["cache-control"], "private, no-store");
+  assert.equal((await requestWorker("/site-bar")).body, original);
+  const dismissed = await requestWorker("/site-bar", {
+    headers: { ...navigation, cookie: "a=1; __Host-krun-site-bar=1; b=2" },
+  });
+  assert.equal(dismissed.body, original);
+  assert.equal(dismissed.headers["x-app-cookie"], "a=1; b=2");
+  assert.equal(
+    (await requestWorker("/site-bar?original", { headers: { ...navigation, cookie: "a=1" } })).body,
+    original,
+  );
+  // Reuse the same warm Worker and cached route across policy changes.
+  const downloadsBeforePolicy = artifactDownloads;
+  siteBarPolicy = { disabled: true, revision: 1 };
+  await ready(startedAt);
+  assert.equal((await requestWorker("/site-bar", { headers: navigation })).body, original);
+  siteBarPolicy = {
+    disabled: false,
+    revision: 2,
+    guide_url: "https://guide.example.org/start",
+    auto_hide_seconds: 12,
+  };
+  await ready(startedAt);
+  const updated = await requestWorker("/site-bar", { headers: navigation });
+  assert.ok(updated.body.includes('[12,"https://guide.example.org/start"'));
+  assert.equal(artifactDownloads, downloadsBeforePolicy);
   const beforeRetirement = artifactDownloads;
   let streamStarted;
   const started = new Promise((resolve) => {
