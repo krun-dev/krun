@@ -2,9 +2,11 @@ package control
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -58,3 +60,21 @@ type consoleDoc struct {
 func (d *consoleDoc) Size() int64                { return d.Reader.Size() }
 func (d *consoleDoc) Stat() (fs.FileInfo, error) { return d, nil }
 func (d *consoleDoc) Close() error               { return nil }
+
+// The footer is part of the trusted static artifact. Only allow an exact image
+// path, never a wildcard, an origin-wide source or extra CSP directives.
+var docsImageURL = regexp.MustCompile(`^https://[a-zA-Z0-9.-]+(?:/[a-zA-Z0-9_-]+)+\.(?:jpg|jpeg|png|webp)$`)
+
+func docsCommunityImage(root fs.FS) string {
+	raw, err := fs.ReadFile(root, "docs/internal-docs/community.json")
+	if err != nil {
+		return ""
+	}
+	var community struct {
+		Image string `json:"image"`
+	}
+	if json.Unmarshal(raw, &community) != nil || !docsImageURL.MatchString(community.Image) {
+		return ""
+	}
+	return community.Image
+}

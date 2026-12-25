@@ -1,5 +1,61 @@
 ---
 import DefaultFooter from "@astrojs/starlight/components/Footer.astro";
+import { readDocsCommunity } from "../../plugins/internal-docs.mjs";
+
+const community = readDocsCommunity();
 ---
 <DefaultFooter />
+{community && (
+  <aside class="docs-community" aria-label={community.title}>
+    <a href={community.image} target="_blank" rel="noreferrer" aria-label={`查看${community.title}二维码大图`}>
+      <img src={community.image} alt={`${community.title}二维码`} width="144" height="144" loading="lazy" referrerpolicy="no-referrer" />
+    </a>
+    <div>
+      <strong>{community.title}</strong>
+      <p>{community.description}</p>
+      <a href={community.image} target="_blank" rel="noreferrer">查看二维码大图 ↗</a>
+    </div>
+  </aside>
+)}
 <div class="krun-doc-footer"><span>KRUN DOCUMENTATION</span><a href="/docs/llms.txt">LLM 文档索引 ↗</a></div>
+
+<style>
+  .docs-community {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    margin-block-start: 2rem;
+    padding: 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    background: var(--sl-color-accent-low);
+    color: var(--sl-color-white);
+  }
+  .docs-community img {
+    display: block;
+    width: 9rem;
+    max-width: none;
+    height: auto;
+    padding: 0.375rem;
+    border-radius: 0.5rem;
+    background: white;
+  }
+  .docs-community strong {
+    font-size: 1.125rem;
+  }
+  .docs-community p {
+    margin-block: 0.375rem;
+    font-size: 0.9375rem;
+  }
+  .docs-community a {
+    color: var(--sl-color-accent-high);
+    font-size: 0.875rem;
+  }
+  @media (max-width: 32rem) {
+    .docs-community {
+      flex-direction: column;
+      gap: 0.75rem;
+      text-align: center;
+    }
+  }
+</style>

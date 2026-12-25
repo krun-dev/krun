@@ -80,3 +80,39 @@ func TestConsoleDocsOrigin(t *testing.T) {
 		}
 	})
 }
+
+func TestCommunityImageOnlyOnDocs(t *testing.T) {
+	const image = "https://images.example.org/embed/group.jpg"
+	root := t.TempDir()
+	dir := filepath.Join(root, "docs", "internal-docs")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"docs/internal-docs/community.json": `{"image":"` + image + `"}`,
+		"docs/index.html":                   "documentation",
+		"index.html":                        "console",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{Config: appconfig.Config{StaticDir: root, PublicURL: "https://example.org"}}
+	s.routes()
+	for _, path := range []string{"/docs/", "/", "/api/missing"} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		want := s.consoleContentSecurityPolicy()
+		if path == "/docs/" {
+			want = strings.Replace(want, "img-src 'self' data:;", "img-src 'self' data: "+image+";", 1)
+		}
+		if got := w.Header().Get("Content-Security-Policy"); got != want {
+			t.Errorf("%s policy = %q, want %q", path, got, want)
+		}
+	}
+	for _, bad := range []string{"http://example.org/q.png", "https://*.example.org/q.png", image + "; script-src *", "https://example.org/"} {
+		if docsImageURL.MatchString(bad) {
+			t.Errorf("accepted invalid source %q", bad)
+		}
+	}
+}
