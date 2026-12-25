@@ -17,7 +17,7 @@ import (
 	domain "github.com/krun-dev/krun/internal/domain"
 )
 
-func Execute(ctx context.Context, config *appconfig.WorkersConfig, b domain.WorkerBuild, private domain.WorkerBuildPrivate, source, upload string, progress ...func(string)) (string, error) {
+func Execute(ctx context.Context, config *appconfig.WorkersConfig, b domain.WorkerBuild, private domain.WorkerBuildPrivate, source, upload, assetsUpload string, progress ...func(string)) (string, error) {
 	dir, e := os.MkdirTemp("", "krun-local-build-")
 	if e != nil {
 		return "", e
@@ -36,7 +36,11 @@ func Execute(ctx context.Context, config *appconfig.WorkersConfig, b domain.Work
 		buildMode = "wrangler"
 		assets = nil
 	}
-	input, e := json.Marshal(map[string]any{"build_mode": buildMode, "config_path": configPath, "entrypoint": b.Entrypoint, "source_url": source, "assets": assets, "compatibility_date": b.CompatibilityDate, "compatibility_flags": b.CompatibilityFlags, "upload_url": upload})
+	payload := map[string]any{"build_mode": buildMode, "config_path": configPath, "entrypoint": b.Entrypoint, "source_url": source, "assets": assets, "compatibility_date": b.CompatibilityDate, "compatibility_flags": b.CompatibilityFlags, "upload_url": upload}
+	if assetsUpload != "" {
+		payload["assets_upload_url"] = assetsUpload
+	}
+	input, e := json.Marshal(payload)
 	if e != nil {
 		return "", e
 	}

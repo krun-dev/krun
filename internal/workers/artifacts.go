@@ -74,8 +74,14 @@ func (w *Controller) FinalizeUploadedBuildWithAssets(ctx context.Context, b doma
 		if e := w.PutAssetObjectsFromSources(ctx, b, a, sources); e != nil {
 			return a, e
 		}
-	} else if e := w.PutAssetObjects(ctx, b, a, code); e != nil {
-		return a, e
+	} else if len(code.AssetBytes) > 0 {
+		if e := w.PutAssetObjects(ctx, b, a, code); e != nil {
+			return a, e
+		}
+	} else if len(code.AssetFiles) > 0 {
+		if e := w.PutAssetObjectsFromTar(ctx, b, a, code, WorkerAssetsUploadKey(b)); e != nil {
+			return a, e
+		}
 	}
 	return a, nil
 }

@@ -120,7 +120,7 @@ func buildUploadedWranglerFixture(t *testing.T, files map[string][]byte) workera
 		CompatibilityFlags: project.CompatibilityFlags,
 	}
 	private := domain.WorkerBuildPrivate{ConfigPath: project.ConfigPath}
-	output, err := localbuilder.Execute(ctx, cfg, build, private, server.URL+"/source", server.URL+"/upload")
+	output, err := localbuilder.Execute(ctx, cfg, build, private, server.URL+"/source", server.URL+"/upload", "")
 	if err != nil {
 		t.Fatalf("builder failed: %v\n%s", err, output)
 	}

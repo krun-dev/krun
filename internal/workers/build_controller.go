@@ -102,11 +102,15 @@ func (w *Controller) ProcessBuild(ctx context.Context, b domain.WorkerBuild, pri
 		if e != nil {
 			return e
 		}
+		assetsSigned, e := w.AssetsUploadURL(ctx, b)
+		if e != nil {
+			return e
+		}
 		sourceURL, e := w.SourceBundleURL(ctx, private.SourceKey)
 		if e != nil {
 			return e
 		}
-		if e = w.Kube.EnsureBuildJob(ctx, b, private, sourceURL, signed, w.Config.BuilderImage, w.Config.BuilderPullPolicy); e != nil {
+		if e = w.Kube.EnsureBuildJob(ctx, b, private, sourceURL, signed, assetsSigned, w.Config.BuilderImage, w.Config.BuilderPullPolicy); e != nil {
 			return e
 		}
 		return nil
@@ -216,6 +220,7 @@ func (w *Controller) RunLocalBuild(b domain.WorkerBuild, private domain.WorkerBu
 	e = w.FinishBuildArtifact(finishCtx, b, w.Replica, artifact, log)
 	if e == nil {
 		_ = w.S3.RemoveObject(finishCtx, w.Config.ArtifactStorage.Bucket, WorkerUploadKey(b), objectstore.RemoveObjectOptions{})
+		_ = w.S3.RemoveObject(finishCtx, w.Config.ArtifactStorage.Bucket, WorkerAssetsUploadKey(b), objectstore.RemoveObjectOptions{})
 	}
 }
 
@@ -227,11 +232,15 @@ func (w *Controller) ExecuteLocalBuilder(ctx context.Context, b domain.WorkerBui
 	if e != nil {
 		return "", e
 	}
+	assetsUpload, e := w.AssetsUploadURL(ctx, b)
+	if e != nil {
+		return "", e
+	}
 	source, e := w.SourceBundleURL(ctx, private.SourceKey)
 	if e != nil {
 		return "", e
 	}
-	return localbuilder.Execute(ctx, w.Config, b, private, source, upload, func(text string) {
+	return localbuilder.Execute(ctx, w.Config, b, private, source, upload, assetsUpload, func(text string) {
 		_ = w.publishBuildLog(ctx, b, func() string { return text })
 	})
 }

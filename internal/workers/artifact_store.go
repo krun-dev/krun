@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -115,8 +116,15 @@ func (w *Controller) BuilderS3() objectstore.Client {
 }
 
 func (w *Controller) UploadURL(ctx context.Context, b domain.WorkerBuild) (string, error) {
-
 	u, e := w.BuilderS3().PresignedPutObject(ctx, w.Config.ArtifactStorage.Bucket, WorkerUploadKey(b), w.BuildURLTTL())
+	if e != nil {
+		return "", e
+	}
+	return u.String(), nil
+}
+
+func (w *Controller) AssetsUploadURL(ctx context.Context, b domain.WorkerBuild) (string, error) {
+	u, e := w.BuilderS3().PresignedPutObject(ctx, w.Config.ArtifactStorage.Bucket, WorkerAssetsUploadKey(b), w.BuildURLTTL())
 	if e != nil {
 		return "", e
 	}
@@ -134,6 +142,10 @@ func (w *Controller) BuildURLTTL() time.Duration {
 
 func WorkerUploadKey(b domain.WorkerBuild) string {
 	return "uploads/" + b.Organization + "/" + b.ID + "/bundle.tar.gz"
+}
+
+func WorkerAssetsUploadKey(b domain.WorkerBuild) string {
+	return "uploads/" + b.Organization + "/" + b.ID + "/assets.tar"
 }
 
 func WorkerAssetObjectKey(prefix, organization, worker, archiveDigest, name string) string {
@@ -283,4 +295,71 @@ func (w *Controller) PutAssetObjectsFromSources(ctx context.Context, b domain.Wo
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
+}
+
+// PutAssetObjectsFromTar streams an uncompressed USTAR assets.tar uploaded by
+// the builder one file at a time into pub/ and int/, keeping control-plane RAM
+// bounded to a single file instead of the entire site.
+func (w *Controller) PutAssetObjectsFromTar(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, code workerartifact.WorkerCode, tarKey string) error {
+	if len(code.AssetFiles) == 0 {
+		return nil
+	}
+	if w.PutObject == nil || w.S3 == nil {
+		return errors.New("object storage unavailable")
+	}
+	prefixes := []string{
+		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
+		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
+	}
+	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+		return err
+	}
+	obj, err := w.S3.GetObject(ctx, w.Config.ArtifactStorage.Bucket, tarKey, objectstore.GetObjectOptions{})
+	if err != nil {
+		return err
+	}
+	defer obj.Close()
+
+	tr := tar.NewReader(obj)
+	seen := make(map[string]bool, len(code.AssetFiles))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return errors.New("invalid builder assets tar")
+		}
+		if h.Format != tar.FormatUSTAR || h.Typeflag != tar.TypeReg || h.Size < 0 {
+			return errors.New("unsupported builder asset entry")
+		}
+		name, ok := strings.CutPrefix(h.Name, "assets/")
+		if !ok || seen[name] {
+			return errors.New("unexpected or duplicate builder asset entry: " + h.Name)
+		}
+		meta, declared := code.AssetFiles[name]
+		if !declared || h.Size != int64(meta.Size) {
+			return errors.New("builder asset metadata mismatch: " + name)
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, int64(meta.Size)+1))
+		if err != nil || len(data) != meta.Size || workerartifact.BytesDigest(data) != meta.Digest {
+			return errors.New("builder asset digest mismatch: " + name)
+		}
+		seen[name] = true
+		options := objectstore.PutObjectOptions{
+			ContentType:  meta.ContentType,
+			CacheControl: WorkerAssetCacheControl(name),
+			UserMetadata: map[string]string{"krun-sha256": meta.Digest},
+		}
+		for _, prefix := range []string{"pub", "int"} {
+			key := WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name)
+			if err := w.PutBytes(ctx, key, data, options); err != nil {
+				return err
+			}
+		}
+	}
+	if len(seen) != len(code.AssetFiles) {
+		return errors.New("builder assets tar missing declared files")
+	}
+	return nil
 }

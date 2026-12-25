@@ -61,7 +61,13 @@ func TestCloudflareJSONAndMetadataBindings(t *testing.T) {
 
 func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	_, store, _ := cfTestServer(t)
-	controller := &workerapp.Controller{Service: &workerapp.Service{Store: store}}
+	cfg, s3 := newTestAssetS3(t)
+	controller := &workerapp.Controller{
+		Service:   &workerapp.Service{Store: store},
+		Config:    cfg,
+		S3:        s3,
+		PutObject: s3.PutObject,
+	}
 	ref := workerapp.WorkerRef{Organization: "org-a", Workspace: workerTestWS, Worker: "svc-a"}
 	data := []byte("asset data")
 	if workerapp.AssetUploadHash(".nojekyll", data) != workerapp.AssetUploadHash("extensionless", data) {
@@ -91,7 +97,7 @@ func TestAssetSessionCapabilitiesAndValidation(t *testing.T) {
 	if err = controller.UploadAssetFile(context.Background(), a, hash, []byte("wrong")); err == nil {
 		t.Fatal("corrupt asset accepted")
 	}
-	if err = store.MarkWorkerAssetUploaded(context.Background(), a.ID, hash, "text/html"); err != nil {
+	if err = controller.UploadAssetFile(context.Background(), a, hash, data); err != nil {
 		t.Fatal(err)
 	}
 	complete, err := controller.CompleteAssetUpload(context.Background(), ref.RuntimeNamespace(), started.Token)
