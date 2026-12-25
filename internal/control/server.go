@@ -271,10 +271,15 @@ func (s *Server) routes() {
 			staticRoot = consoleRoot
 		}
 	}
+	root := os.DirFS(staticRoot)
 	files := http.FileServerFS(consoleFS{
-		FS:     os.DirFS(staticRoot),
+		FS:     root,
 		origin: strings.TrimSuffix(s.Config.PublicURL, "/"),
 	})
+	var docsPolicy string
+	if image := docsCommunityImage(root); image != "" {
+		docsPolicy = s.consolePolicyWithImage(image)
+	}
 	publicOrigin, _ := url.Parse(s.Config.PublicURL)
 	redirect := s.consoleDomainRedirect(publicOrigin)
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +302,9 @@ func (s *Server) routes() {
 			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, target, http.StatusSeeOther)
 			return
+		}
+		if docsPolicy != "" && strings.HasPrefix(r.URL.Path, "/docs/") {
+			w.Header().Set("Content-Security-Policy", docsPolicy)
 		}
 		files.ServeHTTP(w, r)
 	})

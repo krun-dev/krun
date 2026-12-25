@@ -7,6 +7,7 @@
 //
 //   docs/         Markdown pages, published under /docs/internal/*
 //   public/       Optional assets, served from /docs/internal-docs/*
+//   public/community.json  Optional shared footer (title, description, image)
 //   sidebar.json  Optional sidebar items for this section
 //
 // The mounted targets live under paths ignored by Git, so internal content
@@ -65,6 +66,23 @@ function isDirectory(target) {
   } catch {
     return false;
   }
+}
+
+// Load at build time, independent of any previous internal mount.
+export function readDocsCommunity() {
+  const source = process.env.KRUN_INTERNAL_DOCS_DIR;
+  if (!source?.trim()) return null;
+  const file = path.resolve(source, "public/community.json");
+  if (!existsSync(file)) return null;
+  const { title, description, image } = JSON.parse(readFileSync(file, "utf8"));
+  // The Go static handler permits only this exact HTTPS image on documentation pages.
+  if (
+    ![title, description, image].every((value) => typeof value === "string" && value.trim()) ||
+    !/^https:\/\/[a-zA-Z0-9.-]+(?:\/[a-zA-Z0-9_-]+)+\.(?:jpg|jpeg|png|webp)$/.test(image)
+  ) {
+    throw new Error(`Invalid documentation community title, description or image in ${file}`);
+  }
+  return { title, description, image };
 }
 
 /** Removes only mounts this plugin created, leaving hand-written pages alone. */

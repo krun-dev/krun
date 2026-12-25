@@ -9,6 +9,14 @@ import (
 )
 
 func (s *Server) consoleContentSecurityPolicy() string {
+	return s.consolePolicyWithImage("")
+}
+
+func (s *Server) consolePolicyWithImage(image string) string {
+	images := "'self' data:"
+	if image != "" {
+		images += " " + image
+	}
 	sources := []string{"'self'"}
 	seen := map[string]bool{}
 	if s.Config.Workers != nil && s.Config.Workers.ObjectStorage != nil {
@@ -51,5 +59,5 @@ func (s *Server) consoleContentSecurityPolicy() string {
 	if len(frameSources) > 1 {
 		frame = "frame-src " + strings.Join(frameSources, " ") + "; "
 	}
-	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src " + strings.Join(sources, " ") + "; " + frame + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src " + images + "; connect-src " + strings.Join(sources, " ") + "; " + frame + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 }
