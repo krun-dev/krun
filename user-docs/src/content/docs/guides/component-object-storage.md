@@ -1,5 +1,5 @@
 ---
-title: 存储 · 对象存储
+title: 对象存储
 description: 了解对象存储兼容的 Cloudflare R2 binding 方法和使用限制。
 ---
 

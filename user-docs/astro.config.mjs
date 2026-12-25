@@ -97,7 +97,7 @@ export default defineConfig({
                 "guides/workers-observability",
               ],
             },
-            "guides/component-object-storage",
+            { label: "存储", items: ["guides/component-object-storage"] },
             { label: "数据库", items: ["guides/workers-hyperdrive"] },
             { label: "网络", items: ["guides/workers-hostnames"] },
           ],
