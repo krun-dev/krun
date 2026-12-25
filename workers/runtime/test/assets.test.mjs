@@ -106,10 +106,10 @@ response = applyHeaders(
 );
 assert.equal(response.status, 304);
 assert.equal(response.headers.get("x-shared"), "common, site-file");
-assert.equal(
-  await assetResponse(request("/raw.txt", { method: "HEAD" }), "/raw.txt", value).text(),
-  "",
-);
+const headResponse = assetResponse(request("/raw.txt", { method: "HEAD" }), "/raw.txt", value);
+assert.equal(headResponse.status, 200);
+assert.equal(headResponse.headers.get("content-length"), String(value.bytes.byteLength));
+assert.equal(await headResponse.text(), "");
 assert.equal(decide("/file", {}, { method: "POST" }, true).status, 405);
 assert.equal(normalizePath("/bad%ZZ"), null);
 assert.equal(normalizePath("/foo/"), "/foo/");

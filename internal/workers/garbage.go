@@ -12,14 +12,89 @@ import (
 	storage "github.com/krun-dev/krun/internal/storage"
 )
 
+var errInvalidArtifactCleanupKey = errors.New("invalid artifact cleanup key")
+
+func isSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validPathSegment(seg string) bool {
+	if seg == "" || seg == "." || seg == ".." || strings.ContainsAny(seg, "/\\") {
+		return false
+	}
+	return strings.IndexFunc(seg, func(r rune) bool { return r < 32 || r == 127 }) < 0
+}
+
+func validArtifactObjectKey(a domain.WorkerArtifact) bool {
+	if !validPathSegment(a.Organization) || !isSHA256Hex(a.ArchiveDigest) {
+		return false
+	}
+	return a.ObjectKey == "v1/"+a.Organization+"/sha256/"+a.ArchiveDigest+"/bundle.tar.gz"
+}
+
+// validArtifactAssetPrefix verifies that an inventory prefix strictly matches
+// (pub|int)/<a.Organization>/<worker>/<a.ArchiveDigest>/. Multiple workers in
+// the same workspace may legitimately share an artifact, so the worker segment
+// is checked as a valid single path segment rather than pinned to one worker.
+func validArtifactAssetPrefix(a domain.WorkerArtifact, prefix string) bool {
+	if !validPathSegment(a.Organization) || !isSHA256Hex(a.ArchiveDigest) {
+		return false
+	}
+	if prefix == "" || strings.Contains(prefix, "\\") || strings.IndexFunc(prefix, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+		return false
+	}
+	parts := strings.Split(prefix, "/")
+	if len(parts) != 5 || parts[4] != "" {
+		return false
+	}
+	if parts[0] != "pub" && parts[0] != "int" {
+		return false
+	}
+	if parts[1] != a.Organization || !validPathSegment(parts[2]) || parts[3] != a.ArchiveDigest {
+		return false
+	}
+	return true
+}
+
 func WorkerArtifactManifestKey(a domain.WorkerArtifact) string {
 	return strings.TrimSuffix(a.ObjectKey, "bundle.tar.gz") + "manifest.json"
+}
+
+func (w *Controller) validateArtifactCleanup(ctx context.Context, a domain.WorkerArtifact) error {
+	if !validArtifactObjectKey(a) {
+		return fmt.Errorf("%w: artifact %s has invalid object_key %q (org=%q digest=%q)", errInvalidArtifactCleanupKey, a.ID, a.ObjectKey, a.Organization, a.ArchiveDigest)
+	}
+	prefixes, err := w.Service.Store.ArtifactAssetObjects(ctx, a.ID, 1000)
+	if err != nil {
+		return err
+	}
+	for _, prefix := range prefixes {
+		if !validArtifactAssetPrefix(a, prefix) {
+			return fmt.Errorf("%w: artifact %s has invalid asset prefix %q (org=%q digest=%q)", errInvalidArtifactCleanupKey, a.ID, prefix, a.Organization, a.ArchiveDigest)
+		}
+	}
+	return nil
 }
 
 func (w *Controller) CollectArtifactAssets(ctx context.Context, a domain.WorkerArtifact) (bool, error) {
 	prefixes, err := w.Service.Store.ArtifactAssetObjects(ctx, a.ID, 1000)
 	if err != nil {
 		return false, err
+	}
+	// Validate every prefix in this batch before listing or deleting any object.
+	for _, prefix := range prefixes {
+		if !validArtifactAssetPrefix(a, prefix) {
+			return false, fmt.Errorf("%w: artifact %s has invalid asset prefix %q (org=%q digest=%q)", errInvalidArtifactCleanupKey, a.ID, prefix, a.Organization, a.ArchiveDigest)
+		}
 	}
 	moreWork := len(prefixes) == 1000
 	for _, prefix := range prefixes {
@@ -90,11 +165,6 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 	}); err != nil {
 		failures = append(failures, err)
 	}
-	if err := w.RemoveWorkerObjects(ctx, "uploads/", func(key string, modified time.Time) bool {
-		return (strings.Contains(key, "/cf-assets/") || strings.HasSuffix(key, "/assets.tar")) && !modified.IsZero() && modified.Before(time.Now().UTC().Add(-storage.WorkerUploadRetain))
-	}); err != nil {
-		failures = append(failures, err)
-	}
 	for _, artifact := range artifacts {
 		if artifact.StorageLocation != w.Config.ArtifactStorage.LocationID || artifact.Bucket != w.Config.ArtifactStorage.Bucket {
 			blocked, blockErr := w.Service.Store.BlockGarbageArtifact(ctx, artifact.ID, w.Replica, artifact.UseRevision)
@@ -103,6 +173,15 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 			} else if blocked {
 				failures = append(failures, fmt.Errorf("artifact %s cleanup blocked: storage location %q bucket %q is not managed by this controller", artifact.ID, artifact.StorageLocation, artifact.Bucket))
 			}
+			continue
+		}
+		if err := w.validateArtifactCleanup(ctx, artifact); err != nil {
+			if errors.Is(err, errInvalidArtifactCleanupKey) {
+				if _, blockErr := w.Service.Store.BlockGarbageArtifact(ctx, artifact.ID, w.Replica, artifact.UseRevision); blockErr != nil {
+					failures = append(failures, blockErr)
+				}
+			}
+			failures = append(failures, err)
 			continue
 		}
 		claimed, err := w.Service.Store.ClaimGarbageArtifact(ctx, artifact.ID, w.Replica, artifact.UseRevision)
@@ -120,6 +199,11 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 
 		complete, err := w.CollectArtifactAssets(ctx, artifact)
 		if err != nil {
+			if errors.Is(err, errInvalidArtifactCleanupKey) {
+				if _, blockErr := w.Service.Store.BlockGarbageArtifact(ctx, artifact.ID, w.Replica, artifact.UseRevision); blockErr != nil {
+					failures = append(failures, blockErr)
+				}
+			}
 			failures = append(failures, err)
 			continue
 		}

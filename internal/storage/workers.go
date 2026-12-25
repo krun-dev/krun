@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
@@ -58,6 +59,15 @@ func writeWorkersDiff(ctx context.Context, tx pgx.Tx, before, after *domain.Stat
 	if err := writeWorkerSecretVersions(ctx, tx, bw, aw, after.PendingWorkerSecrets); err != nil {
 		return err
 	}
+	// Lock and pin referenced artifacts before touching krun_workers or
+	// krun_worker_builds so lock acquisition order matches
+	// FinishClaimedBuildWithArtifact (artifacts -> builds -> workers).
+	if err := writeArtifacts(ctx, tx, bw, aw); err != nil {
+		return err
+	}
+	if err := pinVersionArtifacts(ctx, tx, bw, aw); err != nil {
+		return err
+	}
 	if err := writeWorkers(ctx, tx, bw, aw); err != nil {
 		return err
 	}
@@ -67,10 +77,7 @@ func writeWorkersDiff(ctx context.Context, tx pgx.Tx, before, after *domain.Stat
 	if err := writeBuilds(ctx, tx, bw, aw); err != nil {
 		return err
 	}
-	if err := writeArtifacts(ctx, tx, bw, aw); err != nil {
-		return err
-	}
-	if err := writeVersions(ctx, tx, bw, aw); err != nil {
+	if err := writeVersionsWithPin(ctx, tx, bw, aw, false); err != nil {
 		return err
 	}
 	if err := writeDeployments(ctx, tx, bw, aw); err != nil {
@@ -652,7 +659,68 @@ func sameVersion(a, b domain.WorkerVersion) bool {
 		reflect.DeepEqual(a.SecretVersions, b.SecretVersions) && a.Created.Equal(b.Created)
 }
 
+func pinVersionArtifacts(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
+	type versionPin struct {
+		id      string
+		version domain.WorkerVersion
+	}
+	pins := make([]versionPin, 0)
+	for id, r := range aw.Versions {
+		old, existed := bw.Versions[id]
+		if existed {
+			if sameVersion(old, r) {
+				continue
+			}
+			return errors.New("worker version descriptors are immutable")
+		}
+		pins = append(pins, versionPin{id: id, version: r})
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	// Sort by artifact_id (then version_id) so multi-version writes acquire
+	// artifact row locks in a deterministic order.
+	sort.Slice(pins, func(i, j int) bool {
+		if pins[i].version.Artifact != pins[j].version.Artifact {
+			return pins[i].version.Artifact < pins[j].version.Artifact
+		}
+		return pins[i].id < pins[j].id
+	})
+	for _, p := range pins {
+		r := p.version
+		flags, err := json.Marshal(r.CompatibilityFlags)
+		if err != nil {
+			return err
+		}
+		// Increment use_revision on the artifact row inside this transaction so
+		// ClaimGarbageArtifact's CAS races directly with version creation under
+		// Read Committed MVCC.
+		tag, err := tx.Exec(ctx, `UPDATE krun_worker_artifacts
+			SET use_revision = use_revision + 1
+			WHERE artifact_id=$1 AND state='finalized' AND org_id=$2
+			  AND profile=$3 AND archive_digest=$4 AND module_digest=$5
+			  AND compatibility_date=$6 AND compatibility_flags=$7`,
+			r.Artifact, r.Organization, r.Profile, r.ArchiveDigest, r.ModuleDigest, r.CompatibilityDate, flags)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return domain.Conflict("ARTIFACT_UNAVAILABLE", "Artifact is no longer available")
+		}
+	}
+	return nil
+}
+
 func writeVersions(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
+	return writeVersionsWithPin(ctx, tx, bw, aw, true)
+}
+
+func writeVersionsWithPin(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState, pinArtifacts bool) error {
+	if pinArtifacts {
+		if err := pinVersionArtifacts(ctx, tx, bw, aw); err != nil {
+			return err
+		}
+	}
 	for id, r := range aw.Versions {
 		old, existed := bw.Versions[id]
 		if existed {

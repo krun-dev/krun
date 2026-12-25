@@ -143,6 +143,7 @@ func (w *Controller) ProcessBuild(ctx context.Context, b domain.WorkerBuild, pri
 	e = w.FinishBuildArtifact(ctx, b, w.Replica, artifact, log)
 	if e == nil {
 		_ = w.S3.RemoveObject(ctx, w.Config.ArtifactStorage.Bucket, WorkerUploadKey(b), objectstore.RemoveObjectOptions{})
+		_ = w.S3.RemoveObject(ctx, w.Config.ArtifactStorage.Bucket, WorkerAssetsUploadKey(b), objectstore.RemoveObjectOptions{})
 	}
 	return e
 }
