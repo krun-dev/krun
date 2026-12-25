@@ -39,7 +39,7 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 
 下列 Cloudflare 官方链接直接指向各篇文档的 `index.md` 原文，适合 LLM 按任务读取；无需抓取网页导航或完整 `llms.txt`。官方 Markdown 同样包含 krun 未支持的能力，读取时必须遵守下面的编码约束。
 
-```markdown
+```markdown prompt title="给 Agent 的 Worker 编码指南"
 # krun Worker 编码指南
 
 为 krun 编写模块格式的 JavaScript / TypeScript Worker。

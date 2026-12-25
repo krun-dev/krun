@@ -36,7 +36,7 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 
 如果公司 SSO 保护整个站点，支付回调和存活探针仍可独立放行。在 **放行路径** 输入以下两行并保存。
 
-```text
+```text title="放行路径"
 /healthz
 /webhook/*
 ```
