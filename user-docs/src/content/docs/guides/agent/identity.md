@@ -11,7 +11,7 @@ description: 根据网页需要选择访问限制、访客资料展示或后端�
 | --- | --- |
 | 登录后才能访问页面 | 在 Krun Access 中选「登录可访问」或「指定规则」，只需保护页面时选「仅门禁」 |
 | 静态个人主页显示当前账号 | 启用「身份请求头」，按需开放字段，参考[静态页面示例](/docs/guides/workers-access.html#静态页面展示当前登录人)同源请求 `/cdn-cgi/access/get-identity` |
-| 每位访客只能投一次票 | 保护投票接口，在受保护的 Worker 入口取[访客身份](/docs/guides/workers-access.html#在业务代码中使用身份)，用稳定标识 `sub` 作为[计票依据](/docs/guides/agent/data.html#postgresql-并发写入) |
+| 每位访客只能投一次票 | 保护投票接口，在受保护的 Worker 入口取[访客身份](/docs/guides/workers-access.html#在业务代码中使用身份)，用稳定标识 `sub` 作为[计票依据](/docs/guides/agent/data.html#postgresql-并发写入)。服务令牌不会注入 `X-Krun-Access-Sub`，校验 `sub` 非空即可拒绝机器投票 |
 | 独立后端需要自己验证身份 | 按[后端验签](/docs/guides/workers-access.html#后端验签)验证签名和声明，校验失败时拒绝请求 |
 
 保留已有访问规则。业务接口不能依赖前端隐藏按钮来授权，也不能直接采用请求体自报的账号。只需要显示资料时，字段缺失就隐藏对应行。账号切换、会话过期或请求失败时清空上一位访客的信息。

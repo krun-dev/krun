@@ -2,6 +2,7 @@ package access
 
 import (
 	"testing"
+	"time"
 
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/securetoken"
@@ -33,5 +34,25 @@ func TestAccessLoginBindings(t *testing.T) {
 		if ValidateStart(h) == nil {
 			t.Errorf("bad CLI callback accepted %q", u)
 		}
+	}
+}
+
+func TestServiceClaimsMatchCloudflareSpec(t *testing.T) {
+	now := time.Now().UTC()
+	secret := securetoken.Random()
+	policy := domain.AccessPolicy{
+		Aud: "aud-123",
+		ServiceTokens: []domain.AccessServiceToken{{
+			ClientID:   "svc-ci",
+			SecretHash: securetoken.Digest(secret),
+			ExpiresAt:  now.Add(time.Hour),
+		}},
+	}
+	claims, err := ServiceClaims(policy, "svc-ci", secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Subject != "" || claims.Type != "app" || claims.CommonName != "svc-ci" {
+		t.Fatalf("unexpected service claims: %+v", claims)
 	}
 }

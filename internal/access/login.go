@@ -237,7 +237,9 @@ func ServiceClaims(p domain.AccessPolicy, id, secret string, now time.Time) (Cla
 	for _, t := range p.ServiceTokens {
 		if t.ClientID == id && t.RevokedAt == nil && t.ExpiresAt.After(now) && secret != "" &&
 			subtle.ConstantTimeCompare([]byte(t.SecretHash), []byte(securetoken.Digest(secret))) == 1 {
-			return Claims{Audience: []string{p.Aud}, Subject: "service:" + id, Type: "service", CommonName: id, Expiry: t.ExpiresAt.Unix()}, nil
+			// Match Cloudflare Access service token assertions: type is "app",
+			// sub is empty (not a human user), and common_name carries the client ID.
+			return Claims{Audience: []string{p.Aud}, Subject: "", Type: "app", CommonName: id, Expiry: t.ExpiresAt.Unix()}, nil
 		}
 	}
 	return Claims{}, invalidCredential()

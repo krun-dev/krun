@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,21 +35,30 @@ func TestAccessSupervisor(t *testing.T) {
 	c := v.server
 	configureResourceSessionIdentity(t, c.workers, c.Config.Workers)
 	ready := make(chan struct{})
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ready:
 			c.serveInternal(w, r)
 		case <-r.Context().Done():
 		}
 	}))
+	if runtime.GOOS == "linux" {
+		ln, err := net.Listen("tcp4", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		backend.Listener = ln
+	}
+	backend.Start()
 	defer backend.Close()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	pool := c.Config.Workers.DefaultRuntimePool()
+	controlOrigin := strings.Replace(strings.Replace(backend.URL, "127.0.0.1", "host.docker.internal", 1), "0.0.0.0", "host.docker.internal", 1)
 	cfg, err := json.Marshal(map[string]any{
-		"control_url": strings.Replace(backend.URL, "127.0.0.1", "host.docker.internal", 1) + "/api/internal/workers/config/watch",
+		"control_url": controlOrigin + "/api/internal/workers/config/watch",
 		"pool":        pool.ID, "token_file": "/access/runtime", "pod_file": "/access/pod",
 		"limits": map[string]int{"frame_bytes": 262144, "resource_bytes": 4194304, "pod_cache_bytes": 67108864, "pod_cache_entries": 65536, "pod_cold_concurrency": 4},
 	})
@@ -83,6 +93,9 @@ const config :W.Config = (services=[(name="entry", worker=(
 		"-e", "POOL_ORDINARY=1", "-e", "POOL_COMPUTE=0", "-e", "POOL_WATCHDOG_INTERVAL_MS=0",
 		"-e", "POOL_MANAGEMENT_TOKEN_FILE=/access/management", "-e", "POOL_MEMORY_RESERVE_MIB=64",
 		"-e", "POOL_CPU_HIGH_MCPU=5000"}
+	if runtime.GOOS == "linux" {
+		args = append(args, "--add-host=host.docker.internal:host-gateway")
+	}
 	if binary := os.Getenv("KRUN_TEST_ACCESS_SUPERVISOR"); binary != "" {
 		args = append(args, "-v", binary+":/usr/local/bin/krun-runtime-supervisor:ro")
 	}
@@ -181,7 +194,7 @@ const config :W.Config = (services=[(name="entry", worker=(
 	v.change(storage.AccessChange{Action: "token.create", Token: service})
 	machine := map[string]string{"CF-Access-Client-Id": service.ClientID, "CF-Access-Client-Secret": secret}
 	_, echo = request("/reports", machine, 200)
-	if echo["x-krun-access-sub"] != "service:"+service.ClientID || echo["cf-access-client-secret"] != nil || echo["cf-access-jwt-assertion"] == nil {
+	if echo["x-krun-access-sub"] != nil || echo["cf-access-client-secret"] != nil || echo["cf-access-jwt-assertion"] == nil {
 		t.Fatal("incorrect machine identity")
 	}
 	browser := map[string]string{"Cookie": "CF_Authorization=" + token}
@@ -218,10 +231,13 @@ func (v *visitorFixture) cliToken(endpoint string) string {
 		defer writer.Close()
 		done <- cli.Run(ctx, []string{"access", "token", "--url", app.URL, "--browser=false"}, nil, &output, writer)
 	}()
-	line, err := bufio.NewReader(reader).ReadString('\n')
+	bufReader := bufio.NewReader(reader)
+	line, err := bufReader.ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Drain remaining stderr notices (e.g. cf-access-token usage hint) so io.Pipe does not block cli.Run.
+	go func() { _, _ = io.Copy(io.Discard, bufReader) }()
 	location := strings.TrimSpace(strings.TrimPrefix(line, "Open "))
 	if !strings.HasPrefix(location, app.URL+accessPrefix+"login?") {
 		t.Fatal("CLI returned the wrong login origin")

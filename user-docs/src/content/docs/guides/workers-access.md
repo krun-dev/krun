@@ -10,6 +10,7 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 | 目的 | 使用方式 | 能验证什么 |
 | --- | --- | --- |
 | 管理 Worker 和策略 | 控制台登录、`krun login` 或工作空间 Key | 管理权限 |
+| 本地开发模拟访客 | `krun access dev` | 本机模拟登录、匿名和拒绝路径，不能代替线上 SSO 与组规则 |
 | 打开受保护页面 | 在浏览器打开业务域的 HTTPS 地址 | 当前访客的登录、访问权限和页面内容 |
 | 从终端以本人身份请求页面 | `krun access token`，在浏览器点「确认授权」 | 当前账号对该业务主机的访问权限 |
 | CI 验证部署 | 服务令牌 | 机器访问和页面资源，不能代替个人会话读取资料 |
@@ -48,6 +49,8 @@ description: 按 Worker 环境配置 SSO、成员和组规则，读取访客身�
 ## 在业务代码中使用身份
 
 仅需登录保护时，在 **开发者集成** 中选 **仅门禁**，无需修改代码。默认的 **身份请求头** 适用于所有外部请求都经过 Krun 入口的 Worker。入口会清除客户端传入的保留身份头。额外字段需要勾选并保存。
+
+服务令牌不代表个人访客，通过门禁后**不会**注入 `X-Krun-Access-Sub`、`X-Krun-Access-User-Id` 或邮箱头（与 Cloudflare Access 规范一致）。需要个人身份的写接口（例如投票、个人提交）检查 `X-Krun-Access-Sub` 非空即可拦截服务令牌；若需在后端识别机器客户端，请启用「身份请求头和签名 JWT」并读取断言中的 `common_name`。
 
 ```js
 export default {
@@ -93,7 +96,7 @@ window.addEventListener("pageshow", async () => {
 
 ### 后端验签
 
-内部服务绑定默认不会传递原访客身份。需要独立验签的后端可选 **身份请求头和签名 JWT**。在 **验签配置** 里复制 `ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL` 到后端配置，确保后端网络能访问公钥地址。对 `Cf-Access-Jwt-Assertion` 验证 RS256 签名、`typ=krun-access-assertion+jwt`、签发者、受众及有效期，要求 `sub` 非空。任一配置缺失都应拒绝请求。机器断言的 `type` 为 `service`，可通过 `common_name` 识别客户端。业务断言不能用作入口凭据。
+内部服务绑定默认不会传递原访客身份。需要独立验签的后端可选 **身份请求头和签名 JWT**。在 **验签配置** 里复制 `ACCESS_ISSUER`、`ACCESS_AUD` 和 `ACCESS_JWKS_URL` 到后端配置，确保后端网络能访问公钥地址。对 `Cf-Access-Jwt-Assertion` 验证 RS256 签名、`typ=krun-access-assertion+jwt`、签发者、受众及有效期；个人接口要求 `sub` 非空，服务令牌断言的 `type` 同样为 `app`、`sub` 为空字符串 `""`，可通过 `common_name` 识别客户端。任一配置缺失都应拒绝请求。业务断言不能用作入口凭据。
 
 ## 本地调试
 
@@ -221,7 +224,7 @@ printf 'cf-access-token: %s\n' "$personal" | curl -fsS --header @- "$APP_ORIGIN/
 unset personal
 ```
 
-CI 调用业务时，先用上文的管理凭据在受控环境创建服务令牌。将一次性返回的 `client_id` 和 `client_secret` 存入 CI 密钥管理工具。以下示例在本地创建、使用并立即撤销测试令牌。不要把密钥放进命令参数、构建日志或仓库。
+CI 调用业务时，先用上文的管理凭据在受控环境创建服务令牌。将一次性返回的 `client_id` 和 `client_secret` 存入 CI 密钥管理工具。创建或撤销服务令牌通过异步配置流下发到运行实例（通常需 1–2 秒），刚创建后立即请求可能短暂返回 401，自动化验收建议先对只读页面做有限重试。以下示例在本地创建、使用并立即撤销测试令牌。不要把密钥放进命令参数、构建日志或仓库。
 
 ```bash
 krun access service-tokens create "${target[@]}" --name deploy-ci --ttl 24h > "$workdir/service.json"
@@ -229,7 +232,7 @@ krun access service-tokens list "${target[@]}"
 client_id="$(jq -er '.client_id' "$workdir/service.json")"
 client_secret="$(jq -er '.client_secret' "$workdir/service.json")"
 printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$client_id" "$client_secret" |
-  curl -fsS --header @- "$APP_ORIGIN/"
+  curl -fsS --retry 5 --retry-delay 1 --retry-all-errors --header @- "$APP_ORIGIN/"
 krun access service-tokens revoke "${target[@]}" --client-id "$client_id"
 unset client_secret
 rm -f "$workdir/service.json" "$workdir/management-key"
@@ -252,6 +255,7 @@ curl -sS -o /dev/null -w '身份 %{http_code}\n' "$APP_ORIGIN/cdn-cgi/access/get
 | `krun access token` 点「确认授权」后，`POST /cdn-cgi/access/approve` 返回 403 `Invalid origin` | 认证中心未收到匹配的请求来源。核对确认页响应头 `Referrer-Policy: strict-origin` 和提交请求的 `Origin` 是否与认证域一致。若为 `null`，请管理员检查控制面版本和网关是否覆盖响应头。修复后重新发起 CLI 授权。普通访客可直接打开业务域。 |
 | 版本已生效，业务域 HTTPS 返回 404 | 按[网关和路由排查步骤](/docs/guides/agent/troubleshooting.html#已发布但-https-返回-404)核对域名和目标环境。 |
 | `enabled: false` 或 HTTP 503 `ACCESS_DISABLED` | 平台未开启 Access。请平台管理员检查主配置中的 `access.enabled` 和身份源。 |
+| HTTP 400 `INVALID_REQUEST`（`krun access set` 回提 `get` 结果时） | 旧版 CLI 未剥离服务端新增的只读字段，或 JSON 包含拼写错误的字段名。先按目标控制台说明升级 `krun` CLI；暂不升级时，可先用 `jq '{mode,providers,allow,exclude,session_duration,bypass_paths,identity_delivery,identity_fields,policy_version}'` 仅保留可写字段提交，保存成功后重新获取 `policy_version`。 |
 | HTTP 409 `ACCESS_ENVIRONMENT_NOT_READY` | 尚未初始化网络。用 `krun workers network list --org "$ORG_ID" --workspace "$WORKSPACE_ID"` 查询方案，将 `PROFILE_ID` 换成所选 ID 后执行 `krun workers network set --org "$ORG_ID" --workspace "$WORKSPACE_ID" --worker "$WORKER_ID" --network-profile PROFILE_ID`。 |
 | HTTP 409 `ACCESS_VERSION_CONFLICT` | `policy_version` 与服务端当前版本不一致（可能自行加了 1 或存在并发写入）。用 `krun access get` 重新读取，保留其中的当前 `policy_version` 合并修改后再提交。 |
 | HTTP 409 `ACCESS_SHARED_HOST` | 同一主机有其他来源或没有启用根路径前缀。先在「路由与域名」分配独立主机并启用前缀 `/`。 |

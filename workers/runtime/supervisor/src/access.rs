@@ -390,18 +390,12 @@ async fn authenticate(
             }
             session.exp
         }
-        Credential::Service(id, secret) => {
-            let exp = policy
-                .service_tokens
-                .iter()
-                .flatten()
-                .find_map(|t| t.matches(id, secret))
-                .ok_or(401u16)?;
-            if deliver {
-                identity.push((SUB, format!("service:{id}")));
-            }
-            exp
-        }
+        Credential::Service(id, secret) => policy
+            .service_tokens
+            .iter()
+            .flatten()
+            .find_map(|t| t.matches(id, secret))
+            .ok_or(401u16)?,
     };
     if policy.identity_delivery == "signed_jwt" {
         let assertion = agent
