@@ -2,6 +2,7 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import pageActions from "starlight-page-actions";
 import llmsTxt from "starlight-llms-txt";
+import codeBlocks from "./plugins/code-blocks.mjs";
 import internalDocs from "./plugins/internal-docs.mjs";
 
 export default defineConfig({
@@ -55,20 +56,7 @@ export default defineConfig({
       favicon: "/favicon.png",
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 4 },
       expressiveCode: {
-        plugins: [
-          {
-            name: "Shell prompts",
-            hooks: {
-              postprocessRenderedLine({ codeBlock, line, lineIndex, renderData }) {
-                if (!["sh", "bash", "zsh"].includes(codeBlock.language)) return;
-                const previousLine =
-                  lineIndex > 0 ? codeBlock.getLine(lineIndex - 1)?.text.trimEnd() : undefined;
-                if (!/^[^\s#]/.test(line.text) || previousLine?.endsWith("\\")) return;
-                renderData.lineAst.properties.className.push("krun-shell-command");
-              },
-            },
-          },
-        ],
+        plugins: [codeBlocks],
       },
       components: {
         PageTitle: "./src/components/PageTitle.astro",
