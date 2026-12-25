@@ -289,3 +289,45 @@ func TestEnvironmentsUpdateWarnsOnRemovedR2Bindings(t *testing.T) {
 		t.Fatalf("expected warning about removed R2 binding OLD_BUCKET, got stderr: %s", errOut.String())
 	}
 }
+
+func TestWorkersGetDeleteAcceptWorkerAlias(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/orgs/team/workers/orders":
+			io.WriteString(w, `{"id":"orders"}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/cloudflare/client/v4/accounts/team/workers/workers/orders":
+			io.WriteString(w, `{"success":true,"result":{}}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("KRUN_TOKEN", "krun_cli_admin")
+	t.Setenv("KRUN_ENDPOINT", server.URL)
+	profile := filepath.Join(t.TempDir(), "p.yaml")
+
+	for _, args := range [][]string{
+		{"workers", "get", "--org", "team", "--worker", "orders", "--profile", profile, "--no-update-check"},
+		{"workers", "delete", "--org", "team", "--worker", "orders", "--profile", profile, "--no-update-check"},
+	} {
+		var out bytes.Buffer
+		if err := Run(t.Context(), args, strings.NewReader(""), &out, io.Discard); err != nil {
+			t.Fatalf("%v failed: %v", args, err)
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("expected 2 requests, got %v", seen)
+	}
+
+	var out bytes.Buffer
+	err := Run(t.Context(), []string{
+		"workers", "delete", "--org", "team", "--id", "orders", "--worker", "other",
+		"--profile", profile, "--no-update-check",
+	}, strings.NewReader(""), &out, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "conflicting --id and --worker") {
+		t.Fatalf("expected conflicting flag error, got %v", err)
+	}
+}

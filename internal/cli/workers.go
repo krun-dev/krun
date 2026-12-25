@@ -101,10 +101,11 @@ func (c *Client) workerLogEntries(ctx context.Context, args []string) error {
 
 func (c *Client) workerResource(ctx context.Context, action string, args []string) error {
 	f := flags("workers "+action, c.Err)
-	var id, name, after, search string
+	var id, workerFlag, name, after, search string
 	target := workerScope{resourceScope: c.resourceFlags(f), worker: &id}
 	if action == "get" || action == "delete" {
 		f.StringVar(&id, "id", "", "Worker ID, locator or full resource path")
+		f.StringVar(&workerFlag, "worker", "", "Alias for --id")
 	}
 	var limit int
 	switch action {
@@ -117,6 +118,14 @@ func (c *Client) workerResource(ctx context.Context, action string, args []strin
 	}
 	if err := parseFlags(f, args); err != nil {
 		return err
+	}
+	if action == "get" || action == "delete" {
+		if id != "" && workerFlag != "" && id != workerFlag {
+			return errors.New("conflicting --id and --worker values")
+		}
+		if id == "" {
+			id = workerFlag
+		}
 	}
 	base, err := target.collectionPath(f)
 	if err != nil {

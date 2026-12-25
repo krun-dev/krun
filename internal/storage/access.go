@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -145,7 +146,7 @@ func (s *Store) ChangeAccess(ctx context.Context, worker, env string, change Acc
 	switch change.Action {
 	case "update":
 		if change.Settings.PolicyVersion != p.PolicyVersion {
-			return domain.Conflict("ACCESS_VERSION_CONFLICT", "Reload the current policy before saving")
+			return domain.Conflict("ACCESS_VERSION_CONFLICT", fmt.Sprintf("Reload the current policy before saving (current policy_version is %d; submit the current version, not an incremented one)", p.PolicyVersion))
 		}
 		if change.Settings.Mode != "public" {
 			if err = checkAccessHosts(ctx, tx, worker, env); err != nil {

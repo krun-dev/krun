@@ -49,7 +49,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		return nil, Read, e
 	}
 	if id != "" {
-		return st.Workers.Operations[id], Read, nil
+		return publicWorkerOperation(t, st.Workers.Operations[id]), Read, nil
 	}
 	current, exists := ws.Environments[env]
 	if !exists {
@@ -160,7 +160,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		}
 		version = d
 	}
-	return queueWorkerDeployment(st, p, domain.WorkerOperation{
+	return publicWorkerOperation(t, queueWorkerDeployment(st, p, domain.WorkerOperation{
 		WorkerGradualRelease: release,
 		Kind:                 kind,
 		Organization:         workerAccount(t),
@@ -170,7 +170,17 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		Version:              version.ID,
 		ExpectedRevision:     current.Revision,
 		ConfigRevision:       current.ConfigRevision,
-	}, key, input, in.Message), Queued, nil
+	}, key, input, in.Message)), Queued, nil
+}
+
+func publicWorkerOperation(t authorization.Target, op domain.WorkerOperation) domain.WorkerOperation {
+	if t.Organization != "" {
+		op.Organization = t.Organization
+	}
+	if t.Workspace != "" {
+		op.Workspace = t.Workspace
+	}
+	return op
 }
 
 func queueWorkerDeployment(st *domain.State, p authorization.Principal, op domain.WorkerOperation, key string, input any, messages ...string) domain.WorkerOperation {
@@ -199,8 +209,8 @@ func (s *Service) WorkerOperationGet(ctx context.Context, st *domain.State, p au
 	if !ok || op.Worker != ref.Worker || op.Organization != ref.RuntimeNamespace() {
 		return nil, Read, domain.NotFound()
 	}
-	_, e := s.WorkerTarget(st, ref, op.Environment, "worker.read", p)
-	return op, Read, e
+	t, e := s.WorkerTarget(st, ref, op.Environment, "worker.read", p)
+	return publicWorkerOperation(t, op), Read, e
 
 }
 
@@ -238,7 +248,7 @@ func (s *Service) WorkerOperationList(ctx context.Context, st *domain.State, p a
 			return nil, Read, e
 		}
 		if d.Allowed {
-			out = append(out, op)
+			out = append(out, publicWorkerOperation(t, op))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })

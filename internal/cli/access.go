@@ -18,11 +18,11 @@ import (
 
 const accessHelp = `Usage: krun access COMMAND [options]
   dev [--target URL] [--delivery headers|signed_jwt|none] [-- COMMAND ...]
-  token --url https://HOST [--browser=false]  Print a personal application token
+  token --url https://HOST [--browser=false]  Print a personal application token (pass via cf-access-token header; requires local callback; use service-tokens in headless environments)
 
 Environment administration: [--org ID] [--workspace ID] --worker ID --env NAME
   get                                      Show the current access policy
-  set --file PATH                          Apply a policy with policy_version and invalidate existing personal tokens
+  set --file PATH                          Apply a policy using the current policy_version from get (server increments it and invalidates existing personal tokens)
   revoke [--reauthenticate]                Refresh or reauthenticate visitors
   service-tokens list                      Show service tokens without secrets
   service-tokens create --name NAME --ttl 24h   Print the secret once
@@ -187,6 +187,7 @@ func (c *Client) accessToken(ctx context.Context, args []string) error {
 	if response.Token == "" || strings.ContainsAny(response.Token, " \t\r\n") {
 		return errors.New("invalid application token")
 	}
+	fmt.Fprintf(c.Err, "Use with: curl -H \"cf-access-token: <token>\" %s/\n", app)
 	_, err = fmt.Fprintln(c.Out, response.Token)
 	return err
 }

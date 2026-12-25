@@ -111,7 +111,8 @@ func TestAccessTokenPKCE(t *testing.T) {
 		defer writer.Close()
 		done <- Run(ctx, []string{"access", "token", "--url", app.URL, "--browser=false"}, strings.NewReader(""), &out, writer)
 	}()
-	line, err := bufio.NewReader(reader).ReadString('\n')
+	bufReader := bufio.NewReader(reader)
+	line, err := bufReader.ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +143,15 @@ func TestAccessTokenPKCE(t *testing.T) {
 			t.Fatalf("callback status %d", response.StatusCode)
 		}
 	}
+	hint, err := io.ReadAll(bufReader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(hint), "cf-access-token:") {
+		t.Fatalf("expected cf-access-token usage hint on stderr, got %q", string(hint))
 	}
 	if strings.TrimSpace(out.String()) != raw {
 		t.Fatal("expected only the access token on stdout")

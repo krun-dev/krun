@@ -207,7 +207,7 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 		return nil, Read, err
 	} else if id != "" {
 		if op, ok := st.Workers.Operations[id]; ok {
-			return op, Read, nil
+			return publicWorkerOperation(target, op), Read, nil
 		}
 		if v, ok := st.Workers.Versions[id]; ok {
 			return v, Read, nil
@@ -291,7 +291,7 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 		WorkerRemember(st, key, in, version.ID)
 		return version, Created, nil
 	}
-	return queueWorkerDeployment(st, p, domain.WorkerOperation{
+	return publicWorkerOperation(target, queueWorkerDeployment(st, p, domain.WorkerOperation{
 		Kind:             "secret",
 		Organization:     workerAccount(target),
 		Worker:           target.ID,
@@ -299,5 +299,5 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 		Version:          version.ID,
 		ExpectedRevision: in.Revision,
 		ConfigRevision:   current.ConfigRevision,
-	}, key, in), Queued, nil
+	}, key, in)), Queued, nil
 }

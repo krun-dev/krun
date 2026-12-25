@@ -261,6 +261,7 @@ type WorkerOperation struct {
 	Kind               string       `json:"kind"`
 	Worker             string       `json:"worker_id"`
 	Organization       string       `json:"organization_id"`
+	Workspace          string       `json:"workspace_id,omitempty"`
 	Environment        string       `json:"environment"`
 	State              string       `json:"state"`
 	Build              string       `json:"build_id,omitempty"`
