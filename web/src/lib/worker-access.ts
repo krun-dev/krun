@@ -24,6 +24,8 @@ export type AccessView = AccessPolicy & {
   rule_types?: { type: string; label?: string; placeholder?: string }[];
   max_rules_per_policy: number;
   domains: string[];
+  primary_domains?: string[];
+  fixed_domains?: string[];
   aud: string;
   issuer: string;
   jwks_url: string;
@@ -58,6 +60,27 @@ export function accessPayload(draft: AccessPolicy): AccessPolicy {
     identity_fields: protect && draft.identity_delivery !== "none" ? draft.identity_fields : [],
     identity_delivery: protect ? draft.identity_delivery : "none",
   };
+}
+
+export function splitAccessDomains(
+  view: Pick<AccessView, "domains" | "primary_domains" | "fixed_domains">,
+): { primary: string[]; fixed: string[] } {
+  if (Array.isArray(view.primary_domains) || Array.isArray(view.fixed_domains)) {
+    return {
+      primary: view.primary_domains ?? [],
+      fixed: view.fixed_domains ?? [],
+    };
+  }
+  const primary: string[] = [];
+  const fixed: string[] = [];
+  for (const host of view.domains ?? []) {
+    if (/^d-[0-9a-f]{20}-/i.test(host)) {
+      fixed.push(host);
+    } else {
+      primary.push(host);
+    }
+  }
+  return { primary, fixed };
 }
 
 export function accessDraftValid(view: AccessView, draft: AccessPolicy) {

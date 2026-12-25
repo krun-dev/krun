@@ -26,7 +26,7 @@ import (
 
 func TestAccessManagement(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(file, []byte(`{"mode":"restricted","policy_version":2,"service_tokens":[],"can_manage":true,"allow":[{"type":"user","value":"alice"}],"exclude":[{"type":"group","value":"guest"}]}`), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(`{"mode":"restricted","policy_version":2,"service_tokens":[],"can_manage":true,"domains":["qun.workers.test"],"primary_domains":["qun.workers.test"],"fixed_domains":["d-0a3770f8baeb9f1297a7-qun.workers.test"],"allow":[{"type":"user","value":"alice"}],"exclude":[{"type":"group","value":"guest"}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	token := securetoken.Random()
@@ -50,7 +50,7 @@ func TestAccessManagement(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&in); err != nil || fmt.Sprint(in[tc.field]) != tc.want {
 						t.Error("incorrect request payload")
 					}
-					if tc.method == "PUT" && (in["allow"] == nil || in["exclude"] == nil || in["service_tokens"] != nil || in["can_manage"] != nil) {
+					if tc.method == "PUT" && (in["allow"] == nil || in["exclude"] == nil || in["service_tokens"] != nil || in["can_manage"] != nil || in["primary_domains"] != nil || in["fixed_domains"] != nil) {
 						t.Error("rules dropped")
 					}
 					if tc.suffix == "/service-tokens" {

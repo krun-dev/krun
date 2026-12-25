@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Copy, RefreshCw, ShieldCheck } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, RefreshCw, ShieldCheck } from "lucide-react";
 import { api, APIError } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
 import {
   accessDraft,
   accessDraftValid,
   accessPayload,
+  splitAccessDomains,
   type AccessView,
   type AccessPolicy,
   type ServiceToken,
@@ -57,6 +58,116 @@ function CopyValue({
       >
         <Copy />
       </Button>
+    </div>
+  );
+}
+
+function AffectedDomains({ view, notify }: { view: AccessView; notify: Props["notify"] }) {
+  const { primary, fixed } = splitAccessDomains(view);
+  const [expanded, setExpanded] = useState(false);
+  const [filter, setFilter] = useState("");
+  const keyword = filter.trim().toLowerCase();
+  const visibleFixed = keyword
+    ? fixed.filter((host) => host.toLowerCase().includes(keyword))
+    : fixed;
+
+  async function copyHost(host: string) {
+    try {
+      await navigator.clipboard.writeText(host);
+      notify(t("已复制"));
+    } catch {
+      notify(t("复制失败，请手动复制。"));
+    }
+  }
+
+  return (
+    <div className="grid min-w-0 gap-2.5 rounded-lg border bg-muted/20 p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="font-medium text-muted-foreground">{t("受影响域名")}</span>
+          {primary.length ? (
+            primary.map((host) => (
+              <span
+                key={host}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border bg-background px-2 py-1"
+              >
+                <code className="break-all">{host}</code>
+                <button
+                  type="button"
+                  aria-label={t("复制 {{name}}", { name: host })}
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  onClick={() => void copyHost(host)}
+                >
+                  <Copy size={12} />
+                </button>
+              </span>
+            ))
+          ) : (
+            <span className="text-muted-foreground">
+              {fixed.length ? t("未绑定主域名") : t("未绑定域名")}
+            </span>
+          )}
+        </div>
+        {fixed.length > 0 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2.5 text-xs"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            <span>{t("另含 {{count}} 个历史部署/预览固定地址", { count: fixed.length })}</span>
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </Button>
+        ) : null}
+      </div>
+      {fixed.length > 0 ? (
+        <p className="text-muted-foreground">
+          {t("策略同时保护本环境主域名及仍有效的历史部署与预览固定地址。")}
+        </p>
+      ) : null}
+      {expanded && fixed.length > 0 ? (
+        <div className="grid min-w-0 gap-2 border-t pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              aria-label={t("筛选固定地址")}
+              placeholder={t("筛选固定地址…")}
+              className="h-8 max-w-sm text-xs"
+            />
+            <span className="text-muted-foreground">
+              {t("显示 {{shown}} / {{total}} 个固定地址", {
+                shown: visibleFixed.length,
+                total: fixed.length,
+              })}
+            </span>
+          </div>
+          <div className="max-h-56 divide-y overflow-y-auto rounded-md border bg-background">
+            {visibleFixed.length > 0 ? (
+              visibleFixed.map((host) => (
+                <div
+                  key={host}
+                  className="flex min-w-0 items-center justify-between gap-2 px-3 py-1.5"
+                >
+                  <code className="min-w-0 break-all">{host}</code>
+                  <button
+                    type="button"
+                    aria-label={t("复制 {{name}}", { name: host })}
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    onClick={() => void copyHost(host)}
+                  >
+                    <Copy size={12} />
+                  </button>
+                </div>
+              ))
+            ) : (
+              <p className="p-3 text-center text-muted-foreground">{t("没有匹配的固定地址。")}</p>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -415,19 +526,10 @@ export function AccessPanel({ path, environment, notify }: Props) {
           {t("加载最新配置")}
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-muted-foreground">{t("受影响域名")}</span>
-        {view.domains?.length
-          ? view.domains.map((host) => (
-              <code
-                key={host}
-                className="break-all rounded bg-muted px-2 py-1"
-              >
-                {host}
-              </code>
-            ))
-          : t("未绑定域名")}
-      </div>
+      <AffectedDomains
+        view={view}
+        notify={notify}
+      />
       {!view.can_manage && (
         <p className="text-muted-foreground">{t("你只能查看此环境的访问控制配置。")}</p>
       )}

@@ -141,3 +141,24 @@ func TestAccessTokenRotationAndCleanup(t *testing.T) {
 		t.Fatalf("remaining credentials=%v err=%v", remains, err)
 	}
 }
+
+func TestAccessDomainsAll(t *testing.T) {
+	domains := AccessDomains{
+		Primary: []string{"app.workers.test", "app.workers-office.test"},
+		Fixed:   []string{"d-0a3770f8baeb9f1297a7-app.workers.test", "app.workers.test"},
+	}
+	got := domains.All()
+	want := []string{
+		"app.workers.test",
+		"app.workers-office.test",
+		"d-0a3770f8baeb9f1297a7-app.workers.test",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("index %d: got %q, want %q", i, got[i], want[i])
+		}
+	}
+}

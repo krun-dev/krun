@@ -20,6 +20,8 @@ type accessPolicyResponse struct {
 	Issuer             string                  `json:"issuer"`
 	JWKSURL            string                  `json:"jwks_url"`
 	Domains            []string                `json:"domains"`
+	PrimaryDomains     []string                `json:"primary_domains"`
+	FixedDomains       []string                `json:"fixed_domains"`
 	AvailableProviders []string                `json:"available_providers"`
 	AvailableRuleTypes []string                `json:"available_rule_types"`
 	RuleTypes          []config.AccessRuleType `json:"rule_types"`
@@ -128,7 +130,7 @@ func (s *Server) decodeAccessChange(action string, r *http.Request) (storage.Acc
 
 func (s *Server) accessResponse(st *State, p Principal, r *http.Request, t Target) (any, int, error) {
 	cfg := s.Config.Access
-	policy, hosts, err := s.Store.AccessPolicy(r.Context(), t.ID, t.Environment)
+	policy, domains, err := s.Store.AccessPolicyDetail(r.Context(), t.ID, t.Environment)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -141,7 +143,8 @@ func (s *Server) accessResponse(st *State, p Principal, r *http.Request, t Targe
 		return nil, 0, err
 	}
 	out := accessPolicyResponse{
-		AccessPolicy: policy, Enabled: true, CanManage: decision.Allowed, Domains: hosts,
+		AccessPolicy: policy, Enabled: true, CanManage: decision.Allowed,
+		Domains: domains.All(), PrimaryDomains: domains.Primary, FixedDomains: domains.Fixed,
 		Issuer: cfg.PublicURL, JWKSURL: cfg.PublicURL + "/cdn-cgi/access/certs", RuleTypes: cfg.RuleTypes,
 		MaxRules: cfg.MaxRulesPerPolicy, AvailableRuleTypes: []string{}, AvailableProviders: []string{},
 	}
