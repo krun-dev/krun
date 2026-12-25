@@ -1,63 +1,11 @@
 import { Check, Circle, LoaderCircle } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { type Build, type Environment, type Operation, type WorkerData } from "@/lib/workers";
+import { type Operation } from "@/lib/workers";
 import { Card, CardContent } from "@/components/ui/card";
 import { SelectField } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { operationLabel, Status, stepNames, stepStates, states } from "./shared";
 import { PropagationStatus } from "./propagation";
-
-export function VersionSummary({
-  build,
-  data,
-  onSelect,
-}: {
-  build: Build;
-  data: WorkerData;
-  onSelect: (name: string) => void;
-}) {
-  const stateOf = (env: Environment): string => {
-    if (build.state !== "succeeded") return "不可用";
-    const current = env.version_id ? data.versions[env.version_id] : undefined;
-    const historical = (data.histories[env.name] || []).some(
-      (h) => data.versions[h.version_id]?.artifact_id === build.artifact_id,
-    );
-    if (current?.artifact_id === build.artifact_id)
-      return env.version_id !== env.confirmed_version_id ? "生效中" : "当前";
-    return historical ? "历史" : "未发布";
-  };
-  const deployed = data.environments
-    .filter((e) => e.enabled)
-    .filter((e) => ["当前", "生效中", "历史"].includes(stateOf(e)));
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {deployed.length === 0 ? (
-        <span className="text-xs italic text-muted-foreground">{t("未部署到任何环境")}</span>
-      ) : (
-        deployed.map((e) => {
-          const s = stateOf(e);
-          return (
-            <button
-              key={e.name}
-              onClick={() => onSelect(e.name)}
-              title={e.name + " · " + t(s)}
-              className={cn(
-                "rounded-full border px-2.5 py-0.5 text-[11px] transition hover:outline hover:outline-1 hover:outline-primary",
-                s === "当前"
-                  ? "border-primary/40 bg-primary/5 text-primary"
-                  : s === "生效中"
-                    ? "border-amber-500/40 bg-amber-500/5 text-amber-600 dark:text-amber-500"
-                    : "border-border text-muted-foreground",
-              )}
-            >
-              {e.name}
-            </button>
-          );
-        })
-      )}
-    </div>
-  );
-}
 
 export function OperationPanel({
   base,

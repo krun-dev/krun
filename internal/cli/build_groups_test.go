@@ -1,0 +1,49 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+)
+
+func TestBuildGroups(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/api/v1/orgs/team/workspaces/ws/workers/site/overview" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{
+  "builds":[{"id":"new","state":"succeeded","artifact_id":"same"},
+  {"id":"failed","state":"failed"},{"id":"old","state":"succeeded","artifact_id":"same"},{"id":"running","state":"building"}],
+  "versions":{"v1":{"artifact_id":"same","environment":"production"},"v2":{"artifact_id":"same","environment":"production"}},
+  "environments":[{"environment":{"name":"production","enabled":true,"version_id":"v1","confirmed_version_id":"v1","candidate_version":"v2","candidate_weight":12500},
+  "history":[{"version_id":"v1"},{"version_id":"v1"}]}]}`)
+	}))
+	defer server.Close()
+	var out bytes.Buffer
+	c := Client{Profile: Profile{Endpoint: server.URL}, Out: &out, Err: io.Discard}
+	args := []string{"groups", "--org", "team", "--workspace", "ws", "--worker", "site", "--env", "production"}
+	if err := c.build(context.Background(), args); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Items   []buildGroup        `json:"items"`
+		Traffic []versionPercentage `json:"traffic"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	expected := []buildGroup{
+		{Artifact: "same", Builds: []string{"new", "old"}, Versions: []string{"v1", "v2"}},
+		{Builds: []string{"failed"}, Versions: []string{}},
+		{Builds: []string{"running"}, Versions: []string{}},
+	}
+	if !reflect.DeepEqual(result.Items, expected) || !reflect.DeepEqual(result.Traffic, []versionPercentage{{"v1", 87.5}, {"v2", 12.5}}) {
+		t.Fatal(out.String())
+	}
+}

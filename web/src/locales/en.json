@@ -1403,5 +1403,15 @@
   "固定地址": "Fixed URLs",
   "时间与保留期": "Time & retention",
   "{{count}} 个固定地址": "{{count}} fixed URLs",
-  "预览地址": "Preview URLs"
+  "预览地址": "Preview URLs",
+  "部署版本": "Deployed version",
+  "构建状态": "Build status",
+  "当前版本": "Current version",
+  "历史版本": "Past version",
+  "{{percentage}}% 流量": "{{percentage}}% traffic",
+  "这 {{count}} 次构建的产物相同": "These {{count}} builds produced the same artifact",
+  "另有 {{count}} 个历史版本": "More past versions ({{count}})",
+  "{{builds}} 次构建，{{versions}} 个部署版本": "Builds: {{builds}} · Deployed versions: {{versions}}",
+  "流量占比": "Traffic split",
+  "最近生效时间": "Last confirmed"
 }

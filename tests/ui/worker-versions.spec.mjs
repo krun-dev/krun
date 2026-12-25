@@ -7,9 +7,9 @@ import { resolve, extname } from "node:path";
 // races; workers_versions_test.go covers snapshot creation and deployment.
 let server;
 let origin;
-const cfWorker = "/api/v1/cloudflare/client/v4/accounts/org-versions/workers/workers/worker-versions";
-const workerBase = "/api/v1/orgs/org-versions/workers/worker-versions";
-const location = "/?page=workers&workspace=org-versions&worker=worker-versions";
+const cfWorker = "/api/v1/cloudflare/client/v4/accounts/ws-versions/workers/workers/worker-versions";
+const workerBase = "/api/v1/orgs/org-versions/workspaces/ws-versions/workers/worker-versions";
+const location = "/?page=workspaces&workspace_resource=workers&workspace=org-versions&account=ws-versions&resource=worker-versions";
 
 test.beforeAll(async () => {
   const root = resolve("dist/console");
@@ -143,6 +143,8 @@ async function fixture(page) {
       data = {
         items: [{ id: "org-versions", name: "Version workflow", allowed_sources: [], revision: 1 }],
       };
+    } else if (path === "/api/v1/me/workspaces") {
+      data = { items: [{ workspace_id: "ws-versions", organization_id: "org-versions", name: "Example", organization_name: "Version workflow" }] };
     } else if (path.endsWith("/permissions")) {
       data = {
         organization_id: "org-versions",
@@ -151,11 +153,12 @@ async function fixture(page) {
       };
     } else if (path.endsWith("/network-profiles")) {
       data = { items: [] };
-    } else if (path === "/api/v1/orgs/org-versions/workers") {
+    } else if (path === "/api/v1/orgs/org-versions/workspaces/ws-versions/workers") {
       data = {
         items: [
           {
             id: "worker-versions",
+            workspace_id: "ws-versions",
             name: "Version workflow",
             created_at: "2026-01-01T00:00:00Z",
             network_profile: {},
@@ -169,7 +172,7 @@ async function fixture(page) {
         versions: state.omitCreatedFromOverview
           ? { "version-current": state.versions["version-current"] }
           : state.versions,
-        environments: state.environments.map((environment) => ({ environment, history: [] })),
+        environments: state.environments.map((environment) => ({ environment, history: state.histories?.[environment.name] || [] })),
         operations: state.operations,
         domains_revision: 1,
       };
@@ -413,10 +416,12 @@ test("create, find after refresh, inspect and deploy a frozen version", async ({
     "active",
   );
   await expect(candidate).toBeVisible();
-  await candidate.getByText("查看冻结配置", { exact: false }).click();
-  await candidate.getByText("普通变量（1）", { exact: true }).click();
-  await expect(candidate.locator("pre")).toContainText('"MODE": "reviewed"');
-  await expect(candidate).not.toContainText("changed-after-creation");
+  await candidate.getByRole("button", { name: "详情" }).click();
+  const frozen = page.getByRole("dialog", { name: "版本详情" });
+  await frozen.getByText("普通变量（1）", { exact: true }).click();
+  await expect(frozen.locator("pre")).toContainText('"MODE": "reviewed"');
+  await expect(frozen).not.toContainText("changed-after-creation");
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await candidate.getByRole("button", { name: "部署此版本" }).scrollIntoViewIfNeeded();
@@ -478,7 +483,7 @@ test("configuration changes block creation until reviewed again in the same envi
   await expect(page.locator('[aria-label="版本 version-current"]')).toHaveCount(0);
   await page.reload();
   await expect(candidate).toBeVisible();
-  await expect(page.getByText("preview · 版本列表", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "当前部署", exact: true })).toContainText("preview");
   expect(errors).toEqual([]);
 });
 
@@ -604,10 +609,13 @@ test("versions and deployments paginate independently and open version details o
   const deployments = page.getByRole("region", { name: "部署记录与固定地址", exact: true });
   await expect(versions.locator('[aria-label^="版本 version-"]')).toHaveCount(20);
   await expect(versions).toContainText("Release Author");
-  await expect(deployments.getByRole("button", { name: /^version-page-/ })).toHaveCount(20);
+  const showDeployments = page.getByRole("tab", { name: "部署记录与固定地址" });
+  const showVersions = page.getByRole("tab", { name: "版本列表" });
   await versions.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(versions).toContainText("第 2 页");
   await expect(versions.locator('[aria-label^="版本 version-"]')).toHaveCount(6);
+  await showDeployments.click();
+  await expect(deployments.getByRole("button", { name: /^version-page-/ })).toHaveCount(20);
   await expect(deployments).toContainText("第 1 页");
   await deployments.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(deployments.getByRole("button", { name: /^version-page-/ })).toHaveCount(5);
@@ -620,6 +628,7 @@ test("versions and deployments paginate independently and open version details o
   await expect(detail.locator("time")).toHaveAttribute("datetime", "2026-01-05T00:00:00Z");
   await expect(detail).toContainText("查看冻结配置");
   await page.keyboard.press("Escape");
+  await showVersions.click();
   await versions.getByRole("button", { name: "上一页", exact: true }).click();
   await expect(versions.locator('[aria-label^="版本 version-"]')).toHaveCount(20);
   await expect(versions.locator('[aria-label="版本 version-current"]')).toHaveCount(0);
@@ -634,7 +643,9 @@ test("versions and deployments paginate independently and open version details o
   await versions.getByRole("button", { name: "搜索", exact: true }).click();
   await expect(versions.locator('[aria-label^="版本 version-"]')).toHaveCount(1);
   await expect(versions).toContainText("第 1 页");
+  await showDeployments.click();
   await expect(deployments).toContainText("第 2 页");
+  await showVersions.click();
   await versions.getByRole("button", { name: "清除", exact: true }).click();
   await versions.getByRole("combobox", { name: "每页条数", exact: true }).selectOption("50");
   await expect(versions.locator('[aria-label^="版本 version-"]')).toHaveCount(26);
@@ -695,7 +706,7 @@ test("deployment stays visible while submitting, then reports progress, failure 
   state.environments[0].confirmed_version_id = "version-candidate";
   await expect(page.getByText("部署已可用，配置传播进度单独确认。", { exact: true })).toBeVisible();
   await expect(
-    current.getByRole("button", { name: "version-candidate", exact: true }),
+    current.getByTitle("version-candidate", { exact: true }),
   ).toBeVisible();
   await expect(current.getByRole("button", { name: "version-current", exact: true })).toHaveCount(
     0,
@@ -983,5 +994,39 @@ test("Worker observability shows scoped history and keeps the Grafana link", asy
   await page.getByRole("tab", { name: "日志", exact: true }).click();
   await expect(page.getByText("production: request completed", { exact: true })).toBeVisible();
   await expect(page.getByText("preview: request completed", { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("build history groups identical outputs without changing the selected build", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  const live = state.builds[1];
+  state.builds = [
+    { ...live, id: "build-repeat", created_at: "2026-01-03T00:00:00Z" },
+    live,
+    { ...live, id: "build-old", artifact_id: "artifact-old", created_at: "2026-01-01T00:00:00Z" },
+  ];
+  state.versions["version-old"] = { ...state.versions["version-current"], id: "version-old", artifact_id: "artifact-old" };
+  state.histories = { production: ["version-current", "version-current", "version-old"].map((version_id, i) => ({
+    version_id, kind: "publish", operation_id: "op-" + i, time: state.builds[i].created_at,
+  })) };
+  await page.goto(origin + location);
+  const table = page.getByRole("table", { name: "构建记录" });
+  await expect(table).toBeVisible({ timeout: 5000 });
+  await expect(table.locator("tbody")).toHaveCount(2);
+  await expect(table.locator("tbody").first()).toContainText("这 2 次构建的产物相同");
+  await expect(table.getByText("version-current")).toHaveCount(1);
+  await expect(table.locator("td[rowspan='2']")).toContainText("100% 流量");
+  await expect(table.locator("tbody").last()).toContainText("历史版本");
+  await expect(table.locator("tbody").last()).toContainText("0% 流量");
+  await table.getByRole("row").filter({ hasText: "build-live" }).getByRole("button", { name: "发布", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("build-live");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /preview/ }).first().click();
+  await expect(table).not.toContainText("version-current");
+  await expect(table.getByText("未发布")).toHaveCount(2);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await expect(table.getByText("build-live")).toBeVisible();
+  expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });

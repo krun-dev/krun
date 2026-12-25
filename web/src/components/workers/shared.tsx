@@ -1,11 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { Check, Circle, Clock, History as HistoryIcon, LoaderCircle, Minus } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { pending } from "@/lib/workers";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-// Shared vocabulary for the Workers console: state labels, version-state icons
+// Shared vocabulary for the Workers console: state labels
 // and colours, and the public URL helper. Each panel imports only this module,
 // so moving a tab into its own file never drags the whole page along.
 
@@ -19,26 +19,6 @@ export const states: Record<string, string> = {
   committed: "已提交，生效中",
   available: "已生效",
   superseded: "已被替换",
-};
-export const artifactIcons: Record<string, typeof Check> = {
-  当前: Check,
-  历史: HistoryIcon,
-  未发布: Circle,
-  生效中: Clock,
-  不可用: Minus,
-};
-// Version state color system (single source of truth):
-//   当前   → primary (brand): the good, expected state
-//   生效中 → amber: transient, worth the eye
-//   历史   → muted: superseded, no attention needed
-//   未发布/不可用 → no color at all
-//   失败   → destructive (shared with buttons/errors)
-export const artifactColors: Record<string, string> = {
-  当前: "text-primary",
-  历史: "text-muted-foreground",
-  未发布: "text-muted-foreground/60",
-  生效中: "text-amber-600 dark:text-amber-500",
-  不可用: "text-muted-foreground/60",
 };
 export const stepStates: Record<string, string> = {
   pending: "等待执行",
