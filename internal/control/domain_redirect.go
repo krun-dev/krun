@@ -21,6 +21,7 @@ func (s *Server) initRedirectServer() {
 		bucketObjects: s.bucketObjects, storageCredentials: s.storageCredentials,
 		trustedProxies: s.trustedProxies,
 		sendEmail:      s.sendEmail,
+		metrics:        s.metrics,
 	}
 	alternate.Config = s.Config
 	alternate.Config.PublicURL = strings.TrimSuffix(s.Config.DomainRedirect.TargetURL, "/")

@@ -1,12 +1,14 @@
 package control
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	identityprovider "github.com/krun-dev/krun/internal/adapters/identity"
 	appconfig "github.com/krun-dev/krun/internal/config"
@@ -69,6 +71,31 @@ func TestDomainRedirectAuthenticationOrigins(t *testing.T) {
 	}
 	if p.Oauth.RedirectURL != "https://public.example.com/api/auth/company/callback" {
 		t.Fatal("request changed the shared OAuth configuration")
+	}
+}
+
+func TestDomainRedirectPlatformInfo(t *testing.T) {
+	s, _ := testServer(t)
+	const target = "https://internal.example.com"
+	s.Config.DomainRedirect = &appconfig.DomainRedirect{TargetURL: target}
+	s.metrics.startedAt = time.Now().Add(-time.Minute)
+	s.initRedirectServer()
+
+	w := request(s, http.MethodGet, target+"/api/v1/system/reports/info", "krun_cli_admin", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("platform info returned %d: %s", w.Code, w.Body.String())
+	}
+	var info struct {
+		UptimeSeconds int64 `json:"uptime_seconds"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.UptimeSeconds < 60 {
+		t.Fatalf("alternate origin did not use server uptime: %ds", info.UptimeSeconds)
+	}
+	if got := s.metrics.public.status2xx.Load(); got != 1 {
+		t.Fatalf("public 2xx requests = %d, want 1", got)
 	}
 }
 
