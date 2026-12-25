@@ -489,6 +489,12 @@ export function assetResponse(request, path, value, status = 200) {
       ? "public, max-age=31536000, immutable"
       : "public, max-age=300",
   });
+  const size = Number.isSafeInteger(value.size_bytes)
+    ? value.size_bytes
+    : value.bytes?.byteLength;
+  if (Number.isSafeInteger(size) && size >= 0) {
+    headers.set("content-length", String(size));
+  }
 
   if (status === 200 && request.headers.get("if-none-match") === headers.get("etag")) {
     return new Response(null, { status: 304, headers });

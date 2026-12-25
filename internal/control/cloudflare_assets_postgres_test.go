@@ -320,3 +320,142 @@ func TestPostgresBuilderExternalizedAssetsTarAndPrefixGC(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresCollectWorkerObjectsBlocksAbnormalPrefixesAndAllowsSharedArtifact(t *testing.T) {
+	store := postgresTestStore(t)
+	pool := postgresTestPool(store)
+	ctx := context.Background()
+	cfg, s3 := newTestAssetS3(t)
+	cfg.ArtifactStorage.LocationID = "loc-test"
+	controller := &workerapp.Controller{
+		Service:    &workerapp.Service{Store: store},
+		Config:     cfg,
+		S3:         s3,
+		PutObject:  s3.PutObject,
+		Replica:    "gc-test-1",
+		AssetCache: map[string]workerapp.WorkerCachedAssets{},
+	}
+
+	oldTime := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	liveDigest := strings.Repeat("1", 64)
+	liveBundleKey := "v1/org-a/sha256/" + liveDigest + "/bundle.tar.gz"
+	liveAssetKey := workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-live", liveDigest, "index.html")
+	put := func(key string) {
+		t.Helper()
+		if _, err := s3.PutObject(ctx, "test", key, strings.NewReader("data"), 4, objectstore.PutObjectOptions{}); err != nil {
+			t.Fatalf("put %s: %v", key, err)
+		}
+	}
+	put(liveBundleKey)
+	put(liveAssetKey)
+
+	// Insert a live artifact referenced by a version so GC never targets it.
+	if _, err := pool.Exec(ctx, `INSERT INTO krun_worker_artifacts
+		(artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at)
+		VALUES ('art-live','org-a','finalized','workerd-bundle-v2',$1,'m','mod','2026-01-01','[]'::jsonb,4,$2,'loc-test','test',$3)`,
+		liveDigest, liveBundleKey, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO krun_worker_versions
+		(version_id, org_id, worker_id, env_name, artifact_id, profile, archive_digest, module_digest, compatibility_date, compatibility_flags, created_at)
+		VALUES ('rel-live','org-a','svc-live','production','art-live','workerd-bundle-v2',$1,'mod','2026-01-01','[]'::jsonb,now())`,
+		liveDigest); err != nil {
+		t.Fatal(err)
+	}
+
+	// Test abnormal prefixes: empty, worker-only, wrong-owner digest, legacy per-file key.
+	badCases := []struct {
+		name   string
+		digest string
+		prefix string
+	}{
+		{"empty", strings.Repeat("2", 64), ""},
+		{"worker_only", strings.Repeat("3", 64), "pub/org-a/svc-live/"},
+		{"wrong_digest", strings.Repeat("4", 64), "pub/org-a/svc-live/" + liveDigest + "/"},
+		{"legacy_file", strings.Repeat("5", 64), "pub/org-a/svc-live/" + strings.Repeat("5", 64) + "/file"},
+	}
+	for _, tc := range badCases {
+		artID := "art-bad-" + tc.name
+		bundleKey := "v1/org-a/sha256/" + tc.digest + "/bundle.tar.gz"
+		put(bundleKey)
+		if _, err := pool.Exec(ctx, `INSERT INTO krun_worker_artifacts
+			(artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at)
+			VALUES ($1,'org-a','finalized','workerd-bundle-v2',$2,'m','mod','2026-01-01','[]'::jsonb,4,$3,'loc-test','test',$4)`,
+			artID, tc.digest, bundleKey, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO worker_asset_objects (object_key, artifact_id) VALUES ($1,$2)`, tc.prefix, artID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Also insert a valid garbage artifact shared by two workers in org-a.
+	sharedDigest := strings.Repeat("6", 64)
+	sharedID := "art-shared"
+	sharedBundleKey := "v1/org-a/sha256/" + sharedDigest + "/bundle.tar.gz"
+	sharedManifestKey := "v1/org-a/sha256/" + sharedDigest + "/manifest.json"
+	put(sharedBundleKey)
+	put(sharedManifestKey)
+	sharedAssetKeys := []string{
+		workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-1", sharedDigest, "a.js"),
+		workerapp.WorkerAssetObjectKey("int", "org-a", "svc-1", sharedDigest, "a.js"),
+		workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-2", sharedDigest, "a.js"),
+		workerapp.WorkerAssetObjectKey("int", "org-a", "svc-2", sharedDigest, "a.js"),
+	}
+	for _, k := range sharedAssetKeys {
+		put(k)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO krun_worker_artifacts
+		(artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at)
+		VALUES ($1,'org-a','finalized','workerd-bundle-v2',$2,'m','mod','2026-01-01','[]'::jsonb,4,$3,'loc-test','test',$4)`,
+		sharedID, sharedDigest, sharedBundleKey, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RegisterAssetObjects(ctx, sharedID, []string{
+		workerapp.WorkerAssetPrefixKey("pub", "org-a", "svc-1", sharedDigest),
+		workerapp.WorkerAssetPrefixKey("int", "org-a", "svc-1", sharedDigest),
+		workerapp.WorkerAssetPrefixKey("pub", "org-a", "svc-2", sharedDigest),
+		workerapp.WorkerAssetPrefixKey("int", "org-a", "svc-2", sharedDigest),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := controller.CollectWorkerObjects(ctx)
+	if err == nil {
+		t.Fatal("expected CollectWorkerObjects to return errors for abnormal inventory prefixes")
+	}
+
+	// Live objects must be untouched.
+	for _, key := range []string{liveBundleKey, liveAssetKey} {
+		if _, statErr := s3.StatObject(ctx, "test", key, objectstore.StatObjectOptions{}); statErr != nil {
+			t.Fatalf("live object %s was unexpectedly removed: %v", key, statErr)
+		}
+	}
+
+	// Every abnormal artifact must be marked cleanup_blocked and its bundle must remain intact.
+	for _, tc := range badCases {
+		artID := "art-bad-" + tc.name
+		var state string
+		if qErr := pool.QueryRow(ctx, `SELECT state FROM krun_worker_artifacts WHERE artifact_id=$1`, artID).Scan(&state); qErr != nil {
+			t.Fatalf("query %s: %v", artID, qErr)
+		}
+		if state != "cleanup_blocked" {
+			t.Fatalf("expected %s state=cleanup_blocked, got %q", artID, state)
+		}
+		bundleKey := "v1/org-a/sha256/" + tc.digest + "/bundle.tar.gz"
+		if _, statErr := s3.StatObject(ctx, "test", bundleKey, objectstore.StatObjectOptions{}); statErr != nil {
+			t.Fatalf("blocked artifact %s bundle was unexpectedly deleted: %v", artID, statErr)
+		}
+	}
+
+	// Valid shared artifact must be completely collected across both workers.
+	var sharedCount int
+	if qErr := pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_artifacts WHERE artifact_id=$1`, sharedID).Scan(&sharedCount); qErr != nil || sharedCount != 0 {
+		t.Fatalf("expected shared artifact deleted, count=%d err=%v", sharedCount, qErr)
+	}
+	for _, k := range append(sharedAssetKeys, sharedBundleKey, sharedManifestKey) {
+		if _, statErr := s3.StatObject(ctx, "test", k, objectstore.StatObjectOptions{}); statErr == nil {
+			t.Fatalf("expected shared artifact object %s to be deleted", k)
+		}
+	}
+}
