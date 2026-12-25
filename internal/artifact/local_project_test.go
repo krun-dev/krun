@@ -201,7 +201,7 @@ func TestPrepareLocalProjectRejectsUnsafeZIP(t *testing.T) {
 		{name: "symlink", entries: []localZIPEntry{{name: "public/link", mode: fs.ModeSymlink | 0o777}}},
 		{name: "special file", entries: []localZIPEntry{{name: "site/pipe", mode: fs.ModeNamedPipe | 0o644}}},
 		{name: "file is an ancestor", entries: []localZIPEntry{{name: "index.html"}, {name: "index.html/child"}}},
-		{name: "oversized expanded file", entries: []localZIPEntry{{name: "index.html", body: bytes.Repeat([]byte{0}, artifact.WorkerRepositoryProjectFileMax+1)}}},
+		{name: "oversized expanded file", entries: []localZIPEntry{{name: "index.html", body: bytes.Repeat([]byte{0}, artifact.WorkerAssetMax+1)}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

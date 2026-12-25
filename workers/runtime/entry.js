@@ -4,6 +4,7 @@ import {
   assetDecision,
   applyHeaders,
   assetResponse,
+  assetStreamResponse,
   immutableAssetName,
   workerFirst,
 } from "./assets.js";
@@ -1002,30 +1003,39 @@ async function loadArtifact(archive, descriptor) {
       throw new Error("artifact assets invalid");
     }
 
+    let hasEmbeddedAssets = false;
+    for (const name of files.keys()) {
+      if (name.startsWith("assets/")) {
+        hasEmbeddedAssets = true;
+        break;
+      }
+    }
+
     for (const file of assets.files) {
       if (
         !exactKeys(file, ["path", "sha256", "size_bytes", "content_type"]) ||
         !safeModuleName(file.path, 240, "assets/") ||
         typeof file.sha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(file.sha256) ||
         typeof file.content_type !== "string" ||
-        !Number.isInteger(file.size_bytes)
+        !Number.isInteger(file.size_bytes) ||
+        file.size_bytes < 0
       ) {
         throw new Error("artifact asset metadata invalid");
       }
 
       const archivePath = "assets/" + file.path;
-      const bytes = files.get(archivePath);
-
-      if (
-        declared.has(archivePath) ||
-        !bytes ||
-        bytes.length !== file.size_bytes ||
-        (await sha256(bytes)) !== file.sha256
-      ) {
+      if (declared.has(archivePath)) {
         throw new Error("artifact asset mismatch");
       }
 
-      declared.add(archivePath);
+      if (hasEmbeddedAssets) {
+        const bytes = files.get(archivePath);
+        if (!bytes || bytes.length !== file.size_bytes || (await sha256(bytes)) !== file.sha256) {
+          throw new Error("artifact asset mismatch");
+        }
+        declared.add(archivePath);
+      }
     }
   }
 
@@ -1349,6 +1359,50 @@ async function assetBytes(env, version, path, manifest) {
   });
 }
 
+function assetFileMax(env) {
+  return Number(env.ASSET_FILE_MAX || 0) || 25 * 1024 * 1024;
+}
+
+function assetCacheFileMax(env) {
+  return Number(env.ASSET_CACHE_FILE_MAX || 0) || 2 * 1024 * 1024;
+}
+
+async function assetResponseForPath(env, version, request, hitFile, path, manifest, status = 200) {
+  const meta = manifest.metadata.get(path);
+  if (!meta) {
+    throw new Error("Asset metadata unavailable");
+  }
+  if (meta.size_bytes > assetCacheFileMax(env)) {
+    const value = {
+      content_type: meta.content_type,
+      digest: meta.sha256,
+      size_bytes: meta.size_bytes,
+    };
+    if (status === 200 && request.headers.get("if-none-match") === '"' + value.digest + '"') {
+      return assetStreamResponse(request, hitFile, null, value, status);
+    }
+    const grant = await readGrant(
+      env,
+      "version/" + version.id,
+      "/versions/" + encodeURIComponent(version.id) + "/assets/credentials",
+      manifest.storage,
+    );
+    const method = request.method === "HEAD" ? "HEAD" : "GET";
+    const response = await signedRead(grant, path, method);
+    if (!response.ok) {
+      throw new Error("asset download failed (" + response.status + ")");
+    }
+    const headerHash = response.headers.get("x-amz-meta-krun-sha256");
+    if (headerHash && headerHash !== meta.sha256) {
+      response.body?.cancel?.().catch(() => {});
+      throw new Error("asset mismatch");
+    }
+    return assetStreamResponse(request, hitFile, response.body, value, status);
+  }
+  const value = await assetBytes(env, version, path, manifest);
+  return assetResponse(request, hitFile, value, status);
+}
+
 async function staticAssetResponse(env, version, request, manifest, binding = false, hit) {
   hit ??= assetDecision(request, manifest.config, manifest.index, manifest.rules, binding);
 
@@ -1357,13 +1411,17 @@ async function staticAssetResponse(env, version, request, manifest, binding = fa
   }
 
   if (hit.file) {
-    const value = await assetBytes(env, version, manifest.index.get(hit.file), manifest);
-
-    return applyHeaders(
-      assetResponse(request, hit.file, value, hit.status),
+    const response = await assetResponseForPath(
+      env,
+      version,
       request,
-      manifest.rules,
+      hit.file,
+      manifest.index.get(hit.file),
+      manifest,
+      hit.status,
     );
+
+    return applyHeaders(response, request, manifest.rules);
   }
 
   if (hit.status) {
@@ -1417,6 +1475,8 @@ const reservedBindings = new Set([
   "POD_NAME",
   "POD_UID",
   "ASSETS_CACHE_MAX",
+  "ASSET_FILE_MAX",
+  "ASSET_CACHE_FILE_MAX",
   "STATIC_DOMAINS",
 ]);
 const magicBindings = new Set(["__proto__", "prototype", "constructor"]);
@@ -2401,60 +2461,60 @@ async function staticDomainResponse(env, request, prefix, epoch) {
   let value = cacheGet(key);
 
   if (!value) {
-    value = await coalesce(assetFlights, key, async () => {
-      const current = cacheGet(key);
-
-      if (current) {
-        return current;
+    const resource = [organization, service, digest].map(encodeURIComponent).join("/");
+    const grant = await readGrant(
+      env,
+      "static/" + prefix + "/" + resource,
+      "/static-assets/" + prefix + "/" + resource + "/credentials",
+    ).catch((error) => {
+      if (error.status === 404) {
+        return null;
       }
-
-      const resource = [organization, service, digest].map(encodeURIComponent).join("/");
-      const grant = await readGrant(
-        env,
-        "static/" + prefix + "/" + resource,
-        "/static-assets/" + prefix + "/" + resource + "/credentials",
-      ).catch((error) => {
-        if (error.status === 404) {
-          return null;
-        }
-        throw error;
-      });
-      if (!grant) {
-        return { missing: true };
-      }
-      const response = await signedRead(grant, name);
-      if (response.status === 404) {
-        return { missing: true };
-      }
-      if (!response.ok) {
-        throw new Error("static asset download " + response.status);
-      }
-      const hash = response.headers.get("x-amz-meta-krun-sha256");
-      const size = Number(response.headers.get("content-length"));
-      if (
-        !/^[0-9a-f]{64}$/.test(hash || "") ||
-        !response.headers.has("content-length") ||
-        !Number.isSafeInteger(size) ||
-        size < 0 ||
-        size > 5 * 1024 * 1024
-      ) {
-        throw new Error("static asset metadata mismatch");
-      }
-      const meta = {
-        size_bytes: size,
-        sha256: hash,
-        content_type: response.headers.get("content-type") || "application/octet-stream",
-      };
-
-      const loaded = await readVerifiedAsset(response, meta, "static asset integrity mismatch");
-      cachePut(env, key, loaded);
-
-      return loaded;
+      throw error;
     });
-  }
+    if (!grant) {
+      return json({ error: "static asset not found" }, 404);
+    }
+    const maxFile = assetFileMax(env);
+    const cacheFileMax = assetCacheFileMax(env);
+    const method = request.method === "HEAD" ? "HEAD" : "GET";
+    const upstream = await signedRead(grant, name, method);
+    if (upstream.status === 404) {
+      return json({ error: "static asset not found" }, 404);
+    }
+    if (!upstream.ok) {
+      throw new Error("static asset download " + upstream.status);
+    }
+    const hash = upstream.headers.get("x-amz-meta-krun-sha256");
+    const size = Number(upstream.headers.get("content-length"));
+    if (
+      !/^[0-9a-f]{64}$/.test(hash || "") ||
+      !upstream.headers.has("content-length") ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      size > maxFile
+    ) {
+      upstream.body?.cancel?.().catch(() => {});
+      throw new Error("static asset metadata mismatch");
+    }
+    const meta = {
+      size_bytes: size,
+      sha256: hash,
+      content_type: upstream.headers.get("content-type") || "application/octet-stream",
+    };
 
-  if (value.missing) {
-    return json({ error: "static asset not found" }, 404);
+    if (size > cacheFileMax || method === "HEAD") {
+      const response = assetStreamResponse(request, name, upstream.body, {
+        digest: meta.sha256,
+        content_type: meta.content_type,
+        size_bytes: meta.size_bytes,
+      });
+      response.headers.set("access-control-allow-origin", "*");
+      return response;
+    }
+
+    value = await readVerifiedAsset(upstream, meta, "static asset integrity mismatch");
+    cachePut(env, key, value);
   }
 
   const response = assetResponse(request, name, value);
@@ -2636,8 +2696,8 @@ async function readHistoricalAsset(env, request, url, versions, descriptors) {
     return null;
   }
   const { version, manifest, file } = matches[0];
-  const value = await assetBytes(env, version, file, manifest);
-  const response = applyHeaders(assetResponse(request, "/" + file, value), request, manifest.rules);
+  const rawResponse = await assetResponseForPath(env, version, request, "/" + file, file, manifest);
+  const response = applyHeaders(rawResponse, request, manifest.rules);
   withoutSharedCache(response).headers.set("cache-control", "private, max-age=0, must-revalidate");
   response.headers.set("x-krun-asset-version", version.id);
   return response;

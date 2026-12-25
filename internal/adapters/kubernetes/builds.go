@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,6 +146,13 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		timeout = 600
 	}
 	commandTimeout := appconfig.WorkerBuilderCommandTimeoutMillis(timeout)
+	effLimits := k.workerLimits.Effective()
+	limitEnv := []map[string]string{
+		{"name": "KRUN_ASSET_FILE_MAX_BYTES", "value": strconv.FormatInt(effLimits.AssetFileMaxBytes, 10)},
+		{"name": "KRUN_ASSETS_TOTAL_MAX_BYTES", "value": strconv.FormatInt(effLimits.AssetsTotalMaxBytes, 10)},
+		{"name": "KRUN_ASSETS_FILES_MAX", "value": strconv.Itoa(effLimits.AssetsFilesMax)},
+		{"name": "KRUN_LOCAL_UPLOAD_MAX_BYTES", "value": strconv.FormatInt(effLimits.LocalUploadMaxBytes, 10)},
+	}
 	securityContext := func() map[string]any {
 		return map[string]any{"runAsUser": 1000, "runAsGroup": 1000, "runAsNonRoot": true, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}, "seccompProfile": map[string]string{"type": "RuntimeDefault"}}
 	}
@@ -154,11 +162,11 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		"image":           image,
 		"imagePullPolicy": pullPolicy,
 		"command":         command,
-		"env": []map[string]string{
+		"env": append([]map[string]string{
 			{"name": "KRUN_BUILD_PHASE", "value": "build"},
 			{"name": "KRUN_NPM_REGISTRY", "value": registry},
 			{"name": "KRUN_BUILD_TIMEOUT_MS", "value": commandTimeout},
-		},
+		}, limitEnv...),
 		"resources": map[string]any{
 			"requests": k.builderBuildResources.WithDefaults(appconfig.DefaultBuilderBuildResources()).Requests.Map(),
 			"limits":   k.builderBuildResources.WithDefaults(appconfig.DefaultBuilderBuildResources()).Limits.Map(),
@@ -175,7 +183,7 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		"image":           image,
 		"imagePullPolicy": pullPolicy,
 		"command":         command,
-		"env":             []map[string]string{{"name": "KRUN_BUILD_PHASE", "value": "pack"}},
+		"env":             append([]map[string]string{{"name": "KRUN_BUILD_PHASE", "value": "pack"}}, limitEnv...),
 		"resources": map[string]any{
 			"requests": k.builderPackResources.WithDefaults(appconfig.DefaultBuilderPackResources()).Requests.Map(),
 			"limits":   k.builderPackResources.WithDefaults(appconfig.DefaultBuilderPackResources()).Limits.Map(),
@@ -209,11 +217,11 @@ func (k *Client) EnsureBuildJob(ctx context.Context, b domain.WorkerBuild, priva
 		}
 	} else {
 		buildContainer["name"] = "builder-pack"
-		buildContainer["env"] = []map[string]string{
+		buildContainer["env"] = append([]map[string]string{
 			{"name": "KRUN_BUILD_PHASE", "value": "all"},
 			{"name": "KRUN_NPM_REGISTRY", "value": registry},
 			{"name": "KRUN_BUILD_TIMEOUT_MS", "value": commandTimeout},
-		}
+		}, limitEnv...)
 		buildContainer["volumeMounts"] = []any{
 			map[string]any{"name": "direct-input", "mountPath": "/input", "readOnly": true},
 			map[string]any{"name": "work", "mountPath": "/work"},

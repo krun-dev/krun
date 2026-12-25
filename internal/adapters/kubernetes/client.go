@@ -28,6 +28,7 @@ type Client struct {
 	requestTimeoutSeconds int
 	builderBuildResources appconfig.BuilderResources
 	builderPackResources  appconfig.BuilderResources
+	workerLimits          appconfig.WorkerLimitsConfig
 	builderNodeSelector   map[string]string
 	builderTolerations    []appconfig.BuilderToleration
 	builderInputMode      string
@@ -92,6 +93,7 @@ func newClientFromRESTConfig(config *appconfig.WorkersConfig, settings *rest.Con
 		requestTimeoutSeconds: config.GatewayRequestTimeoutSeconds,
 		builderBuildResources: config.BuilderBuildResources,
 		builderPackResources:  config.BuilderPackResources,
+		workerLimits:          config.Limits,
 		builderNodeSelector:   config.BuilderNodeSelector,
 		builderTolerations:    config.BuilderTolerations,
 		builderInputMode:      config.BuilderInputMode,

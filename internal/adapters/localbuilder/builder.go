@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ func Execute(ctx context.Context, config *appconfig.WorkersConfig, b domain.Work
 	}
 	cmd := exec.CommandContext(ctx, "node", filepath.Base(script))
 	cmd.Dir = filepath.Dir(script)
-	cmd.Env = LocalBuilderEnvironment(inputPath, workDir, config.NPMRegistry, dir, tmpDir, config.BuilderTimeoutSeconds)
+	cmd.Env = append(LocalBuilderEnvironment(inputPath, workDir, config.NPMRegistry, dir, tmpDir, config.BuilderTimeoutSeconds), LocalBuilderLimitsEnvironment(config.EffectiveLimits())...)
 	output := &logBuffer{}
 	cmd.Stdout = output
 	cmd.Stderr = output
@@ -98,6 +99,15 @@ func Execute(ctx context.Context, config *appconfig.WorkersConfig, b domain.Work
 		return workerartifact.SafeWorkerLog(log + "\n" + runErr.Error()), runErr
 	}
 	return log, nil
+}
+
+func LocalBuilderLimitsEnvironment(limits appconfig.EffectiveWorkerLimits) []string {
+	return []string{
+		"KRUN_ASSET_FILE_MAX_BYTES=" + strconv.FormatInt(limits.AssetFileMaxBytes, 10),
+		"KRUN_ASSETS_TOTAL_MAX_BYTES=" + strconv.FormatInt(limits.AssetsTotalMaxBytes, 10),
+		"KRUN_ASSETS_FILES_MAX=" + strconv.Itoa(limits.AssetsFilesMax),
+		"KRUN_LOCAL_UPLOAD_MAX_BYTES=" + strconv.FormatInt(limits.LocalUploadMaxBytes, 10),
+	}
 }
 
 func LocalBuilderEnvironment(inputPath, workDir, registry, homeDir, tmpDir string, timeoutSeconds int) []string {

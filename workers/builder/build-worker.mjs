@@ -183,8 +183,16 @@ if(dispatchInput.build_mode==='wrangler'){
  if(!input.source_url)throw new Error('Source bundle URL missing');
  const response=await fetch(input.source_url,{signal:AbortSignal.timeout(15000)});
  if(!response.ok)throw new Error('Source bundle download failed ('+response.status+')');
- const compressed=await responseBuffer(response,32*1024*1024,'Source bundle download');
- const source=untarSource(gunzipSync(compressed,{maxOutputLength:24*1024*1024}));
+ const parsePos=(raw,fallback)=>{const parsed=Number.parseInt(raw||'',10);return Number.isSafeInteger(parsed)&&parsed>0?parsed:fallback;};
+ const parseNonNeg=(raw,fallback)=>{if(raw===undefined||raw==='')return fallback;const parsed=Number.parseInt(raw,10);return Number.isSafeInteger(parsed)&&parsed>=0?parsed:fallback;};
+ const assetFileMax=parsePos(process.env.KRUN_ASSET_FILE_MAX_BYTES,25*1024*1024);
+ const assetsTotalMax=parseNonNeg(process.env.KRUN_ASSETS_TOTAL_MAX_BYTES,256*1024*1024);
+ const assetsFilesMax=parsePos(process.env.KRUN_ASSETS_FILES_MAX,20000);
+ const localUploadMax=parsePos(process.env.KRUN_LOCAL_UPLOAD_MAX_BYTES,0);
+ const sourceCompressedMax=localUploadMax>32*1024*1024?localUploadMax:32*1024*1024;
+ const sourceExpandedMax=localUploadMax>24*1024*1024?localUploadMax+32*1024*1024:24*1024*1024;
+ const compressed=await responseBuffer(response,sourceCompressedMax,'Source bundle download');
+ const source=untarSource(gunzipSync(compressed,{maxOutputLength:sourceExpandedMax}));
  const entries=Object.entries(source.files);
  if(entries.length===0||entries.length>512)throw new Error('Invalid source file count');
  if(!Object.hasOwn(source.files,input.entrypoint))throw new Error('Entrypoint missing');
@@ -206,12 +214,12 @@ if(dispatchInput.build_mode==='wrangler'){
  const hasAssets=input.assets!=null;
  if(hasAssets){
   if(assetEntries.length===0)throw new Error('Assets directory is empty');
-  if(assetEntries.length>5000)throw new Error('Too many asset files');
+  if(assetEntries.length>assetsFilesMax)throw new Error('Too many asset files');
   let assetTotal=0;
   for(const [name,data] of assetEntries){
    if(!safeName(name,93)||!contentType(name))throw new Error('Unsupported asset type: '+name);
-   if(data.length>25*1024*1024)throw new Error('Asset exceeds 25 MiB: '+name);
-   assetTotal+=data.length;if(assetTotal>100*1024*1024)throw new Error('Assets exceed 100 MiB');
+   if(data.length>assetFileMax)throw new Error('Asset exceeds single-file limit: '+name);
+   assetTotal+=data.length;if(assetsTotalMax>0&&assetTotal>assetsTotalMax)throw new Error('Assets exceed total size limit');
   }
  }
  const wrapper=`import worker from ${JSON.stringify('./'+input.entrypoint)};\nimport {WorkerEntrypoint} from 'cloudflare:workers';\nexport default worker;\nexport class KrunValidation extends WorkerEntrypoint {ping(){if(!worker || (typeof worker.fetch!=='function'&&typeof worker?.prototype?.fetch!=='function'))throw new Error('Default export must provide fetch');return {environment:this.env.KRUN_ENVIRONMENT,version_id:this.env.KRUN_VERSION_ID};}}\n`;

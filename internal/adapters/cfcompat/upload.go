@@ -281,7 +281,7 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, domain.Problem(503, "WORKERS_NOT_CONFIGURED", "domain.Worker upload controller unavailable"))
 		return
 	}
-	assets, files, err := s.cfUploadedAssets(r, meta, input)
+	assets, assetSources, files, err := s.cfUploadedAssets(r, meta, input)
 	if err != nil {
 		s.WriteError(w, r, err)
 		return
@@ -290,12 +290,12 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		meta.Main = "index.js"
 		modules = []workerartifact.UploadedModule{{Name: meta.Main, Type: "esm", Data: []byte(`export default {fetch(){return new Response("Not Found",{status:404})}}`)}}
 	}
-	raw, err := workerartifact.PackModules(meta.Main, meta.Date, meta.Flags, modules, assets, files)
+	raw, err := workerartifact.PackModulesWithLimits(meta.Main, meta.Date, meta.Flags, modules, assets, files, s.Workers.ArchiveLimits())
 	if err != nil {
 		s.WriteError(w, r, domain.Problem(422, "WORKER_ARCHIVE_INVALID", err.Error()))
 		return
 	}
-	build, err := s.Workers.ImportModules(r.Context(), workerRef(r), actor, raw)
+	build, err := s.Workers.ImportModulesWithAssets(r.Context(), workerRef(r), actor, raw, assetSources)
 	if err != nil {
 		s.WriteError(w, r, err)
 		return

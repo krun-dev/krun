@@ -20,7 +20,7 @@ krun 优先检查 Wrangler 配置，其次识别静态产物。ZIP 可以直接�
 
 如果单页应用需要在浏览器导航到子路由时返回首页，可在 Wrangler 配置中设置 `assets.not_found_handling = "single-page-application"`，并让 `assets.directory` 指向构建产物。用 curl 验证时加上 `-H 'Sec-Fetch-Mode: navigate'`。[静态资产配置](/docs/guides/wrangler-configuration.html#静态资产配置)
 
-请勿上传 `.env`、`.dev.vars` 或 `.npmrc` 等本地凭据文件。项目内文件名使用可打印 ASCII 字符。每个项目最多 4,096 个文件、总计 24 MiB、单个文件 8 MiB。ZIP 本身最多 32 MiB，整个 ZIP 解包后最多 64 MiB。静态资产最多 500 个文件、总计 20 MiB、单个文件 5 MiB。
+请勿上传 `.env`、`.dev.vars` 或 `.npmrc` 等本地凭据文件。项目内文件名使用可打印 ASCII 字符。默认限制与 Cloudflare 对齐：单个静态文件最多 25 MiB、单版本最多 20,000 个文件、静态资产总计默认最多 256 MiB（本地上传总计默认 256 MiB，服务端可通过 `workers.limits` 调整）。
 
 ## 在 Workers 控制台上传
 

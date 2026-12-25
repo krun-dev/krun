@@ -46,7 +46,11 @@ func (w *Controller) SourceBundleURL(ctx context.Context, key string) (string, e
 	if e != nil {
 		return "", e
 	}
-	if info.Size <= 0 || info.Size > workerartifact.WorkerSourceMax {
+	sourceMax := w.Config.EffectiveLimits().LocalUploadMaxBytes
+	if workerartifact.WorkerSourceMax > sourceMax {
+		sourceMax = workerartifact.WorkerSourceMax
+	}
+	if info.Size <= 0 || info.Size > sourceMax {
 		return "", errors.New("source bundle exceeds size limit")
 	}
 	u, e := w.BuilderS3().PresignedGetObject(ctx, w.Config.ArtifactStorage.Bucket, key, w.BuildURLTTL(), nil)
@@ -60,6 +64,13 @@ func (w *Controller) SourceBundleURL(ctx context.Context, key string) (string, e
 // (files relative to assets.directory). The control plane produces the same
 // format for repository and inline builds.
 func WorkerSourceBundle(code map[string]string, assets map[string][]byte) ([]byte, error) {
+	return WorkerSourceBundleWithLimit(code, assets, workerartifact.WorkerSourceMax)
+}
+
+func WorkerSourceBundleWithLimit(code map[string]string, assets map[string][]byte, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = workerartifact.WorkerSourceMax
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -99,7 +110,7 @@ func WorkerSourceBundle(code map[string]string, assets map[string][]byte) ([]byt
 	if err := gz.Close(); err != nil {
 		return nil, err
 	}
-	if buf.Len() > workerartifact.WorkerSourceMax {
+	if int64(buf.Len()) > maxBytes {
 		return nil, errors.New("source bundle exceeds size limit")
 	}
 	return buf.Bytes(), nil

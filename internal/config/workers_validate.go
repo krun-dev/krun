@@ -128,6 +128,9 @@ func (c *WorkersConfig) Validate() error {
 	if c.PreviewLimit < 1 || c.PreviewLimit > 128 {
 		return fmt.Errorf("preview_limit must be between 1 and 128")
 	}
+	if err := c.Limits.validate(); err != nil {
+		return err
+	}
 	if c.CloneDirectory != "" && !path.IsAbs(c.CloneDirectory) {
 		return fmt.Errorf("clone_directory must be an absolute path")
 	}

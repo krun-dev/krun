@@ -18,6 +18,10 @@ type UploadedModule struct {
 // PackModules accepts already bundled modules. It never evaluates uploaded code.
 // ParseWorkerArchive remains the single validator for paths, types and limits.
 func PackModules(main, date string, flags []string, modules []UploadedModule, assets *WorkerManifestAssets, files map[string][]byte) ([]byte, error) {
+	return PackModulesWithLimits(main, date, flags, modules, assets, files, DefaultArchiveLimits())
+}
+
+func PackModulesWithLimits(main, date string, flags []string, modules []UploadedModule, assets *WorkerManifestAssets, files map[string][]byte, limits ArchiveLimits) ([]byte, error) {
 	var err error
 	date, flags, err = NormalizeWorkerCompatibility(date, flags)
 	if err != nil {
@@ -82,7 +86,7 @@ func PackModules(main, date string, flags []string, modules []UploadedModule, as
 	if err = gz.Close(); err != nil {
 		return nil, err
 	}
-	if _, _, err = ParseWorkerArchive(out.Bytes()); err != nil {
+	if _, _, err = ParseWorkerArchiveWithLimits(out.Bytes(), limits); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

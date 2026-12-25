@@ -244,8 +244,11 @@ func storageBindings(workers *config.WorkersConfig, pool config.WorkerRuntimePoo
 		domains[domain.StaticDomain] = prefix
 	}
 	raw, _ := json.Marshal(domains)
+	limits := workers.EffectiveLimits()
 	return fmt.Sprintf(`
-          (name = "STATIC_DOMAINS", text = %s),`, quote(string(raw)))
+          (name = "STATIC_DOMAINS", text = %s),
+          (name = "ASSET_FILE_MAX", text = "%d"),
+          (name = "ASSET_CACHE_FILE_MAX", text = "%d"),`, quote(string(raw)), limits.AssetFileMaxBytes, limits.AssetCacheFileMaxBytes)
 }
 
 func quote(value string) string {

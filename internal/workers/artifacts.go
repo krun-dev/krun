@@ -43,11 +43,15 @@ func (w *Controller) FinalizeBuild(ctx context.Context, b domain.WorkerBuild) (d
 }
 
 func (w *Controller) FinalizeUploadedBuild(ctx context.Context, b domain.WorkerBuild, owner string) (domain.WorkerArtifact, error) {
+	return w.FinalizeUploadedBuildWithAssets(ctx, b, owner, nil)
+}
+
+func (w *Controller) FinalizeUploadedBuildWithAssets(ctx context.Context, b domain.WorkerBuild, owner string, sources map[string]AssetSourceRef) (domain.WorkerArtifact, error) {
 	raw, e := w.GetObject(ctx, WorkerUploadKey(b))
 	if e != nil {
 		return domain.WorkerArtifact{}, e
 	}
-	code, manifest, e := workerartifact.ParseWorkerArchive(raw)
+	code, manifest, e := workerartifact.ParseWorkerArchiveWithLimits(raw, w.ArchiveLimits())
 	if e != nil {
 		return domain.WorkerArtifact{}, e
 	}
@@ -66,7 +70,11 @@ func (w *Controller) FinalizeUploadedBuild(ctx context.Context, b domain.WorkerB
 		return a, e
 	}
 
-	if e := w.PutAssetObjects(ctx, b, a, code); e != nil {
+	if len(sources) > 0 {
+		if e := w.PutAssetObjectsFromSources(ctx, b, a, sources); e != nil {
+			return a, e
+		}
+	} else if e := w.PutAssetObjects(ctx, b, a, code); e != nil {
 		return a, e
 	}
 	return a, nil
@@ -83,7 +91,7 @@ func (w *Controller) ArtifactCode(ctx context.Context, a domain.WorkerArtifact) 
 	if e != nil {
 		return workerartifact.WorkerCode{}, e
 	}
-	code, manifest, e := workerartifact.ParseWorkerArchive(raw)
+	code, manifest, e := workerartifact.ParseWorkerArchiveWithLimits(raw, w.ArchiveLimits())
 	if e != nil {
 		return code, e
 	}

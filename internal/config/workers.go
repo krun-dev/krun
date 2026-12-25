@@ -83,6 +83,9 @@ type WorkersConfig struct {
 	ArtifactStorage              WorkerArtifactStorageConfig `json:"artifact_storage"`
 	GradualAssetRetentionSeconds int                         `json:"gradual_asset_retention_seconds,omitempty"`
 	PreviewLimit                 int                         `json:"preview_limit"`
+	// Limits configures static-asset and local-upload size caps; omitted fields
+	// fall back to Cloudflare-aligned defaults.
+	Limits WorkerLimitsConfig `json:"limits,omitempty"`
 	// CloneDirectory is where repository checkouts are written during a build.
 	// Required when the control plane runs with a read-only root filesystem.
 	CloneDirectory string `json:"clone_directory"`

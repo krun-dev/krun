@@ -496,3 +496,29 @@ export function assetResponse(request, path, value, status = 200) {
 
   return new Response(request.method === "HEAD" ? null : value.bytes, { status, headers });
 }
+
+export function assetStreamResponse(request, path, body, value, status = 200) {
+  const headers = new Headers({
+    etag: '"' + value.digest + '"',
+    "x-content-type-options": "nosniff",
+    "content-type": value.content_type,
+    "cache-control": immutableAssetName(path)
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=300",
+  });
+  if (Number.isSafeInteger(value.size_bytes) && value.size_bytes >= 0) {
+    headers.set("content-length", String(value.size_bytes));
+  }
+
+  if (status === 200 && request.headers.get("if-none-match") === headers.get("etag")) {
+    body?.cancel?.().catch(() => {});
+    return new Response(null, { status: 304, headers });
+  }
+
+  if (request.method === "HEAD") {
+    body?.cancel?.().catch(() => {});
+    return new Response(null, { status, headers });
+  }
+
+  return new Response(body, { status, headers });
+}

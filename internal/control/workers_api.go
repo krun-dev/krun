@@ -105,7 +105,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerWorker("PUT", "/repository", protect(false, s.workerRepositoryUpdate))
 	registerWorker("POST", "/builds", protectWithBodyLimit(false, workerapp.WorkerBuildRequestBodyMax, s.workerBuildCreate))
 	registerWorker("POST", "/source-uploads", protect(false, s.workerSourceUploadCreate))
-	registerWorker("POST", "/environments/{environment}/local-builds", localProjectUploadDeadline(protectWithBodyLimit(false, localProjectRequestMax, s.workerLocalBuildCreate)))
+	registerWorker("POST", "/environments/{environment}/local-builds", localProjectUploadDeadline(protectWithBodyLimit(false, s.Config.Workers.EffectiveLimits().LocalUploadRequestMaxBytes(), s.workerLocalBuildCreate)))
 	registerWorker("GET", "/builds", protect(false, s.workerBuildList))
 	registerWorker("GET", "/builds/{build}", protect(false, s.workerBuildGet))
 	registerWorker("GET", "/builds/{build}/logs", protect(false, s.workerBuildLogs))

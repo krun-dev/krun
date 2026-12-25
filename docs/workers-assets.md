@@ -15,9 +15,9 @@ token：先上传资产，再将资产与代码打包为同一个不可变 Artif
 packer 收集资产。所有制品使用 `workerd-bundle-v2` profile、manifest schema 2；
 没有静态资产时省略 `assets` 字段。
 
-归档包含 `manifest.json`、`modules/` 和可选 `assets/`。平台和 Runtime 都验证模块
-类型、路径、大小、SHA-256 和未声明条目。资产最多 500 个文件、总计 20 MiB、单文件
-5 MiB；Content-Type 按扩展名白名单校验。SPA 回退要求存在 `index.html`。
+归档包含 `manifest.json`、`modules/` 和可选 `assets/`（通过 Wrangler 上传的静态资产已与 `bundle.tar.gz` 解耦，由对象存储直接按内容寻址流式发布）。平台和 Runtime 都验证模块
+类型、路径、大小、SHA-256 和未声明条目。默认资产限制与 Cloudflare 对齐：最多 20,000 个文件、单文件 25 MiB、总计默认 256 MiB（可通过 `workers.limits` 调整或设为 `0` 不限总大小）；Content-Type 按扩展名白名单校验。SPA 回退要求存在 `index.html`。
+Runtime 默认将不大于 2 MiB（`workers.limits.asset_cache_file_max_bytes`）的热点静态文件缓存在进程内有界 LRU，超过阈值的文件直接流式透传对象存储响应，不占用内存缓存。
 
 finalize 生成独立的不可变 manifest 对象，按 Artifact 的 manifest digest 校验。
 资产对象键在上传前写入 `worker_asset_objects`，按 Artifact 索引，供重试和 GC 定向处理。
