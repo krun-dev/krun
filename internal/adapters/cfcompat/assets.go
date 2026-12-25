@@ -82,9 +82,10 @@ func (s *Server) cfAssetUpload(w http.ResponseWriter, r *http.Request) {
 		s.WriteError(w, r, domain.Problem(503, "WORKERS_NOT_CONFIGURED", "domain.Worker uploads unavailable"))
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 50<<20)
+	limits := s.Config.Workers.EffectiveLimits()
+	r.Body = http.MaxBytesReader(w, r.Body, limits.AssetUploadRequestMaxBytes())
 	if hash := r.PathValue("hash"); hash != "" {
-		raw, e := io.ReadAll(io.LimitReader(r.Body, artifact.WorkerAssetMax+1))
+		raw, e := io.ReadAll(io.LimitReader(r.Body, limits.AssetFileMaxBytes+1))
 		err = e
 		if err == nil {
 			err = s.Workers.UploadAssetFile(r.Context(), a, hash, raw)
@@ -106,12 +107,12 @@ func (s *Server) cfAssetUpload(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			hash := part.FormName()
-			if seen[hash] || count >= artifact.WorkerAssetsFilesMax {
+			if seen[hash] || count >= limits.AssetsFilesMax {
 				err = domain.Problem(422, "WORKER_ASSETS_INVALID", "Duplicate or excess asset parts")
 				break
 			}
 			seen[hash] = true
-			raw, e := io.ReadAll(io.LimitReader(part, ((artifact.WorkerAssetMax+2)/3)*4+1))
+			raw, e := io.ReadAll(io.LimitReader(part, ((limits.AssetFileMaxBytes+2)/3)*4+1))
 			if e != nil {
 				err = e
 				break
@@ -140,7 +141,7 @@ func (s *Server) cfAssetUpload(w http.ResponseWriter, r *http.Request) {
 	s.JSON(w, 200, Result(map[string]string{"jwt": completion}))
 }
 
-func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in workerapp.BindingsInput) (*artifact.WorkerManifestAssets, map[string][]byte, error) {
+func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in workerapp.BindingsInput) (*artifact.WorkerManifestAssets, map[string]workerapp.AssetSourceRef, map[string][]byte, error) {
 	config := domain.WorkerAssetsConfig{Directory: "public", HTMLHandling: "auto-trailing-slash", NotFoundHandling: "none", RunWorkerFirst: []string{}}
 	if in.AssetsBinding != nil {
 		config.Binding = *in.AssetsBinding
@@ -159,7 +160,7 @@ func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in worke
 	hasConfig := len(meta.Assets) > 0 && string(meta.Assets) != "null"
 	if hasConfig {
 		if err := configfile.DecodeJSON(meta.Assets, &upload); err != nil {
-			return nil, nil, domain.Problem(422, "UNSUPPORTED_ASSETS", "Invalid or unsupported assets configuration")
+			return nil, nil, nil, domain.Problem(422, "UNSUPPORTED_ASSETS", "Invalid or unsupported assets configuration")
 		}
 		config.BasePath = upload.Config.BasePath
 		config.Headers = upload.Config.Headers
@@ -175,15 +176,16 @@ func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in worke
 			config.RunWorkerFirst = []string{"/*"}
 		} else if len(first) > 0 && string(first) != "false" && string(first) != "null" {
 			if err := json.Unmarshal(first, &config.RunWorkerFirst); err != nil {
-				return nil, nil, domain.Problem(422, "WORKER_ASSETS_INVALID", "Invalid run_worker_first")
+				return nil, nil, nil, domain.Problem(422, "WORKER_ASSETS_INVALID", "Invalid run_worker_first")
 			}
 		}
 	}
 	if err := artifact.ValidateWorkerAssets(&config); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if upload.JWT != "" {
-		return s.Workers.UploadedAssets(r.Context(), workerRef(r), upload.JWT, config)
+		manifest, sources, err := s.Workers.UploadedAssetSources(r.Context(), workerRef(r), upload.JWT, config)
+		return manifest, sources, nil, err
 	}
 	if meta.KeepAssets {
 		var previous domain.WorkerVersion
@@ -198,17 +200,17 @@ func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in worke
 			return nil
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if art.ID == "" {
-			return nil, nil, domain.Problem(409, "ASSETS_NOT_READY", "There are no deployed assets to retain")
+			return nil, nil, nil, domain.Problem(409, "ASSETS_NOT_READY", "There are no deployed assets to retain")
 		}
 		code, err := s.Workers.ArtifactCode(r.Context(), art)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if code.Assets == nil {
-			return nil, nil, domain.Problem(409, "ASSETS_NOT_READY", "There are no deployed assets to retain")
+			return nil, nil, nil, domain.Problem(409, "ASSETS_NOT_READY", "There are no deployed assets to retain")
 		}
 		if !hasConfig {
 			config = *code.Assets
@@ -226,14 +228,27 @@ func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in worke
 			names = append(names, name)
 		}
 		sort.Strings(names)
+		ref := workerRef(r)
+		sources := make(map[string]workerapp.AssetSourceRef, len(names))
 		for _, name := range names {
 			f := code.AssetFiles[name]
 			manifest.Files = append(manifest.Files, artifact.WorkerManifestFile{Path: name, Digest: f.Digest, Size: f.Size, ContentType: f.ContentType})
+			if len(code.AssetBytes) == 0 {
+				sources[name] = workerapp.AssetSourceRef{
+					ObjectKey:   workerapp.WorkerAssetObjectKey("int", ref.RuntimeNamespace(), ref.Worker, art.ArchiveDigest, name),
+					Size:        int64(f.Size),
+					Digest:      f.Digest,
+					ContentType: f.ContentType,
+				}
+			}
 		}
-		return manifest, code.AssetBytes, nil
+		if len(code.AssetBytes) > 0 {
+			return manifest, nil, code.AssetBytes, nil
+		}
+		return manifest, sources, nil, nil
 	}
 	if hasConfig || config.Binding != "" {
-		return nil, nil, domain.Problem(422, "WORKER_ASSETS_INVALID", "A completed assets upload is required")
+		return nil, nil, nil, domain.Problem(422, "WORKER_ASSETS_INVALID", "A completed assets upload is required")
 	}
-	return nil, nil, nil
+	return nil, nil, nil, nil
 }

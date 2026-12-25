@@ -147,17 +147,47 @@ func WorkerAssetCacheControl(name string) string {
 	return "public, max-age=300"
 }
 
+func (w *Controller) ArchiveLimits() workerartifact.ArchiveLimits {
+	eff := w.Config.EffectiveLimits()
+	return workerartifact.ArchiveLimits{
+		AssetFileMaxBytes:   eff.AssetFileMaxBytes,
+		AssetsTotalMaxBytes: eff.AssetsTotalMaxBytes,
+		AssetsFilesMax:      eff.AssetsFilesMax,
+	}
+}
+
+// AssetSourceRef points to an already-staged object in ArtifactStorage that can
+// be streamed directly into pub/ and int/ without buffering the whole site in RAM.
+type AssetSourceRef struct {
+	ObjectKey   string
+	Size        int64
+	Digest      string
+	ContentType string
+}
+
+func WorkerAssetPrefixKey(prefix, organization, worker, archiveDigest string) string {
+	return prefix + "/" + organization + "/" + worker + "/" + archiveDigest + "/"
+}
+
 // pub/ is the public static origin, int/ the internal one. Both copies come from
 // the same immutable archive; the private v1/ artifact key is never anonymous.
+// Only the two prefix markers are registered in worker_asset_objects (O(1) DB rows).
 func (w *Controller) PutAssetObjects(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, code workerartifact.WorkerCode) error {
-	keys := []string{}
+	if len(code.AssetBytes) == 0 {
+		return nil
+	}
+	prefixes := []string{
+		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
+		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
+	}
+	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(code.AssetBytes)*2)
 	for name := range code.AssetBytes {
 		for _, prefix := range []string{"pub", "int"} {
 			keys = append(keys, WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name))
 		}
-	}
-	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, keys); err != nil {
-		return err
 	}
 	tasks := make(chan string, len(keys))
 	for _, key := range keys {
@@ -180,6 +210,68 @@ func (w *Controller) PutAssetObjects(ctx context.Context, b domain.WorkerBuild, 
 				}
 				if err := w.PutBytes(ctx, key, code.AssetBytes[tail], options); err != nil {
 					errs <- err
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	var failures []error
+	for err := range errs {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+// PutAssetObjectsFromSources streams each staged asset directly from object
+// storage into pub/ and int/ without holding all asset bytes in memory.
+func (w *Controller) PutAssetObjectsFromSources(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, sources map[string]AssetSourceRef) error {
+	if len(sources) == 0 {
+		return nil
+	}
+	if w.PutObject == nil || w.S3 == nil {
+		return errors.New("object storage unavailable")
+	}
+	prefixes := []string{
+		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
+		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
+	}
+	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+		return err
+	}
+	type job struct {
+		name   string
+		dstKey string
+		src    AssetSourceRef
+	}
+	jobs := make(chan job, len(sources)*2)
+	for name, src := range sources {
+		for _, prefix := range []string{"pub", "int"} {
+			jobs <- job{name: name, dstKey: WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name), src: src}
+		}
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	errs := make(chan error, len(sources)*2)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				obj, err := w.S3.GetObject(ctx, w.Config.ArtifactStorage.Bucket, item.src.ObjectKey, objectstore.GetObjectOptions{})
+				if err != nil {
+					errs <- err
+					continue
+				}
+				options := objectstore.PutObjectOptions{
+					ContentType:  item.src.ContentType,
+					CacheControl: WorkerAssetCacheControl(item.name),
+					UserMetadata: map[string]string{"krun-sha256": item.src.Digest},
+				}
+				_, putErr := w.PutObject(ctx, w.Config.ArtifactStorage.Bucket, item.dstKey, io.LimitReader(obj, item.src.Size), item.src.Size, options)
+				_ = obj.Close()
+				if putErr != nil {
+					errs <- putErr
 				}
 			}
 		}()

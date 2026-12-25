@@ -11,7 +11,11 @@ import (
 )
 
 func (w *Controller) ImportModules(ctx context.Context, ref WorkerRef, actor domain.WorkerActor, raw []byte) (domain.WorkerBuild, error) {
-	code, _, err := workerartifact.ParseWorkerArchive(raw)
+	return w.ImportModulesWithAssets(ctx, ref, actor, raw, nil)
+}
+
+func (w *Controller) ImportModulesWithAssets(ctx context.Context, ref WorkerRef, actor domain.WorkerActor, raw []byte, sources map[string]AssetSourceRef) (domain.WorkerBuild, error) {
+	code, _, err := workerartifact.ParseWorkerArchiveWithLimits(raw, w.ArchiveLimits())
 	if err != nil {
 		return domain.WorkerBuild{}, err
 	}
@@ -39,7 +43,7 @@ func (w *Controller) ImportModules(ctx context.Context, ref WorkerRef, actor dom
 	if err = w.PutBytes(ctx, WorkerUploadKey(b), raw, objectstore.PutObjectOptions{ContentType: "application/gzip"}); err != nil {
 		return b, err
 	}
-	artifact, err := w.FinalizeUploadedBuild(ctx, b, owner)
+	artifact, err := w.FinalizeUploadedBuildWithAssets(ctx, b, owner, sources)
 	if err != nil {
 		return b, err
 	}

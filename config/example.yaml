@@ -414,6 +414,15 @@ workers:
       visibility: public
       default: true
   preview_limit: 32
+  # 可选：静态资产与本地上传限制，省略时沿用与 Cloudflare 对齐的默认值。
+  # assets_total_max_bytes 设为 0 表示不限制单版本静态资产总大小。
+  # limits:
+  #   asset_file_max_bytes: 26214400          # 单静态文件上限（25 MiB）
+  #   assets_total_max_bytes: 268435456       # 单版本静态资产总上限（256 MiB；0 为不限）
+  #   assets_files_max: 20000                 # 单版本静态文件总数上限（最高 100000）
+  #   asset_upload_bucket_max_bytes: 26214400 # Wrangler 单次分桶原始字节上限（25 MiB）
+  #   asset_cache_file_max_bytes: 2097152     # Runtime 进内存 LRU 的单文件阈值（2 MiB；超过流式透传）
+  #   local_upload_max_bytes: 268435456       # 本地上传总上限（256 MiB）
   # Worker Secret 使用 AES-256-GCM 加密后入库。active key 只用于新写入；
   # retained Release 仍引用旧版本时不要删除旧 key。生产值应由 KMS/密钥系统
   # 通过环境变量提供随机生成的 32 字节密钥，使用标准 Base64 编码。

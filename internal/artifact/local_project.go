@@ -14,7 +14,65 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-const LocalProjectUploadMax = 32 << 20
+const LocalProjectUploadMax = 256 << 20
+
+// LocalProjectLimits configures static-asset and local-upload limits for
+// PrepareLocalProjectWithLimits. Zero values fall back to package defaults;
+// AssetsTotalMaxBytes < 0 uses WorkerAssetsTotalMax, 0 disables the total cap.
+type LocalProjectLimits struct {
+	UploadMaxBytes      int64
+	AssetFileMaxBytes   int64
+	AssetsTotalMaxBytes int64
+	AssetsFilesMax      int
+}
+
+func DefaultLocalProjectLimits() LocalProjectLimits {
+	return LocalProjectLimits{
+		UploadMaxBytes:      LocalProjectUploadMax,
+		AssetFileMaxBytes:   WorkerAssetMax,
+		AssetsTotalMaxBytes: WorkerAssetsTotalMax,
+		AssetsFilesMax:      WorkerAssetsFilesMax,
+	}
+}
+
+func (l LocalProjectLimits) normalized() LocalProjectLimits {
+	out := l
+	if out.UploadMaxBytes <= 0 {
+		out.UploadMaxBytes = LocalProjectUploadMax
+	}
+	if out.AssetFileMaxBytes <= 0 {
+		out.AssetFileMaxBytes = WorkerAssetMax
+	}
+	if out.AssetsTotalMaxBytes < 0 {
+		out.AssetsTotalMaxBytes = WorkerAssetsTotalMax
+	}
+	if out.AssetsFilesMax <= 0 {
+		out.AssetsFilesMax = WorkerAssetsFilesMax
+	}
+	return out
+}
+
+func (l LocalProjectLimits) entryLimit() int {
+	if l.AssetsFilesMax > RepositoryFileLimit {
+		return l.AssetsFilesMax
+	}
+	return RepositoryFileLimit
+}
+
+func (l LocalProjectLimits) singleFileMax() int64 {
+	if l.AssetFileMaxBytes > WorkerRepositoryProjectFileMax {
+		return l.AssetFileMaxBytes
+	}
+	return WorkerRepositoryProjectFileMax
+}
+
+func (l LocalProjectLimits) expandedZIPMax() uint64 {
+	limit := uint64(RepositoryExpandedLimit)
+	if doubled := uint64(l.UploadMaxBytes) * 2; doubled > limit {
+		limit = doubled
+	}
+	return limit
+}
 
 type LocalProject struct {
 	Kind               string
@@ -29,15 +87,20 @@ type LocalProject struct {
 // builder. An explicit root is relative to the input, before any automatic
 // directory unwrapping.
 func PrepareLocalProject(archive []byte, files map[string][]byte, root string) (LocalProject, error) {
+	return PrepareLocalProjectWithLimits(archive, files, root, DefaultLocalProjectLimits())
+}
+
+func PrepareLocalProjectWithLimits(archive []byte, files map[string][]byte, root string, limits LocalProjectLimits) (LocalProject, error) {
+	limits = limits.normalized()
 	var project LocalProject
 	if (archive == nil) == (files == nil) {
 		return project, invalidLocalProject("Upload either one ZIP archive or a directory of files")
 	}
 	var err error
 	if archive != nil {
-		files, err = readLocalProjectZIP(archive)
+		files, err = readLocalProjectZIP(archive, limits)
 	} else {
-		files, err = validateLocalProjectFiles(files)
+		files, err = validateLocalProjectFiles(files, limits)
 	}
 	if err != nil {
 		return project, err
@@ -47,7 +110,7 @@ func PrepareLocalProject(archive []byte, files map[string][]byte, root string) (
 		return project, err
 	}
 
-	project.Files, err = selectLocalProjectFiles(files, root)
+	project.Files, err = selectLocalProjectFiles(files, root, limits)
 	if err != nil {
 		return LocalProject{}, err
 	}
@@ -57,7 +120,7 @@ func PrepareLocalProject(archive []byte, files map[string][]byte, root string) (
 	}
 	project.Kind = "worker"
 	if config == nil {
-		project.Files, err = prepareStaticProject(project.Files)
+		project.Files, err = prepareStaticProject(project.Files, limits)
 		if err != nil {
 			return LocalProject{}, err
 		}
@@ -79,21 +142,24 @@ func PrepareLocalProject(archive []byte, files map[string][]byte, root string) (
 	return project, nil
 }
 
-func readLocalProjectZIP(raw []byte) (map[string][]byte, error) {
-	if len(raw) > LocalProjectUploadMax {
-		return nil, invalidLocalProject("ZIP upload exceeds %d MiB", LocalProjectUploadMax>>20)
+func readLocalProjectZIP(raw []byte, limits LocalProjectLimits) (map[string][]byte, error) {
+	if int64(len(raw)) > limits.UploadMaxBytes {
+		return nil, invalidLocalProject("ZIP upload exceeds %d MiB", limits.UploadMaxBytes>>20)
 	}
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, invalidLocalProject("Upload is not a valid ZIP archive with safe relative paths")
 	}
-	if len(archive.File) > RepositoryFileLimit {
-		return nil, invalidLocalProject("ZIP archive exceeds %d entries", RepositoryFileLimit)
+	entryLimit := limits.entryLimit()
+	if len(archive.File) > entryLimit {
+		return nil, invalidLocalProject("ZIP archive exceeds %d entries", entryLimit)
 	}
 
 	files := make(map[string][]byte)
 	entries := make(map[string]bool, len(archive.File))
-	var remaining uint64 = RepositoryExpandedLimit
+	expandedMax := limits.expandedZIPMax()
+	remaining := expandedMax
+	fileMax := uint64(limits.singleFileMax())
 	for _, file := range archive.File {
 		name := strings.TrimSuffix(file.Name, "/")
 		mode := file.Mode().Type()
@@ -108,7 +174,7 @@ func readLocalProjectZIP(raw []byte) (map[string][]byte, error) {
 		}
 		entries[name] = mode == fs.ModeDir
 		if file.UncompressedSize64 > remaining {
-			return nil, invalidLocalProject("ZIP archive exceeds %d MiB expanded", RepositoryExpandedLimit>>20)
+			return nil, invalidLocalProject("ZIP archive exceeds %d MiB expanded", expandedMax>>20)
 		}
 		remaining -= file.UncompressedSize64
 		if mode == fs.ModeDir {
@@ -122,8 +188,8 @@ func readLocalProjectZIP(raw []byte) (map[string][]byte, error) {
 		if !include {
 			continue
 		}
-		if file.UncompressedSize64 > WorkerRepositoryProjectFileMax {
-			return nil, invalidLocalProject("Project file %q exceeds %d MiB", name, WorkerRepositoryProjectFileMax>>20)
+		if file.UncompressedSize64 > fileMax {
+			return nil, invalidLocalProject("Project file %q exceeds %d MiB", name, fileMax>>20)
 		}
 		reader, err := file.Open()
 		if err != nil {
@@ -142,22 +208,23 @@ func readLocalProjectZIP(raw []byte) (map[string][]byte, error) {
 	return files, nil
 }
 
-func validateLocalProjectFiles(input map[string][]byte) (map[string][]byte, error) {
-	if len(input) > RepositoryFileLimit {
-		return nil, invalidLocalProject("Directory upload exceeds %d entries", RepositoryFileLimit)
+func validateLocalProjectFiles(input map[string][]byte, limits LocalProjectLimits) (map[string][]byte, error) {
+	entryLimit := limits.entryLimit()
+	if len(input) > entryLimit {
+		return nil, invalidLocalProject("Directory upload exceeds %d entries", entryLimit)
 	}
 	files := make(map[string][]byte, len(input))
 	entries := make(map[string]bool, len(input))
-	total := 0
+	var total int64
 	for name, data := range input {
 		if !safeLocalProjectPath(name) {
 			return nil, invalidLocalProject("Directory upload contains an unsafe path: %q", name)
 		}
 		entries[name] = false
-		if len(data) > LocalProjectUploadMax-total {
-			return nil, invalidLocalProject("Directory upload exceeds %d MiB", LocalProjectUploadMax>>20)
+		if int64(len(data)) > limits.UploadMaxBytes-total {
+			return nil, invalidLocalProject("Directory upload exceeds %d MiB", limits.UploadMaxBytes>>20)
 		}
-		total += len(data)
+		total += int64(len(data))
 		include, err := includeLocalProjectFile(name)
 		if err != nil {
 			return nil, err
@@ -284,13 +351,15 @@ func resolveLocalProjectRoot(files map[string][]byte, requested string) (string,
 	return "", domain.Invalid("LOCAL_PROJECT_ROOT_REQUIRED", message)
 }
 
-func selectLocalProjectFiles(files map[string][]byte, root string) (map[string]string, error) {
+func selectLocalProjectFiles(files map[string][]byte, root string, limits LocalProjectLimits) (map[string]string, error) {
 	selected := make(map[string]string)
 	prefix := ""
 	if root != "" {
 		prefix = root + "/"
 	}
-	total := 0
+	fileMax := limits.singleFileMax()
+	maxFiles := limits.entryLimit()
+	var total int64
 	for fullName, data := range files {
 		name, inRoot := strings.CutPrefix(fullName, prefix)
 		if !inRoot {
@@ -302,12 +371,12 @@ func selectLocalProjectFiles(files map[string][]byte, root string) (map[string]s
 		if !WorkerUSTARPathValid("src/" + name) {
 			return nil, invalidLocalProject("Project file path exceeds the portable archive limit: %q", name)
 		}
-		if len(data) > WorkerRepositoryProjectFileMax {
-			return nil, invalidLocalProject("Project file %q exceeds %d MiB", name, WorkerRepositoryProjectFileMax>>20)
+		if int64(len(data)) > fileMax {
+			return nil, invalidLocalProject("Project file %q exceeds %d MiB", name, fileMax>>20)
 		}
-		total += len(data)
-		if len(selected) >= WorkerRepositoryProjectFilesMax || total > WorkerRepositoryProjectBytesMax {
-			return nil, invalidLocalProject("Project must contain at most %d files and %d MiB", WorkerRepositoryProjectFilesMax, WorkerRepositoryProjectBytesMax>>20)
+		total += int64(len(data))
+		if len(selected) >= maxFiles || total > limits.UploadMaxBytes {
+			return nil, invalidLocalProject("Project must contain at most %d files and %d MiB", maxFiles, limits.UploadMaxBytes>>20)
 		}
 		content := string(data)
 		if strings.EqualFold(path.Base(name), ".yarnrc.yml") {
@@ -342,7 +411,7 @@ func localProjectBuildConfig(name string) bool {
 	return false
 }
 
-func prepareStaticProject(files map[string]string) (map[string]string, error) {
+func prepareStaticProject(files map[string]string, limits LocalProjectLimits) (map[string]string, error) {
 	index, hasIndex := files["index.html"]
 	if strings.Contains(index, "/@vite/client") {
 		return nil, invalidLocalProject("Upload the static build output directory or include a Wrangler configuration")
@@ -360,25 +429,25 @@ func prepareStaticProject(files map[string]string) (map[string]string, error) {
 	if !hasIndex {
 		return nil, invalidLocalProject("The project directory must contain a Wrangler configuration or a built static index.html")
 	}
-	if len(files) > WorkerAssetsFilesMax {
-		return nil, invalidLocalProject("Static project exceeds %d files", WorkerAssetsFilesMax)
+	if len(files) > limits.AssetsFilesMax {
+		return nil, invalidLocalProject("Static project exceeds %d files", limits.AssetsFilesMax)
 	}
 
 	const assetsDirectory = "public"
 	staged := make(map[string]string, len(files)+1)
 	staged["wrangler.jsonc"] = fmt.Sprintf(`{"name":"krun-static-upload","compatibility_date":%q,"assets":{"directory":%q}}`, WorkerDefaultCompatibilityDate, assetsDirectory)
-	total := 0
+	var total int64
 	for name, content := range files {
 		stagedName := assetsDirectory + "/" + name
 		if _, ok := WorkerAssetPath(name); !ok || !safeLocalProjectPath(stagedName) || !WorkerUSTARPathValid("src/"+stagedName) {
 			return nil, invalidLocalProject("Invalid static asset path: %q", name)
 		}
-		if len(content) > WorkerAssetMax {
-			return nil, invalidLocalProject("Static asset %q exceeds %d MiB", name, WorkerAssetMax>>20)
+		if int64(len(content)) > limits.AssetFileMaxBytes {
+			return nil, invalidLocalProject("Static asset %q exceeds %d MiB", name, limits.AssetFileMaxBytes>>20)
 		}
-		total += len(content)
-		if total > WorkerAssetsTotalMax {
-			return nil, invalidLocalProject("Static assets exceed %d MiB", WorkerAssetsTotalMax>>20)
+		total += int64(len(content))
+		if limits.AssetsTotalMaxBytes > 0 && total > limits.AssetsTotalMaxBytes {
+			return nil, invalidLocalProject("Static assets exceed %d MiB", limits.AssetsTotalMaxBytes>>20)
 		}
 		staged[stagedName] = content
 	}

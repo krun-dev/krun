@@ -21,36 +21,76 @@ func (w *Controller) CollectArtifactAssets(ctx context.Context, a domain.WorkerA
 	if err != nil {
 		return false, err
 	}
-	// One S3 multi-delete and one indexed metadata statement per batch. On a
-	// partial failure keep the inventory so the next retry is idempotent.
-	if len(keys) > 0 {
-		objects := make(chan objectstore.ObjectInfo, len(keys))
-		for _, key := range keys {
-			objects <- objectstore.ObjectInfo{Key: key}
+	// Separate O(1) prefix markers (ending with "/") from legacy per-file keys.
+	var prefixes, exact []string
+	for _, key := range keys {
+		if strings.HasSuffix(key, "/") {
+			prefixes = append(prefixes, key)
+		} else {
+			exact = append(exact, key)
 		}
-		close(objects)
-		var failures []error
-		for result := range w.S3.RemoveObjects(ctx, a.Bucket, objects, objectstore.RemoveObjectsOptions{}) {
-			if result.Err != nil {
-				failures = append(failures, result.Err)
-			}
-		}
-		if err = errors.Join(failures...); err != nil {
+	}
+	if len(exact) > 0 {
+		if err = w.removeObjectKeys(ctx, a.Bucket, exact); err != nil {
 			return false, err
 		}
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		if err = w.Service.Store.DeleteArtifactAssetObjects(ctx, a.ID, keys); err != nil {
+		if err = w.Service.Store.DeleteArtifactAssetObjects(ctx, a.ID, exact); err != nil {
 			return false, err
 		}
 	}
-
-	if len(keys) == 1000 {
+	moreWork := len(keys) == 1000
+	for _, prefix := range prefixes {
+		batch := make([]string, 0, 1000)
+		truncated := false
+		for obj := range w.S3.ListObjects(ctx, a.Bucket, objectstore.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+			if obj.Err != nil {
+				return false, obj.Err
+			}
+			if len(batch) == 1000 {
+				truncated = true
+				break
+			}
+			batch = append(batch, obj.Key)
+		}
+		if len(batch) > 0 {
+			if err = w.removeObjectKeys(ctx, a.Bucket, batch); err != nil {
+				return false, err
+			}
+		}
+		if truncated {
+			moreWork = true
+			continue
+		}
+		if err = w.Service.Store.DeleteArtifactAssetObjects(ctx, a.ID, []string{prefix}); err != nil {
+			return false, err
+		}
+	}
+	if moreWork {
 		err = w.Service.Store.ReleaseArtifactGCClaim(ctx, a.ID, w.Replica)
 		return false, err
 	}
 	return true, nil
+}
+
+func (w *Controller) removeObjectKeys(ctx context.Context, bucket string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	objects := make(chan objectstore.ObjectInfo, len(keys))
+	for _, key := range keys {
+		objects <- objectstore.ObjectInfo{Key: key}
+	}
+	close(objects)
+	var failures []error
+	for result := range w.S3.RemoveObjects(ctx, bucket, objects, objectstore.RemoveObjectsOptions{}) {
+		if result.Err != nil {
+			failures = append(failures, result.Err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // collectWorkerObjects bounds every object family produced by builds and edge
@@ -64,6 +104,11 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 	var failures []error
 	if err := w.RemoveWorkerObjects(ctx, "build-logs/", func(_ string, modified time.Time) bool {
 		return !modified.IsZero() && modified.Before(time.Now().UTC().Add(-7*24*time.Hour))
+	}); err != nil {
+		failures = append(failures, err)
+	}
+	if err := w.RemoveWorkerObjects(ctx, "uploads/", func(key string, modified time.Time) bool {
+		return strings.Contains(key, "/cf-assets/") && !modified.IsZero() && modified.Before(time.Now().UTC().Add(-storage.WorkerUploadRetain))
 	}); err != nil {
 		failures = append(failures, err)
 	}

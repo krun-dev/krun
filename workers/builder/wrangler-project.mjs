@@ -24,17 +24,20 @@ const WRANGLER_BIN=path.join(BUILDER_ROOT,'node_modules','.bin','wrangler');
 const TOOL_VERSIONS={npm:'11.21.3',pnpm:'12.16.1',yarnClassic:'1.22.22',yarnBerry:'4.18.1',bun:'1.4.4'};
 const rawCommandTimeout=Number.parseInt(process.env.KRUN_BUILD_TIMEOUT_MS||'540000',10);
 const COMMAND_TIMEOUT_MS=Number.isSafeInteger(rawCommandTimeout)&&rawCommandTimeout>=30000&&rawCommandTimeout<=1770000?rawCommandTimeout:540000;
-const SOURCE_COMPRESSED_MAX=32*1024*1024;
-const SOURCE_EXPANDED_MAX=24*1024*1024;
-const SOURCE_ARCHIVE_EXPANDED_MAX=32*1024*1024;
-const SOURCE_FILE_MAX=8*1024*1024;
-const SOURCE_FILES_MAX=4096;
+const parsePositiveInt=(raw,fallback)=>{const parsed=Number.parseInt(raw||'',10);return Number.isSafeInteger(parsed)&&parsed>0?parsed:fallback;};
+const parseNonNegativeInt=(raw,fallback)=>{if(raw===undefined||raw==='')return fallback;const parsed=Number.parseInt(raw,10);return Number.isSafeInteger(parsed)&&parsed>=0?parsed:fallback;};
+const ASSET_FILE_MAX=parsePositiveInt(process.env.KRUN_ASSET_FILE_MAX_BYTES,25*1024*1024);
+const ASSETS_TOTAL_MAX=parseNonNegativeInt(process.env.KRUN_ASSETS_TOTAL_MAX_BYTES,256*1024*1024);
+const ASSETS_MAX=parsePositiveInt(process.env.KRUN_ASSETS_FILES_MAX,20000);
+const LOCAL_UPLOAD_MAX=parsePositiveInt(process.env.KRUN_LOCAL_UPLOAD_MAX_BYTES,256*1024*1024);
+const SOURCE_COMPRESSED_MAX=Math.max(32*1024*1024,LOCAL_UPLOAD_MAX);
+const SOURCE_EXPANDED_MAX=Math.max(24*1024*1024,LOCAL_UPLOAD_MAX);
+const SOURCE_ARCHIVE_EXPANDED_MAX=Math.max(32*1024*1024,LOCAL_UPLOAD_MAX+32*1024*1024);
+const SOURCE_FILE_MAX=Math.max(8*1024*1024,ASSET_FILE_MAX);
+const SOURCE_FILES_MAX=Math.max(4096,ASSETS_MAX);
 const MODULE_FILE_MAX=10*1024*1024;
 const MODULES_TOTAL_MAX=20*1024*1024;
 const MODULES_MAX=1024;
-const ASSET_FILE_MAX=25*1024*1024;
-const ASSETS_TOTAL_MAX=100*1024*1024;
-const ASSETS_MAX=5000;
 const DEFAULT_RULES=[
  {type:'Text',globs:['**/*.txt','**/*.html','**/*.sql']},
  {type:'Data',globs:['**/*.bin']},
@@ -93,7 +96,7 @@ export function unpackWranglerSource(raw){
   if(!archiveName.startsWith('src/'))throw new Error('Wrangler source bundle entries must be below src/');
   const name=archiveName.slice(4);
   if(!safeRelative(name,240)||seen.has(name)||files.size>=SOURCE_FILES_MAX||size>SOURCE_FILE_MAX)throw new Error('Wrangler source bundle contains an unsafe, duplicate, or oversized file');
-  const data=Buffer.from(expanded.subarray(offset+512,end));total+=data.length;if(total>SOURCE_EXPANDED_MAX)throw new Error('Wrangler source bundle exceeds 24 MiB');
+  const data=Buffer.from(expanded.subarray(offset+512,end));total+=data.length;if(total>SOURCE_EXPANDED_MAX)throw new Error('Wrangler source bundle exceeds size limit');
   files.set(name,data);seen.add(name);offset=next;
  }
  if(!terminated||expanded.subarray(offset).some(byte=>byte!==0)||files.size===0)throw new Error('Source bundle has no valid tar terminator or project files');
@@ -301,7 +304,7 @@ async function walkRegular(root,{maxFiles,maxTotal,maxFile,label,maxName}){
  const rootInfo=await lstat(root);if(!rootInfo.isDirectory()||rootInfo.isSymbolicLink()||await realpath(root)!==path.resolve(root))throw new Error(label+' root must be a real directory');
  const pending=[''],files=[];let total=0;
  while(pending.length){const relative=pending.pop(),directory=path.join(root,...relative.split('/').filter(Boolean)),entries=await readdir(directory,{withFileTypes:true});entries.sort((a,b)=>a.name.localeCompare(b.name));
-  for(const entry of entries){const name=relative?relative+'/'+entry.name:entry.name,target=path.join(directory,entry.name);if(!safeRelative(name,maxName))throw new Error(label+' path is unsafe or too long: '+name);const info=await lstat(target);if(info.isSymbolicLink())throw new Error(label+' tree contains a symbolic link: '+name);if(info.isDirectory()){pending.push(name);continue;}if(!info.isFile())throw new Error(label+' tree contains a non-regular file: '+name);if(info.size>maxFile||files.length>=maxFiles)throw new Error(label+' tree exceeds file limits');total+=info.size;if(total>maxTotal)throw new Error(label+' tree exceeds total size limit');files.push({name,path:target,size:info.size});}}
+  for(const entry of entries){const name=relative?relative+'/'+entry.name:entry.name,target=path.join(directory,entry.name);if(!safeRelative(name,maxName))throw new Error(label+' path is unsafe or too long: '+name);const info=await lstat(target);if(info.isSymbolicLink())throw new Error(label+' tree contains a symbolic link: '+name);if(info.isDirectory()){pending.push(name);continue;}if(!info.isFile())throw new Error(label+' tree contains a non-regular file: '+name);if(info.size>maxFile||files.length>=maxFiles)throw new Error(label+' tree exceeds file limits');total+=info.size;if(maxTotal>0&&total>maxTotal)throw new Error(label+' tree exceeds total size limit');files.push({name,path:target,size:info.size});}}
  files.sort((a,b)=>a.name.localeCompare(b.name));return files;
 }
 

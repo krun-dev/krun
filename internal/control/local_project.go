@@ -13,9 +13,6 @@ import (
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
-// Allow for multipart headers in addition to the bounded ZIP upload.
-const localProjectRequestMax = 34 << 20
-
 func localProjectUploadDeadline(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		response := http.NewResponseController(w)
@@ -41,15 +38,22 @@ func (s *Server) workerLocalBuildCreate(st *State, p Principal, r *http.Request)
 		return nil, 0, err
 	}
 	return deferredResponse{run: func(ctx context.Context) (any, int, error) {
-		archive, files, err := readLocalProjectUpload(r)
+		eff := s.Config.Workers.EffectiveLimits()
+		limits := artifact.LocalProjectLimits{
+			UploadMaxBytes:      eff.LocalUploadMaxBytes,
+			AssetFileMaxBytes:   eff.AssetFileMaxBytes,
+			AssetsTotalMaxBytes: eff.AssetsTotalMaxBytes,
+			AssetsFilesMax:      eff.AssetsFilesMax,
+		}
+		archive, files, err := readLocalProjectUploadWithLimits(r, limits)
 		if err != nil {
 			return nil, 0, err
 		}
-		project, err := artifact.PrepareLocalProject(archive, files, r.URL.Query().Get("project_root"))
+		project, err := artifact.PrepareLocalProjectWithLimits(archive, files, r.URL.Query().Get("project_root"), limits)
 		if err != nil {
 			return nil, 0, err
 		}
-		bundle, err := workerapp.WorkerSourceBundle(project.Files, nil)
+		bundle, err := workerapp.WorkerSourceBundleWithLimit(project.Files, nil, eff.LocalUploadMaxBytes)
 		if err != nil {
 			return nil, 0, problem(422, "LOCAL_PROJECT_INVALID", "Project paths or size exceed source archive limits")
 		}
@@ -101,13 +105,34 @@ func (s *Server) workerLocalBuildCreate(st *State, p Principal, r *http.Request)
 }
 
 func readLocalProjectUpload(r *http.Request) ([]byte, map[string][]byte, error) {
+	return readLocalProjectUploadWithLimits(r, artifact.DefaultLocalProjectLimits())
+}
+
+func readLocalProjectUploadWithLimits(r *http.Request, limits artifact.LocalProjectLimits) ([]byte, map[string][]byte, error) {
+	if limits.UploadMaxBytes <= 0 {
+		limits.UploadMaxBytes = artifact.LocalProjectUploadMax
+	}
+	if limits.AssetFileMaxBytes <= 0 {
+		limits.AssetFileMaxBytes = artifact.WorkerAssetMax
+	}
+	if limits.AssetsFilesMax <= 0 {
+		limits.AssetsFilesMax = artifact.WorkerAssetsFilesMax
+	}
+	fileMax := limits.AssetFileMaxBytes
+	if artifact.WorkerRepositoryProjectFileMax > fileMax {
+		fileMax = artifact.WorkerRepositoryProjectFileMax
+	}
+	maxFiles := limits.AssetsFilesMax
+	if artifact.WorkerRepositoryProjectFilesMax > maxFiles {
+		maxFiles = artifact.WorkerRepositoryProjectFilesMax
+	}
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return nil, nil, problem(400, "LOCAL_PROJECT_INVALID", "Expected a multipart project upload")
 	}
 	files := map[string][]byte{}
 	var archive []byte
-	var total int
+	var total int64
 	for {
 		part, err := reader.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -121,9 +146,9 @@ func readLocalProjectUpload(r *http.Request) ([]byte, map[string][]byte, error) 
 		}
 		name := part.FormName()
 		if name == "archive" && archive == nil && len(files) == 0 && part.FileName() != "" {
-			archive, err = io.ReadAll(io.LimitReader(part, artifact.LocalProjectUploadMax+1))
-			if err != nil || len(archive) == 0 || len(archive) > artifact.LocalProjectUploadMax {
-				return nil, nil, problem(422, "LOCAL_PROJECT_INVALID", "ZIP archive must be non-empty and at most 32 MiB")
+			archive, err = io.ReadAll(io.LimitReader(part, limits.UploadMaxBytes+1))
+			if err != nil || len(archive) == 0 || int64(len(archive)) > limits.UploadMaxBytes {
+				return nil, nil, problem(422, "LOCAL_PROJECT_INVALID", "ZIP archive must be non-empty and within upload size limits")
 			}
 			continue
 		}
@@ -131,12 +156,12 @@ func readLocalProjectUpload(r *http.Request) ([]byte, map[string][]byte, error) 
 		if !file || archive != nil || part.FileName() == "" || path == "" {
 			return nil, nil, problem(422, "LOCAL_PROJECT_INVALID", "Upload either one ZIP or a directory of files")
 		}
-		if _, exists := files[path]; exists || len(files) >= artifact.WorkerRepositoryProjectFilesMax {
+		if _, exists := files[path]; exists || len(files) >= maxFiles {
 			return nil, nil, problem(422, "LOCAL_PROJECT_INVALID", "Duplicate or excess project files")
 		}
-		data, err := io.ReadAll(io.LimitReader(part, artifact.WorkerRepositoryProjectFileMax+1))
-		total += len(data)
-		if err != nil || len(data) > artifact.WorkerRepositoryProjectFileMax || total > artifact.WorkerRepositoryProjectBytesMax {
+		data, err := io.ReadAll(io.LimitReader(part, fileMax+1))
+		total += int64(len(data))
+		if err != nil || int64(len(data)) > fileMax || total > limits.UploadMaxBytes {
 			return nil, nil, problem(422, "LOCAL_PROJECT_INVALID", "Project exceeds file size limits")
 		}
 		files[path] = data

@@ -16,12 +16,12 @@ import (
 	domain "github.com/krun-dev/krun/internal/domain"
 )
 
-// Artifact modules may total 8 MiB. Incompressible payload plus manifest and
+// Artifact modules may total 20 MiB. Incompressible payload plus manifest and
 // tar/gzip framing is slightly larger, so the compressed envelope needs its
 // own headroom while the expanded module limit remains exact below.
 const WorkerArchiveMax = 32 << 20
 
-const WorkerArchiveAssetsMax = 128 << 20
+const WorkerArchiveAssetsMax = 300 << 20
 
 const WorkerModuleMax = 10 << 20
 
@@ -29,17 +29,59 @@ const WorkerModulesTotalMax = 20 << 20
 
 const WorkerModulesMax = 1024
 
-// The maximum declared 1024 modules + 5000 assets with portable nested paths
-// requires extra manifest headroom while all payload limits remain bounded.
-const WorkerManifestMax = 4 << 20
+// Manifest headroom for up to 1024 modules + 20,000+ static assets with portable nested paths.
+const WorkerManifestMax = 16 << 20
 
 const WorkerAssetMax = 25 << 20
 
-const WorkerAssetsTotalMax = 100 << 20
+const WorkerAssetsTotalMax = 256 << 20
 
-const WorkerAssetsFilesMax = 5000
+const WorkerAssetsFilesMax = 20000
 
-const WorkerSourceMax = 32 << 20
+const WorkerSourceMax = 256 << 20
+
+// ArchiveLimits overrides default static-asset validation limits when parsing or
+// packing a Worker archive. Zero values for AssetFileMaxBytes / AssetsFilesMax
+// use the package defaults; AssetsTotalMaxBytes < 0 uses WorkerAssetsTotalMax,
+// 0 disables the per-version total byte cap, and > 0 enforces an explicit cap.
+type ArchiveLimits struct {
+	AssetFileMaxBytes   int64
+	AssetsTotalMaxBytes int64
+	AssetsFilesMax      int
+}
+
+func DefaultArchiveLimits() ArchiveLimits {
+	return ArchiveLimits{
+		AssetFileMaxBytes:   WorkerAssetMax,
+		AssetsTotalMaxBytes: WorkerAssetsTotalMax,
+		AssetsFilesMax:      WorkerAssetsFilesMax,
+	}
+}
+
+func (l ArchiveLimits) normalized() ArchiveLimits {
+	out := l
+	if out.AssetFileMaxBytes <= 0 {
+		out.AssetFileMaxBytes = WorkerAssetMax
+	}
+	if out.AssetsTotalMaxBytes < 0 {
+		out.AssetsTotalMaxBytes = WorkerAssetsTotalMax
+	}
+	if out.AssetsFilesMax <= 0 {
+		out.AssetsFilesMax = WorkerAssetsFilesMax
+	}
+	return out
+}
+
+func (l ArchiveLimits) archiveMaxBytes() int64 {
+	if l.AssetsTotalMaxBytes <= 0 {
+		return WorkerArchiveAssetsMax
+	}
+	max := l.AssetsTotalMaxBytes + WorkerArchiveMax
+	if max < WorkerArchiveAssetsMax {
+		return WorkerArchiveAssetsMax
+	}
+	return max
+}
 
 const WorkerProfile = "workerd-bundle-v2"
 
@@ -133,7 +175,7 @@ var WorkerReservedBindings = map[string]bool{
 	"PLATFORM": true, "LOADER": true, "RUNTIME_TOKEN": true, "RUNTIME_POOL": true,
 	"POOL_COORDINATOR": true, "POOL_SLOT": true,
 	"MANAGEMENT_TOKEN": true, "POD_NAME": true, "POD_UID": true,
-	"ASSETS_CACHE_MAX": true,
+	"ASSETS_CACHE_MAX": true, "ASSET_FILE_MAX": true, "ASSET_CACHE_FILE_MAX": true,
 	"STATIC_DOMAINS":   true,
 	// These names have special prototype semantics on ordinary JavaScript
 	// objects. Reject them even though the runtime also uses null-prototype envs.
@@ -234,12 +276,21 @@ func WorkerModuleTypeValid(kind string) bool {
 	}
 }
 
-// Parse the current artifact profile, with an optional assets/ tree.
+// Parse the current artifact profile, with an optional assets/ tree (either
+// embedded in the archive or externalized to object storage).
 // Paths, duplicates, links, sizes and all digests are checked before Loader sees code.
 func ParseWorkerArchive(raw []byte) (WorkerCode, string, error) {
+	return ParseWorkerArchiveWithLimits(raw, DefaultArchiveLimits())
+}
+
+var hexSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func ParseWorkerArchiveWithLimits(raw []byte, limits ArchiveLimits) (WorkerCode, string, error) {
+	limits = limits.normalized()
+	archiveMax := limits.archiveMaxBytes()
 	var out WorkerCode
 	max := WorkerArchiveMax
-	if len(raw) == 0 || len(raw) > WorkerArchiveAssetsMax {
+	if len(raw) == 0 || int64(len(raw)) > archiveMax {
 		return out, "", errors.New("artifact size exceeds profile")
 	}
 	gz, e := gzip.NewReader(bytes.NewReader(raw))
@@ -247,9 +298,10 @@ func ParseWorkerArchive(raw []byte) (WorkerCode, string, error) {
 		return out, "", errors.New("invalid gzip archive")
 	}
 	defer gz.Close()
-	tr := tar.NewReader(io.LimitReader(gz, int64(WorkerArchiveAssetsMax)+1))
+	tr := tar.NewReader(io.LimitReader(gz, archiveMax+1))
 	files := map[string][]byte{}
-	total := 0
+	var total int64
+	hasEmbeddedAssets := false
 	for {
 		h, e := tr.Next()
 		if e == io.EOF {
@@ -267,17 +319,18 @@ func ParseWorkerArchive(raw []byte) (WorkerCode, string, error) {
 		if h.Name == "manifest.json" {
 			allowed, limit = true, WorkerManifestMax
 		} else if strings.HasPrefix(h.Name, "assets/") {
-			allowed, limit = true, WorkerAssetMax
+			allowed, limit = true, limits.AssetFileMaxBytes
+			hasEmbeddedAssets = true
 		}
 		if !allowed || h.Size > limit {
 			return out, "", errors.New("unsupported artifact entry")
 		}
 		data, e := io.ReadAll(io.LimitReader(tr, limit+1))
-		if e != nil || len(data) != int(h.Size) {
+		if e != nil || int64(len(data)) != h.Size {
 			return out, "", errors.New("invalid artifact file size")
 		}
-		total += len(data)
-		if total > WorkerArchiveAssetsMax {
+		total += int64(len(data))
+		if total > archiveMax {
 			return out, "", errors.New("expanded artifact too large")
 		}
 		files[h.Name] = data
@@ -364,38 +417,50 @@ func ParseWorkerArchive(raw []byte) (WorkerCode, string, error) {
 	if e := ValidateWorkerAssets(&domain.WorkerAssetsConfig{Directory: m.Assets.Directory, BasePath: m.Assets.BasePath, Headers: m.Assets.Headers, Redirects: m.Assets.Redirects, Binding: m.Assets.Binding, RunWorkerFirst: m.Assets.RunWorkerFirst, NotFoundHandling: m.Assets.NotFoundHandling, HTMLHandling: m.Assets.HTMLHandling}); e != nil {
 		return out, "", e
 	}
-	if len(m.Assets.Files) > WorkerAssetsFilesMax {
+	if len(m.Assets.Files) > limits.AssetsFilesMax {
 		return out, "", errors.New("too many asset files")
 	}
 	seen := map[string]bool{}
-	totalAssets := 0
+	var totalAssets int64
 	assetFiles := map[string]WorkerAsset{}
-	assetBytes := map[string][]byte{}
+	var assetBytes map[string][]byte
+	if hasEmbeddedAssets {
+		assetBytes = map[string][]byte{}
+	}
 	for _, f := range m.Assets.Files {
 		name, ok := WorkerAssetPath(f.Path)
 		if !ok || seen[name] || name == "_headers" || name == "_redirects" {
 			return out, "", errors.New("invalid or duplicate asset path")
 		}
 		seen[name] = true
-		data, ok := files["assets/"+name]
-		if !ok {
-			return out, "", errors.New("asset file missing from archive: " + name)
-		}
 		kind, ok := WorkerAssetType(name)
 		if !ok || kind != f.ContentType {
 			return out, "", errors.New("unsupported asset type: " + name)
 		}
-		if f.Size != len(data) || f.Digest != BytesDigest(data) || len(data) > WorkerAssetMax {
+		if f.Size < 0 || int64(f.Size) > limits.AssetFileMaxBytes || !hexSHA256Pattern.MatchString(f.Digest) {
 			return out, "", errors.New("asset digest mismatch: " + name)
 		}
-		totalAssets += len(data)
-		if totalAssets > WorkerAssetsTotalMax {
+		if hasEmbeddedAssets {
+			data, ok := files["assets/"+name]
+			if !ok {
+				return out, "", errors.New("asset file missing from archive: " + name)
+			}
+			if f.Size != len(data) || f.Digest != BytesDigest(data) {
+				return out, "", errors.New("asset digest mismatch: " + name)
+			}
+			assetBytes[name] = data
+		}
+		totalAssets += int64(f.Size)
+		if limits.AssetsTotalMaxBytes > 0 && totalAssets > limits.AssetsTotalMaxBytes {
 			return out, "", errors.New("assets exceed total size limit")
 		}
 		assetFiles[name] = WorkerAsset{Digest: f.Digest, Size: f.Size, ContentType: f.ContentType}
-		assetBytes[name] = data
 	}
-	if len(files) != len(m.Assets.Files)+len(m.Modules)+1 {
+	expectedEntries := len(m.Modules) + 1
+	if hasEmbeddedAssets {
+		expectedEntries += len(m.Assets.Files)
+	}
+	if len(files) != expectedEntries {
 		return out, "", errors.New("archive contains undeclared entries")
 	}
 	if m.Assets.NotFoundHandling == "single-page-application" && !seen["index.html"] {
