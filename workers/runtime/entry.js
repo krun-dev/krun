@@ -1,3 +1,4 @@
+import { isSiteBarNavigation, stripSiteBarCookie, siteBarResponse } from "./site-bar.js";
 import {
   normalizePath,
   compileRules,
@@ -586,6 +587,7 @@ const routeDescriptors = new WeakMap();
 const agentBundles = new Map();
 let agentBundleBytes = 0;
 let lastHeadSequence = 0;
+let globalSiteBar = null;
 let lastAgentProof = 0;
 let lastAgentCurrent = false;
 let agentFreshnessMillis = 5000;
@@ -641,6 +643,7 @@ function applyAgentHead(head) {
     lastSync = 0;
     configEpoch = head.config_epoch;
   }
+  globalSiteBar = head.site_bar;
   lastAgentCurrent = head.config_current === true;
   configSyncHealthy = head.config_sync_healthy === true && head.config_fresh === true;
   if (
@@ -2594,11 +2597,11 @@ function withoutSharedCache(response) {
   return response;
 }
 
-function requiresPrivateResponse(request) {
+function requiresPrivateResponse(request, headers) {
   return (
     request.headers.has("x-krun-access-private") ||
     request.headers.has("authorization") ||
-    request.headers.has("cookie") ||
+    headers.has("cookie") ||
     request.headers.has(versionOverrides) ||
     request.headers.has(verifyAuthorization)
   );
@@ -2812,7 +2815,17 @@ async function serveWorkerRequest(
     headers.set(cloudflareVersionKey, versionKey);
   }
 
-  const privateResponse = internalCall || requiresPrivateResponse(request);
+  const dismissed = !internalCall && stripSiteBarCookie(headers);
+  const showBar =
+    !internalCall &&
+    !dismissed &&
+    globalSiteBar?.disabled === false &&
+    !route.site_bar_disabled &&
+    isSiteBarNavigation(request);
+  if (showBar) {
+    headers.delete("if-none-match");
+  }
+  const privateResponse = internalCall || requiresPrivateResponse(request, headers);
   const shared = responseCache(d, epoch, request, headers, route, privateResponse);
   if (shared) {
     const cached = await shared.cache.match(shared.key).catch(() => undefined);
@@ -2821,7 +2834,14 @@ async function serveWorkerRequest(
       cached.headers.delete(coldRefusalHeader);
       cached.headers.set("x-krun-version", d.id);
       cached.headers.set("x-krun-pod", env.POD_UID);
-      return cached;
+      return showBar
+        ? siteBarResponse(
+            env,
+            cached,
+            cached.headers.has("content-length") ? Number(cached.headers.get("content-length")) : null,
+            globalSiteBar,
+          )
+        : cached;
     }
   }
 
@@ -2903,7 +2923,11 @@ async function serveWorkerRequest(
     asset = Boolean(response);
   }
   if (!response && manifest.config) {
-    response = await staticAssetResponse(env, d, request, manifest, false, hit);
+    const assetRequest =
+      showBar && !immutable && request.headers.has("if-none-match")
+        ? new Request(request, { headers: (() => { const h = new Headers(request.headers); h.delete("if-none-match"); return h; })() })
+        : request;
+    response = await staticAssetResponse(env, d, assetRequest, manifest, false, hit);
     asset = Boolean(response);
   }
   if (!response) {
@@ -2934,6 +2958,20 @@ async function serveWorkerRequest(
   out.headers.set("x-krun-version", d.id);
   out.headers.set("x-krun-pod", env.POD_UID);
 
+  if (
+    showBar &&
+    !/\b(?:no-transform|immutable)\b/i.test(response.headers.get("cache-control") || "")
+  ) {
+    const rawLength = out.headers.get("content-length");
+    const size =
+      asset && hit.file
+        ? manifest.metadata.get(manifest.index.get(hit.file))?.size_bytes
+        : rawLength === null
+          ? null
+          : Number(rawLength);
+    if (!asset || size <= assetCacheFileMax(env))
+      return siteBarResponse(env, out, size, globalSiteBar);
+  }
   return out;
 }
 

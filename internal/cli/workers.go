@@ -15,6 +15,7 @@ const workersHelp = `Usage: krun workers COMMAND [--org ID] [--workspace ID]
   environments                      Manage production and preview environments
   previews-base                     Configure defaults for new previews
   configurations                    Save and deploy environment configuration snapshots
+  site-bar get|enable|disable       Manage the Worker site bar across all environments
   domains                           Inspect and update routing domains
   custom-domains                    Bind or unbind a Worker custom domain
   hostnames                         Manage application domain routes
@@ -42,6 +43,8 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 		return c.workerCustomDomains(ctx, rest)
 	case "hostnames":
 		return c.managedHostnames(ctx, rest)
+	case "site-bar":
+		return c.workerSiteBar(ctx, rest)
 	case "domains", "network":
 		return c.routing(ctx, action, rest)
 	case "repository":
@@ -238,4 +241,40 @@ func (c *Client) routing(ctx context.Context, group string, args []string) error
 		input["domains"] = strings.Split(*selected, ",")
 	}
 	return c.call(ctx, "PUT", path, input)
+}
+
+func (c *Client) workerSiteBar(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "--help" {
+		_, err := fmt.Fprintln(c.Out, "Usage: krun workers site-bar get|enable|disable --workspace ID --worker NAME [--revision N]")
+		return err
+	}
+	action := args[0]
+	if action != "get" && action != "enable" && action != "disable" {
+		return fmt.Errorf("unknown site-bar command %q", action)
+	}
+	f := flags("workers site-bar "+action, c.Err)
+	target := c.workerFlags(f)
+	var revision *int
+	if action != "get" {
+		revision = revisionFlag(f, "Expected Worker routing revision")
+	}
+	base, err := target.path(f, args[1:])
+	if err != nil {
+		return err
+	}
+	path := base + "/site-bar"
+	if action == "get" {
+		return c.call(ctx, "GET", path, nil)
+	}
+	expected := *revision
+	if expected < 0 {
+		var current struct {
+			Revision int `json:"revision"`
+		}
+		if err := c.request(ctx, "GET", path, nil, &current, false); err != nil {
+			return err
+		}
+		expected = current.Revision
+	}
+	return c.call(ctx, "PUT", path, map[string]any{"enabled": action == "enable", "expected_revision": expected})
 }

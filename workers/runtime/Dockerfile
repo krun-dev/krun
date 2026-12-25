@@ -21,7 +21,7 @@ RUN npm ci --ignore-scripts --omit=dev \
          *) echo "Unsupported workerd architecture" >&2; exit 1 ;; \
        esac \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
-COPY entry.js assets.js cache.js service.js dev-log-receiver.js ./
+COPY entry.js assets.js site-bar.js cache.js service.js dev-log-receiver.js ./
 COPY storage ./storage
 ENV WORKERD_EXPERIMENTAL_CPU_METRICS=1
 ENV WORKERD_EXPERIMENTAL_MEMORY_METRICS=1

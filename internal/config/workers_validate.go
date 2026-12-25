@@ -7,11 +7,22 @@ import (
 	"regexp"
 	slices "slices"
 	"strings"
+
+	"github.com/krun-dev/krun/internal/domain"
 )
 
 func (c *WorkersConfig) Validate() error {
 	if c == nil {
 		return nil
+	}
+	if c.SiteBarAutoHideSeconds == 0 {
+		c.SiteBarAutoHideSeconds = 30
+	}
+	if c.SiteBarAutoHideSeconds < 1 || c.SiteBarAutoHideSeconds > 86400 {
+		return fmt.Errorf("site_bar_auto_hide_seconds must be between 1 and 86400")
+	}
+	if !domain.ValidSiteBarGuide(c.SiteBarGuideURL) {
+		return fmt.Errorf("site_bar_guide_url must be an absolute HTTPS URL without credentials")
 	}
 	switch c.PreviewMode() {
 	case PreviewSubdomain, PreviewFlat, PreviewDisabled:

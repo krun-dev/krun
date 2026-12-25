@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -137,7 +138,8 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	confirmed := time.Now()
-	epoch, err := s.Store.RuntimeEpoch(initial)
+	head, err := s.Store.RuntimeHeader(initial)
+	epoch := head.Epoch
 	if err != nil {
 		return
 	}
@@ -164,7 +166,9 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 		defer cancel()
 		_ = s.Store.CloseRuntimeSession(closed, hello.PodUID, session, rejected)
 	}()
-	if err = send(configstream.Frame{Type: "welcome", Fresh: true, ConfirmedMillis: confirmed.UnixMilli()}); err != nil {
+	lastBar := head.Bar
+	policy, _ := json.Marshal(lastBar)
+	if err = send(configstream.Frame{Type: "welcome", SiteBar: policy, Fresh: true, ConfirmedMillis: confirmed.UnixMilli()}); err != nil {
 		return
 	}
 	messages := make(chan configstream.Frame, 8)
@@ -419,7 +423,13 @@ func (s *Server) workerRuntimeResourceWatch(w http.ResponseWriter, r *http.Reque
 					return
 				}
 			}
-			if err = send(configstream.Frame{Type: "status", Fresh: fresh, Applied: complete, ConfirmedMillis: checked.UnixMilli()}); err != nil {
+			status := configstream.Frame{Type: "status", Fresh: fresh, Applied: complete, ConfirmedMillis: checked.UnixMilli()}
+			// No per-Worker invalidations, per-pod reads or additional heartbeat frames.
+			if latest := s.Store.CachedRuntimeHeader(); latest.Epoch == epoch && latest.Bar.Revision > lastBar.Revision {
+				lastBar = latest.Bar
+				status.SiteBar, _ = json.Marshal(lastBar)
+			}
+			if err = send(status); err != nil {
 				return
 			}
 		}

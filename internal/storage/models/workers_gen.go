@@ -27,6 +27,7 @@ type Worker struct {
 	DomainsRevision     int             `bun:"domains_revision"`
 	PreviewRevision     int             `bun:"preview_revision"`
 	WorkersDevDisabled  bool            `bun:"workers_dev_disabled"`
+	SiteBarDisabled     bool            `bun:"site_bar_disabled"`
 	PreviewUrlsDisabled bool            `bun:"preview_urls_disabled"`
 	ActiveBuildCount    int             `bun:"active_build_count"`
 	UpdatedAt           time.Time       `bun:"updated_at"`

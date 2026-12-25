@@ -12,7 +12,7 @@ import (
 
 func TestResourceFrameRoundTrip(t *testing.T) {
 	ref := domain.ResourceRef{Kind: "deployment", ID: "worker/production", Incarnation: "inc", Generation: 42}
-	original := Frame{Type: "snapshot", RequestID: 7, Epoch: "epoch", PodUID: "pod", SessionProof: strings.Repeat("a", 64), Refs: []domain.ResourceRef{ref}, Resources: []domain.RuntimeResource{{ResourceRef: ref, Payload: []byte(`{"enabled":true}`), Dependencies: []domain.ResourceRef{{Kind: "version", ID: "v1"}}}}, Fresh: true, Applied: true, ConfirmedMillis: 1700000000000, Nonce: 9}
+	original := Frame{Type: "snapshot", SiteBar: []byte(`{"revision":1}`), RequestID: 7, Epoch: "epoch", PodUID: "pod", SessionProof: strings.Repeat("a", 64), Refs: []domain.ResourceRef{ref}, Resources: []domain.RuntimeResource{{ResourceRef: ref, Payload: []byte(`{"enabled":true}`), Dependencies: []domain.ResourceRef{{Kind: "version", ID: "v1"}}}}, Fresh: true, Applied: true, ConfirmedMillis: 1700000000000, Nonce: 9}
 	raw := Marshal(original)
 	// Protobuf's stable field numbers are shared with the native agent.
 	if !bytes.HasPrefix(raw, []byte{0x0a, 0x08, 's', 'n', 'a', 'p', 's', 'h', 'o', 't'}) {

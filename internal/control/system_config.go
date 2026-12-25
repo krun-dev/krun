@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/krun-dev/krun/internal/adapters/runtimebundle"
+	"github.com/krun-dev/krun/internal/iam"
 )
 
 type systemConfigView struct {
@@ -107,4 +108,50 @@ func describeSystemConfig(c Config) systemConfigView {
 		}
 	}
 	return view
+}
+
+func (s *Server) systemSiteBar(st *State, p Principal, r *http.Request) (any, int, error) {
+	action := "system.config.read"
+	if r.Method == http.MethodPut {
+		action = "system.configure"
+	}
+	if err := s.require(st, p, r, action, systemTarget()); err != nil {
+		return nil, 0, err
+	}
+	if r.Method == http.MethodPut {
+		var input iam.SiteBarUpdate
+		if err := body(r, &input); err != nil {
+			return nil, 0, err
+		}
+		before := st.GlobalSiteBar
+		if err := s.iam().UpdateSiteBar(st, input); err != nil {
+			return nil, 0, err
+		}
+		if before != st.GlobalSiteBar {
+			action := "system.site-bar.update"
+			if before.Disabled != st.GlobalSiteBar.Disabled {
+				action = "system.site-bar.enable"
+				if st.GlobalSiteBar.Disabled {
+					action = "system.site-bar.disable"
+				}
+			}
+			s.audit(st, p, r, action, "system", true)
+		}
+	}
+	current := st.GlobalSiteBar
+	decision, err := Authorize(st, p, "system.configure", systemTarget())
+	defaultURL, defaultSeconds := s.Config.PublicURL+"/docs/", 30
+	if w := s.Config.Workers; w != nil {
+		if w.SiteBarGuideURL != "" {
+			defaultURL = w.SiteBarGuideURL
+		}
+		if w.SiteBarAutoHideSeconds > 0 {
+			defaultSeconds = w.SiteBarAutoHideSeconds
+		}
+	}
+	return map[string]any{
+		"enabled": !current.Disabled, "revision": current.Revision, "can_manage": err == nil && decision.Allowed,
+		"guide_url": current.GuideURL, "auto_hide_seconds": current.AutoHideSeconds,
+		"default_guide_url": defaultURL, "default_auto_hide_seconds": defaultSeconds,
+	}, http.StatusOK, nil
 }

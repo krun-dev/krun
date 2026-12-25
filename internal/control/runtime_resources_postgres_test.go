@@ -232,7 +232,7 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 	}
 	write(configstream.Frame{Type: "hello", PodUID: "pod-resource", SessionProof: strings.Repeat("a", 64)})
 	welcome := read()
-	if welcome.Type != "welcome" {
+	if welcome.Type != "welcome" || len(welcome.SiteBar) == 0 {
 		t.Fatalf("welcome=%+v", welcome)
 	}
 	write(configstream.Frame{Type: "resolve", Epoch: welcome.Epoch, RequestID: 1, Refs: []domain.ResourceRef{{Kind: "route", ID: "default/" + host}}})
@@ -256,11 +256,30 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// A global policy update travels once on the existing status stream and
+	// changes neither the cold route subscription nor the ACK ledger.
+	if err := store.Update(ctx, PartitionIAM, func(st *State) error {
+		st.GlobalSiteBar = domain.SiteBarSettings{Disabled: true, Revision: 1, GuideURL: "https://docs.example.org/guide"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updates := 0
 	// Check the next persisted heartbeat, after the original proof has expired.
 	// The first heartbeat alone cannot catch an accidentally released watch.
 	until := time.Now().Add(7 * time.Second)
 	for time.Now().Before(until) {
 		frame := read()
+		if frame.Type != "status" {
+			t.Fatalf("global policy should not invalidate subscriptions: %s", frame.Type)
+		}
+		if len(frame.SiteBar) > 0 {
+			var policy domain.SiteBarSettings
+			if err := json.Unmarshal(frame.SiteBar, &policy); err != nil || !policy.Disabled || policy.GuideURL != "https://docs.example.org/guide" {
+				t.Fatal(string(frame.SiteBar), err)
+			}
+			updates++
+		}
 		if frame.Type == "status" && (!frame.Fresh || !frame.Applied) {
 			t.Fatalf("lost a live subscription after ACK: fresh=%v applied=%v", frame.Fresh, frame.Applied)
 		}
@@ -268,6 +287,9 @@ func TestPostgresResourceWebSocketColdResolveAndUpdate(t *testing.T) {
 	status, err := store.RuntimePropagation(ctx, "default", "site-000002", "production", []string{"pod-resource"}, true)
 	if err != nil || status.State != "current" || status.Applied != 1 {
 		t.Fatalf("membership no longer current after verification: %+v %v", status, err)
+	}
+	if updates != 1 {
+		t.Fatalf("wanted one policy update, got %d", updates)
 	}
 	var ledgerRows int
 	if err := postgresTestPool(store).QueryRow(ctx, `SELECT count(*) FROM worker_runtime_resource_acks WHERE pod_uid='pod-resource'`).Scan(&ledgerRows); err != nil || ledgerRows != 1 {

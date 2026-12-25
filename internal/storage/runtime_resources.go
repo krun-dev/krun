@@ -17,6 +17,45 @@ type runtimeQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
+// RuntimeHeader is shared by all streams on a control-plane replica. It is
+// refreshed by existing generation checks, never by a visitor request.
+type RuntimeHeader struct {
+	Epoch string
+	Bar   domain.SiteBarSettings
+	raw   string
+}
+
+func (s *Store) CachedRuntimeHeader() RuntimeHeader {
+	if h := s.runtimeHead.Load(); h != nil {
+		return *h
+	}
+	return RuntimeHeader{}
+}
+
+type headerReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func (s *Store) readRuntimeHeader(ctx context.Context, db headerReader) (RuntimeHeader, error) {
+	var h RuntimeHeader
+	if err := db.QueryRow(ctx, `SELECT value,COALESCE((SELECT value FROM krun_meta WHERE key='site_bar'),'') FROM krun_meta WHERE key='worker_config_epoch'`).Scan(&h.Epoch, &h.raw); err != nil {
+		return h, err
+	}
+	prev := s.CachedRuntimeHeader()
+	if prev.Epoch == h.Epoch && prev.raw == h.raw {
+		return prev, nil
+	}
+	if h.raw != "" && json.Unmarshal([]byte(h.raw), &h.Bar) != nil {
+		// A broken optional setting must never interrupt route distribution.
+		h.Bar = domain.SiteBarSettings{Disabled: true}
+	}
+	s.runtimeHead.Store(&h)
+	return h, nil
+}
+func (s *Store) RuntimeHeader(ctx context.Context) (RuntimeHeader, error) {
+	return s.readRuntimeHeader(ctx, s.pool)
+}
+
 func (s *Store) RuntimeEpoch(ctx context.Context) (string, error) {
 	var epoch string
 	err := s.orm.NewSelect().Model((*models.Meta)(nil)).
@@ -64,10 +103,11 @@ func (s *Store) RuntimeGenerations(ctx context.Context, refs []domain.ResourceRe
 		return "", nil, err
 	}
 	defer tx.Rollback(ctx)
-	var epoch string
-	if err = tx.QueryRow(ctx, `SELECT value FROM krun_meta WHERE key='worker_config_epoch'`).Scan(&epoch); err != nil {
+	head, err := s.readRuntimeHeader(ctx, tx)
+	if err != nil {
 		return "", nil, err
 	}
+	epoch := head.Epoch
 	refsByKey, err := readRuntimeGenerations(ctx, tx, refs)
 	if err != nil {
 		return "", nil, err
@@ -152,8 +192,8 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 			}
 			hosts = append(hosts, host)
 		}
-		rows, err := tx.Query(ctx, `SELECT worker_id,host,pool,path,enabled,fixed_version_id,expires_at,script_name,env_name,public,match_type
-			FROM worker_runtime_bindings WHERE pool=$1 AND host=ANY($2) ORDER BY host,route_key`, pool, hosts)
+		rows, err := tx.Query(ctx, `SELECT worker_id,host,pool,path,enabled,fixed_version_id,expires_at,script_name,env_name,public,match_type,site_bar_disabled
+ FROM worker_runtime_bindings WHERE pool=$1 AND host=ANY($2) ORDER BY host,route_key`, pool, hosts)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +201,7 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		deps := map[string][]domain.ResourceRef{}
 		for rows.Next() {
 			var r domain.RuntimeRouteBinding
-			if err = rows.Scan(&r.Worker, &r.Host, &r.Pool, &r.Path, &r.Enabled, &r.Version, &r.Expires, &r.ScriptName, &r.Environment, &r.Public, &r.Match); err != nil {
+			if err = rows.Scan(&r.Worker, &r.Host, &r.Pool, &r.Path, &r.Enabled, &r.Version, &r.Expires, &r.ScriptName, &r.Environment, &r.Public, &r.Match, &r.SiteBarDisabled); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -400,15 +440,15 @@ func (s *Store) PublishRuntimeBindings(ctx context.Context, dirty DirtyWorker, b
 			continue
 		}
 		delete(old, r.Host+"\x00"+r.Key())
-		if _, err = tx.Exec(ctx, `INSERT INTO worker_runtime_bindings(host,route_key,pool,worker_id,env_name,match_type,path,enabled,public,script_name,fixed_version_id,expires_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		if _, err = tx.Exec(ctx, `INSERT INTO worker_runtime_bindings(host,route_key,pool,worker_id,env_name,match_type,path,enabled,public,script_name,fixed_version_id,expires_at,site_bar_disabled)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 			ON CONFLICT(host,route_key) DO UPDATE SET pool=excluded.pool,worker_id=excluded.worker_id,env_name=excluded.env_name,
 			match_type=excluded.match_type,path=excluded.path,enabled=excluded.enabled,public=excluded.public,script_name=excluded.script_name,
-			fixed_version_id=excluded.fixed_version_id,expires_at=excluded.expires_at
+			fixed_version_id=excluded.fixed_version_id,expires_at=excluded.expires_at,site_bar_disabled=excluded.site_bar_disabled
 			WHERE (worker_runtime_bindings.pool,worker_runtime_bindings.worker_id,worker_runtime_bindings.env_name,worker_runtime_bindings.match_type,
-			worker_runtime_bindings.path,worker_runtime_bindings.enabled,worker_runtime_bindings.public,worker_runtime_bindings.script_name,worker_runtime_bindings.fixed_version_id,worker_runtime_bindings.expires_at)
-			IS DISTINCT FROM (excluded.pool,excluded.worker_id,excluded.env_name,excluded.match_type,excluded.path,excluded.enabled,excluded.public,excluded.script_name,excluded.fixed_version_id,excluded.expires_at)`,
-			r.Host, r.Key(), r.Pool, r.Worker, r.Environment, r.Match, r.Path, r.Enabled, r.Public, r.ScriptName, r.Version, r.Expires); err != nil {
+			worker_runtime_bindings.path,worker_runtime_bindings.enabled,worker_runtime_bindings.public,worker_runtime_bindings.script_name,worker_runtime_bindings.fixed_version_id,worker_runtime_bindings.expires_at,worker_runtime_bindings.site_bar_disabled)
+			IS DISTINCT FROM (excluded.pool,excluded.worker_id,excluded.env_name,excluded.match_type,excluded.path,excluded.enabled,excluded.public,excluded.script_name,excluded.fixed_version_id,excluded.expires_at,excluded.site_bar_disabled)`,
+			r.Host, r.Key(), r.Pool, r.Worker, r.Environment, r.Match, r.Path, r.Enabled, r.Public, r.ScriptName, r.Version, r.Expires, r.SiteBarDisabled); err != nil {
 			return false, err
 		}
 	}

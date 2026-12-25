@@ -247,8 +247,10 @@ func storageBindings(workers *config.WorkersConfig, pool config.WorkerRuntimePoo
 	limits := workers.EffectiveLimits()
 	return fmt.Sprintf(`
           (name = "STATIC_DOMAINS", text = %s),
+          (name = "SITE_BAR_SECONDS", text = "%d"),
+          (name = "SITE_BAR_GUIDE", text = %s),
           (name = "ASSET_FILE_MAX", text = "%d"),
-          (name = "ASSET_CACHE_FILE_MAX", text = "%d"),`, quote(string(raw)), limits.AssetFileMaxBytes, limits.AssetCacheFileMaxBytes)
+          (name = "ASSET_CACHE_FILE_MAX", text = "%d"),`, quote(string(raw)), workers.SiteBarAutoHideSeconds, quote(workers.SiteBarGuideURL), limits.AssetFileMaxBytes, limits.AssetCacheFileMaxBytes)
 }
 
 func quote(value string) string {

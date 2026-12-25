@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,7 @@ type Store struct {
 
 	runtimeDone  chan struct{}
 	runtimeClose sync.Once
+	runtimeHead  atomic.Pointer[RuntimeHeader]
 }
 
 // StatePartition selects which tables Update loads and persists. Keeping the

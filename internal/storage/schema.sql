@@ -315,6 +315,7 @@ CREATE TABLE IF NOT EXISTS krun_workers (
 	domains_revision    integer NOT NULL DEFAULT 0,
 	preview_revision    integer NOT NULL DEFAULT 0,
 	workers_dev_disabled boolean NOT NULL DEFAULT false,
+	site_bar_disabled boolean NOT NULL DEFAULT false,
 	preview_urls_disabled boolean NOT NULL DEFAULT false,
 	active_build_count  integer NOT NULL DEFAULT 0 CHECK (active_build_count >= 0),
 	updated_at          timestamptz NOT NULL DEFAULT now()
@@ -793,6 +794,7 @@ CREATE TABLE IF NOT EXISTS worker_runtime_bindings (
  public boolean NOT NULL,
  script_name text NOT NULL DEFAULT '',
  fixed_version_id text NOT NULL DEFAULT '',
+ site_bar_disabled boolean NOT NULL DEFAULT false,
  expires_at timestamptz,
  PRIMARY KEY(host,route_key)
 );

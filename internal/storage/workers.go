@@ -111,9 +111,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			}
 			if !existed {
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_workers
-					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
-					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled)
+					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
+					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled)
 				if err != nil {
 					return err
 				}
@@ -152,8 +152,8 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				return err
 			}
 			tag, err := tx.Exec(ctx, `UPDATE krun_workers
-				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, domains=$7, updated_at=now()
-				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, domainsJSON)
+				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, domains=$7, site_bar_disabled=$8, updated_at=now()
+				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, domainsJSON, svc.SiteBarDisabled)
 			if err != nil {
 				return err
 			}

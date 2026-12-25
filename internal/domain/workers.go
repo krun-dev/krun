@@ -111,6 +111,7 @@ type WorkerEnvironment struct {
 
 type Worker struct {
 	AddressName         string                  `json:"address_name,omitempty"`
+	SiteBarDisabled     bool                    `json:"-"`
 	WorkersDevDisabled  bool                    `json:"-"`
 	PreviewURLsDisabled bool                    `json:"-"`
 	PreviewBase         *WorkerEnvironment      `json:"previews_base,omitempty"`

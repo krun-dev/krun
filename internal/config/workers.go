@@ -81,6 +81,8 @@ type WorkersConfig struct {
 	SecretsKeys                  map[string]string           `json:"secrets_keys"`
 	SecretsActiveKey             string                      `json:"secrets_active_key"`
 	ArtifactStorage              WorkerArtifactStorageConfig `json:"artifact_storage"`
+	SiteBarAutoHideSeconds       int                         `json:"site_bar_auto_hide_seconds,omitempty"`
+	SiteBarGuideURL              string                      `json:"site_bar_guide_url,omitempty"`
 	GradualAssetRetentionSeconds int                         `json:"gradual_asset_retention_seconds,omitempty"`
 	PreviewLimit                 int                         `json:"preview_limit"`
 	// Limits configures static-asset and local-upload size caps; omitted fields

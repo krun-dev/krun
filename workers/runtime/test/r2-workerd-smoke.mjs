@@ -681,6 +681,7 @@ const port = await freePort();
 const moduleNames = [
   "entry.js",
   "assets.js",
+  "site-bar.js",
   "service.js",
   "cache.js",
   ...["binding", "metadata", "xml", "signature", "signer"].map((name) => "storage/" + name + ".js"),

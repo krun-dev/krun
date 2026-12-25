@@ -25,6 +25,7 @@ runtime_files=(
   workers/runtime/Dockerfile
   workers/runtime/entry.js
   workers/runtime/assets.js
+  workers/runtime/site-bar.js
   workers/runtime/cache.js
   workers/runtime/package.json
   workers/runtime/package-lock.json

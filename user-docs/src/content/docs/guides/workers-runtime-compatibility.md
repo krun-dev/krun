@@ -43,6 +43,7 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 # krun Worker 编码指南
 
 为 krun 编写模块格式的 JavaScript / TypeScript Worker。
+开发网页时先读 [Agent 开发流程]({{KRUN_ORIGIN}}/docs/guides/agent/start.md.txt)，再按任务选择下面的兼容性资料。
 使用 export default { async fetch(request, env) { … } } 接收 HTTP 请求并返回 Response，优先使用标准 Web API。
 
 ## 必读
