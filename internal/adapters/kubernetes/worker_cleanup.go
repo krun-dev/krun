@@ -16,6 +16,17 @@ var cleanupLabelValue = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[
 // serving resources or routes. It returns the number observed, so callers wait
 // for Kubernetes garbage collection and retry until a subsequent scan is empty.
 func (k *Client) CleanupBuildResources(ctx context.Context, org, worker string, legacyJobs []string) (int, error) {
+	count, err := k.CleanupLabeledBuildResources(ctx, org, worker)
+	if err != nil {
+		return count, err
+	}
+	legacyCount, err := k.CleanupLegacyBuildResources(ctx, org, worker, legacyJobs)
+	return count + legacyCount, err
+}
+
+// CleanupLabeledBuildResources scans Jobs, Pods, and Secrets once per cleanup
+// task using Worker ownership labels.
+func (k *Client) CleanupLabeledBuildResources(ctx context.Context, org, worker string) (int, error) {
 	if !cleanupLabelValue.MatchString(org) || !cleanupLabelValue.MatchString(worker) {
 		return 0, fmt.Errorf("invalid Worker ownership labels")
 	}
@@ -48,8 +59,16 @@ func (k *Client) CleanupBuildResources(ctx context.Context, org, worker string, 
 			continuation = list.Continue
 		}
 	}
-	// Older builder objects predate ownership labels. Their recorded Job name is
-	// read from existing build metadata; do not persist a per-resource inventory.
+	return count, nil
+}
+
+// CleanupLegacyBuildResources removes older builder Jobs and Secrets that
+// predate ownership labels by checking each recorded Job name directly.
+func (k *Client) CleanupLegacyBuildResources(ctx context.Context, org, worker string, legacyJobs []string) (int, error) {
+	if !cleanupLabelValue.MatchString(org) || !cleanupLabelValue.MatchString(worker) {
+		return 0, fmt.Errorf("invalid Worker ownership labels")
+	}
+	count := 0
 	for _, name := range legacyJobs {
 		for _, base := range []string{k.Jobs(), k.Core("secrets")} {
 			var object metav1.PartialObjectMetadata

@@ -15,16 +15,18 @@ func (w *Controller) CollectDeletedWorkerResources(ctx context.Context) error {
 	}
 	var failures []error
 	for _, task := range tasks {
-		count := 0
+		count, cleanupErr := w.Kube.CleanupLabeledBuildResources(ctx, task.Organization, task.Worker)
 		after := ""
-		var cleanupErr error
-		for {
+		for cleanupErr == nil {
 			jobs, e := w.Service.Store.WorkerCleanupLegacyJobs(ctx, task.Worker, after, 100)
 			if e != nil {
 				cleanupErr = e
 				break
 			}
-			n, e := w.Kube.CleanupBuildResources(ctx, task.Organization, task.Worker, jobs)
+			if len(jobs) == 0 {
+				break
+			}
+			n, e := w.Kube.CleanupLegacyBuildResources(ctx, task.Organization, task.Worker, jobs)
 			count += n
 			if e != nil {
 				cleanupErr = e

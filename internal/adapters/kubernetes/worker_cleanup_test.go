@@ -96,3 +96,22 @@ func TestCleanupFindsLegacySecretWithoutJob(t *testing.T) {
 		t.Fatalf("repeat count=%d error=%v", count, err)
 	}
 }
+
+func TestCleanupLegacyBuildResourcesSkipsLabelList(t *testing.T) {
+	listCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" && strings.Contains(r.URL.RawQuery, "labelSelector=") {
+			listCalls++
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client := &Client{Base: server.URL, Namespace: "test", Client: server.Client()}
+	count, err := client.CleanupLegacyBuildResources(context.Background(), "org-a", "worker-a", []string{"job-1", "job-2"})
+	if err != nil || count != 0 {
+		t.Fatalf("count=%d err=%v", count, err)
+	}
+	if listCalls != 0 {
+		t.Fatalf("expected 0 label list calls during legacy batch cleanup, got %d", listCalls)
+	}
+}
