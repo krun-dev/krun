@@ -27,6 +27,7 @@ suite() {
   echo "Running $file"
   if ! node "$lab/$file" >"$log" 2>&1; then
     echo "Failed $file. See private $log in the test checkout." >&2
+    grep -E '^E2E HTTP failure (runtime|gateway) [1-5][0-9]{2}$' "$log" | head -5 >&2 || true
     grep -Eo '[a-zA-Z0-9.-]+\.mjs:[0-9]+:[0-9]+' "$log" | head -5 >&2 || true
     return 1
   fi

@@ -934,6 +934,11 @@ async function discoverReplicaHosts(gateway) {
 async function gatewayVersion(gateway, headers = {}, url = "/version") {
   const host = gateway.replicaHosts[gateway.nextReplica++ % gateway.replicaHosts.length];
   const response = await gatewayRequest({ ...gateway, host }, url, headers);
+  if (response.status !== 200) {
+    // Never copy a Worker response, a host or request headers into the CI trace.
+    const kind = response.headers["x-krun-pod"] ? "runtime" : "gateway";
+    console.error("E2E HTTP failure", kind, response.status);
+  }
   assert.equal(response.status, 200, response.body);
   const value = JSON.parse(response.body);
   assert.equal(response.headers["x-krun-version"], value.version);
@@ -955,8 +960,11 @@ async function sampleGradualTraffic(expectedMinimum, expectedMaximum) {
   const [stable, candidate] = gradualVersions;
   let candidateCount = 0;
   const pods = new Set();
-  for (let offset = 0; offset < 10000; offset += 32) {
-    const batchSize = Math.min(32, 10000 - offset);
+  // Measure routing distribution, not peak throughput on a shared runner.
+  // Keep all 10,000 observations and fail on the first non-200, without retries.
+  const batchLimit = 4;
+  for (let offset = 0; offset < 10000; offset += batchLimit) {
+    const batchSize = Math.min(batchLimit, 10000 - offset);
     const batch = await Promise.all(
       Array.from({ length: batchSize }, () => gatewayVersion(gradualGateway)),
     );
