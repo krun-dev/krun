@@ -37,7 +37,7 @@ function fixtureFiles(root,relative=''){
 
 async function runBuilder(builderRoot,inputPath,work,phase){
  return new Promise(resolve=>{
-  const child=spawn(process.execPath,[path.join(builderRoot,'build-worker.mjs')],{cwd:builderRoot,env:{...process.env,KRUN_BUILD_INPUT:inputPath,KRUN_BUILD_WORK:work,KRUN_BUILD_PHASE:phase,KRUN_WRANGLER_BIN:path.join(builderRoot,'node_modules','.bin','wrangler'),KRUN_NPM_REGISTRY:'https://registry.npmjs.org/'},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[path.join(builderRoot,'build-worker.mjs')],{cwd:builderRoot,env:{...process.env,KRUN_BUILD_INPUT:inputPath,KRUN_BUILD_WORK:work,KRUN_BUILD_PHASE:phase,KRUN_WRANGLER_BIN:path.join(builderRoot,'node_modules','.bin','wrangler'),KRUN_NPM_REGISTRY:process.env.KRUN_CI_NPM_REGISTRY||'https://registry.npmjs.org/'},stdio:['ignore','pipe','pipe']});
   let output='';child.stdout.on('data',data=>{output+=data;});child.stderr.on('data',data=>{output+=data;});child.once('close',code=>resolve({code,output}));
  });
 }
