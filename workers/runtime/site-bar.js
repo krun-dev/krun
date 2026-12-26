@@ -411,12 +411,13 @@ function snippet(env, policy) {
 }
 
 // Stream HTML through workerd's native HTMLRewriter without buffering the full
-// document in V8 memory. Supports static assets and dynamic Workers up to 25 MiB.
+// document in V8 memory. Supports static assets and dynamic Workers with a
+// known Content-Length up to 25 MiB; unknown-length streams are passed through
+// unchanged so oversized responses are never modified.
 export function siteBarResponse(env, response, size, policy = {}) {
   try {
     const h = response.headers;
-    const validSize =
-      size === null || (Number.isSafeInteger(size) && size > 0 && size <= maxBytes);
+    const validSize = Number.isSafeInteger(size) && size > 0 && size <= maxBytes;
     if (
       typeof HTMLRewriter !== "function" ||
       response.status !== 200 ||

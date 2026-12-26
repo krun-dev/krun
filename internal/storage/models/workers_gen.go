@@ -82,6 +82,7 @@ type Environment struct {
 	ConfigRevision               int             `bun:"config_revision"`
 	Variables                    json.RawMessage `bun:"variables,type:jsonb"`
 	DeploymentRevision           int             `bun:"deployment_revision"`
+	MinHistoryRevision           int             `bun:"min_history_revision"`
 	VersionID                    string          `bun:"version_id"`
 	ConfirmedVersionID           string          `bun:"confirmed_version_id"`
 	UpdatedAt                    time.Time       `bun:"updated_at"`
@@ -240,6 +241,7 @@ type Version struct {
 	ConfigRevision     int             `bun:"config_revision"`
 	Variables          json.RawMessage `bun:"variables,type:jsonb"`
 	SecretDigest       string          `bun:"secret_digest"`
+	UseRevision        int64           `bun:"use_revision"`
 	CreatedAt          time.Time       `bun:"created_at"`
 }
 

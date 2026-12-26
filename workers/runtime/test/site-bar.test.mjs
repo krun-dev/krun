@@ -85,7 +85,7 @@ test("never read protected or over-limit (>25 MiB) responses", async () => {
     assert.equal(siteBarResponse({}, res, html.length, { disabled: false }), res);
     assert.equal(await res.text(), html);
   }
-  for (const size of [undefined, 0, 25 * 1024 * 1024 + 1]) {
+  for (const size of [null, undefined, 0, 25 * 1024 * 1024 + 1]) {
     const res = new Response(html, { headers: { "content-type": "text/html" } });
     assert.equal(siteBarResponse({}, res, size, { disabled: false }), res);
     assert.equal(await res.text(), html);

@@ -179,7 +179,11 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 		entry := WorkerOverviewEnvironment{Environment: env, History: []domain.WorkerHistory{}}
 		versionVisible[name] = versions
 		if versions {
-			entry.History = append(entry.History, st.Workers.Histories[t.ID+"/"+name]...)
+			for _, h := range st.Workers.Histories[t.ID+"/"+name] {
+				if h.Revision > env.MinHistoryRevision {
+					entry.History = append(entry.History, h)
+				}
+			}
 			if version, ok := st.Workers.Versions[env.Version]; ok {
 				value := PublicWorkerVersion(version)
 				entry.CurrentVersion = &value

@@ -15,7 +15,7 @@ func boundedRetentionDelete(query string) string {
 	if len(parts) != 2 || strings.Contains(parts[0], " ") {
 		return query
 	}
-	return "DELETE FROM " + parts[0] + " WHERE ctid IN (SELECT ctid FROM " + parts[0] + " WHERE " + parts[1] + " LIMIT 1000)"
+	return "DELETE FROM " + parts[0] + " WHERE ctid IN (SELECT ctid FROM " + parts[0] + " WHERE " + parts[1] + " LIMIT 1000) AND (" + parts[1] + ")"
 }
 
 func (s *Store) retainWorkerScopes(ctx context.Context) error {
@@ -63,10 +63,16 @@ func (s *Store) retainWorkerScopes(ctx context.Context) error {
 			return e
 		}
 		if !live {
+			if _, e = s.pool.Exec(ctx, `UPDATE krun_worker_address_claims SET expires_at=now()+interval '31 days'
+				WHERE owner_kind='preview' AND left(owner_id,length($1)+1)=$1||'/' AND expires_at IS NULL`, v.id); e != nil {
+				return e
+			}
 			queries := []string{
 				`DELETE FROM krun_worker_configurations WHERE ctid IN(SELECT ctid FROM krun_worker_configurations WHERE worker_id=$1 LIMIT 1000)`,
 				`WITH victims AS MATERIALIZED(SELECT build_id FROM krun_worker_builds WHERE worker_id=$1 AND NOT EXISTS (SELECT 1 FROM krun_worker_cleanup c WHERE c.worker_id=$1) LIMIT 1000), private AS(DELETE FROM krun_worker_build_private WHERE build_id IN(SELECT build_id FROM victims)) DELETE FROM krun_worker_builds WHERE build_id IN(SELECT build_id FROM victims)`,
 				`DELETE FROM krun_worker_versions WHERE ctid IN(SELECT ctid FROM krun_worker_versions WHERE worker_id=$1 LIMIT 1000)`,
+				`WITH removed AS (DELETE FROM krun_access_policies WHERE ctid IN(SELECT ctid FROM krun_access_policies WHERE worker_id=$1 LIMIT 1000) RETURNING env_name) SELECT krun_runtime_touch('access_policy',$1||'/'||env_name,true) FROM removed`,
+				`DELETE FROM krun_access_service_tokens WHERE ctid IN(SELECT ctid FROM krun_access_service_tokens WHERE worker_id=$1 LIMIT 1000)`,
 			}
 			for _, query := range queries {
 				tag, e = s.pool.Exec(ctx, query, v.id)

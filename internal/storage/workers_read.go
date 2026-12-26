@@ -34,7 +34,7 @@ func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchRea
 	add("krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`, readWorkerBuckets)
 	add("krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, site_bar_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`, readWorkers)
 	add("krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`, readWorkerPlacements)
-	add("krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`, readWorkerEnvironments)
+	add("krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`, readWorkerEnvironments)
 	add("krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`, readWorkerSecretVersions)
 	add("krun_worker_builds", `SELECT `+workerBuildColumns+` FROM krun_worker_builds`, readWorkerBuilds)
 	add("krun_worker_artifacts", `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts`, readWorkerArtifacts)
@@ -116,7 +116,7 @@ func readWorkerEnvironments(results pgx.BatchResults, st *domain.State) error {
 		var worker, name string
 		var env domain.WorkerEnvironment
 		var variables, secretBindings, r2Bindings []byte
-		if err = rows.Scan(&worker, &name, &env.Enabled, &env.ConfigRevision, &variables, &env.Revision, &env.Version, &env.Confirmed, &env.VersionMetadata, &env.AssetsBinding, &env.HyperdriveBindings, &secretBindings, &r2Bindings, &env.Candidate, &env.CandidateWeight, &env.ServiceBindings, &env.AssetRetentionSeconds); err != nil {
+		if err = rows.Scan(&worker, &name, &env.Enabled, &env.ConfigRevision, &variables, &env.Revision, &env.MinHistoryRevision, &env.Version, &env.Confirmed, &env.VersionMetadata, &env.AssetsBinding, &env.HyperdriveBindings, &secretBindings, &r2Bindings, &env.Candidate, &env.CandidateWeight, &env.ServiceBindings, &env.AssetRetentionSeconds); err != nil {
 			return err
 		}
 		env.Name = name

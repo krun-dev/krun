@@ -84,7 +84,7 @@ node examples/site-bar/preview.mjs
 
 ## 为什么某些页面没有显示
 
-- 仅处理浏览器顶层 GET 导航，要求状态为 200、UTF-8 HTML 且不超过 25 MiB，包含完整的 `</body>` 结束标签（全程走 `workerd` 原生流式 `HTMLRewriter`，零整页缓冲，支持大体积单文件原型、静态资产及未声明 `Content-Length` 的动态 Worker / SSR 响应）。浏览器未发送所需导航请求头时也会跳过。
+- 仅处理浏览器顶层 GET 导航，要求状态为 200、UTF-8 HTML、已知 `Content-Length` 且不超过 25 MiB，包含完整的 `</body>` 结束标签（全程走 `workerd` 原生流式 `HTMLRewriter`，零整页缓冲，支持大体积单文件原型与静态资产；未声明 `Content-Length` 的未知长度流式响应会原样透传，避免超限内容被改写）。浏览器未发送所需导航请求头时也会跳过。
 - API 请求、iframe、下载、范围请求、压缩内容、显式 `transfer-encoding` 流、限制内联脚本的 CSP（`script-src-elem`/`script-src`/`default-src` 不允许 `'unsafe-inline'` 或含 nonce/hash）、`no-transform`、`immutable` 或带完整性签名的页面会跳过。仅含 `frame-ancestors` 等无关指令的 CSP 不会被误杀。检测到旧版 KRUN 顶栏时也会跳过。
 - 自动注入模式下，全屏状态或右下、左下、底部居中三处同时存在交互元素/角落浮窗时会自动退让跳过（忽略 `pointer-events: none` 与全屏 `fixed` 背景层）。强制刷新前，请先检查站点开关、Cookie 和浏览器缓存。不要为了显示品牌标识而降低安全策略。
 

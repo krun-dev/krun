@@ -49,6 +49,7 @@ type Controller struct {
 	routingReady   map[string]bool
 	routingChecked time.Time
 	objectGCAfter  map[string]string
+	objectGCRetry  map[string][]string
 	// Local build executor state for builder_mode: local.
 	localMu      sync.Mutex
 	localBuilds  map[string]*WorkerLocalBuild

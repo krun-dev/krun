@@ -375,6 +375,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_environments (
 	config_revision      integer NOT NULL DEFAULT 1,
 	variables            jsonb NOT NULL DEFAULT '{}'::jsonb,
 	deployment_revision     integer NOT NULL DEFAULT 0,
+	min_history_revision    integer NOT NULL DEFAULT 0,
 	version_id           text NOT NULL DEFAULT '',
 	confirmed_version_id text NOT NULL DEFAULT '',
 	updated_at           timestamptz NOT NULL DEFAULT now(),
@@ -540,6 +541,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_versions (
 	config_revision integer NOT NULL DEFAULT 0,
 	variables       jsonb NOT NULL DEFAULT '{}'::jsonb,
 	secret_digest   text NOT NULL DEFAULT '',
+	use_revision    bigint NOT NULL DEFAULT 0,
 	created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_worker_versions_url_prefix ON krun_worker_versions(worker_id, left(version_id, 8)) WHERE version_url;
@@ -678,9 +680,14 @@ CREATE INDEX IF NOT EXISTS krun_worker_versions_age ON krun_worker_versions(crea
 CREATE INDEX IF NOT EXISTS krun_worker_operations_age ON krun_worker_operations(created_at);
 CREATE INDEX IF NOT EXISTS krun_worker_builds_age ON krun_worker_builds(created_at);
 CREATE INDEX IF NOT EXISTS krun_worker_environments_version ON krun_worker_environments(version_id);
+CREATE INDEX IF NOT EXISTS krun_worker_environments_candidate_version ON krun_worker_environments(candidate_version_id) WHERE candidate_version_id<>'';
 CREATE INDEX IF NOT EXISTS krun_worker_environments_confirmed ON krun_worker_environments(confirmed_version_id);
+CREATE INDEX IF NOT EXISTS krun_worker_deployments_version ON krun_worker_deployments(version_id);
+CREATE INDEX IF NOT EXISTS krun_worker_deployments_candidate_version ON krun_worker_deployments(candidate_version_id) WHERE candidate_version_id<>'';
 CREATE INDEX IF NOT EXISTS krun_worker_history_version ON krun_worker_history(version_id);
 CREATE INDEX IF NOT EXISTS krun_worker_operations_version ON krun_worker_operations(version_id);
+CREATE INDEX IF NOT EXISTS krun_worker_operations_candidate_version ON krun_worker_operations(candidate_version_id) WHERE candidate_version_id<>'';
+CREATE INDEX IF NOT EXISTS krun_worker_retained_assets_version ON krun_worker_retained_assets(version_id);
 CREATE INDEX IF NOT EXISTS krun_worker_builds_artifact ON krun_worker_builds(artifact_id);
 CREATE OR REPLACE FUNCTION krun_mark_resource_retention() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -144,7 +144,7 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		}
 		historical := false
 		for _, h := range st.Workers.Histories[t.ID+"/"+env] {
-			if h.Version == d.ID {
+			if h.Revision > current.MinHistoryRevision && h.Version == d.ID {
 				historical = true
 			}
 		}

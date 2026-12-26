@@ -102,11 +102,12 @@ type WorkerEnvironment struct {
 	Variables      WorkerVariables   `json:"variables"`
 	// SecretNames is safe metadata for the console. SecretVersions is the
 	// internal immutable binding map and is deliberately absent from JSON.
-	SecretNames    []string          `json:"secret_names"`
-	SecretVersions map[string]string `json:"-"`
-	Revision       int               `json:"deployment_revision"`
-	Version        string            `json:"version_id,omitempty"`
-	Confirmed      string            `json:"confirmed_version_id,omitempty"`
+	SecretNames        []string          `json:"secret_names"`
+	SecretVersions     map[string]string `json:"-"`
+	Revision           int               `json:"deployment_revision"`
+	MinHistoryRevision int               `json:"-"`
+	Version            string            `json:"version_id,omitempty"`
+	Confirmed          string            `json:"confirmed_version_id,omitempty"`
 }
 
 type Worker struct {
