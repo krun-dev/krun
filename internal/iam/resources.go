@@ -1,7 +1,6 @@
 package iam
 
 import (
-	"strings"
 	"time"
 
 	"github.com/krun-dev/krun/internal/authorization"
@@ -46,11 +45,6 @@ func (s Service) CreateResource(st *domain.State, t authorization.Target, kind s
 func (s Service) CreateWorkerScript(st *domain.State, t authorization.Target, name string) (domain.Resource, error) {
 	if !resourcename.WorkerValid(name) {
 		return domain.Resource{}, domain.Invalid("LOCATOR_INVALID", "Worker name must be a lowercase DNS label")
-	}
-	// Native routes accept internal IDs as well. Keep that namespace
-	// disjoint from user-supplied script names.
-	if strings.HasPrefix(name, "worker_") && len(name) == len("worker_")+16 {
-		return domain.Resource{}, domain.Invalid("LOCATOR_INVALID", "Choose a different Worker locator")
 	}
 	return s.createResource(st, t, "worker", name, name)
 }

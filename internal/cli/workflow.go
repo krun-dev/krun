@@ -330,13 +330,6 @@ func stateDetail(detail string) string {
 	return ": " + strings.TrimSpace(detail)
 }
 
-func operand(args []string) (string, []string) {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		return args[0], args[1:]
-	}
-	return "", args
-}
-
 func requireOperand(value, name string) error {
 	if value == "" {
 		return fmt.Errorf("%s is required before the options", name)
