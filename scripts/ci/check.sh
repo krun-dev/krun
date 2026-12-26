@@ -8,6 +8,11 @@ if [[ -n "${KRUN_CI_NPM_REGISTRY:-}" ]]; then
   export npm_config_registry="$KRUN_CI_NPM_REGISTRY" npm_config_replace_registry_host=always
 fi
 
+go_static() {
+  go vet ./...
+  go build ./cmd/krun ./cmd/krun-server
+}
+
 case "${1:?check name required}" in
   migrations)
     base=${2:?missing migration base}
@@ -36,7 +41,10 @@ case "${1:?check name required}" in
     npm test --prefix examples/workers-fullstack
     npm run build --prefix examples/workers-fullstack
     ;;
-  go)
+  go-static)
+    go_static
+    ;;
+  go|go-race)
     : "${KRUN_TEST_POSTGRES_URL:?isolated PostgreSQL required}"
     # The serving/validator and protocol tests can skip if the tools are missing.
     workers/runtime/node_modules/.bin/workerd --version
@@ -46,9 +54,8 @@ case "${1:?check name required}" in
     test -x "$KRUN_TEST_WRANGLER"
     test -f "$KRUN_TEST_WRANGLER_JS"
     go version
-    go vet ./...
+    if [[ "$1" == go ]]; then go_static; fi
     make test-go
-    go build ./cmd/krun ./cmd/krun-server
     ;;
   access)
     : "${KRUN_TEST_POSTGRES_URL:?isolated PostgreSQL required}"
