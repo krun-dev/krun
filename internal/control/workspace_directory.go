@@ -10,13 +10,13 @@ import (
 )
 
 func (s *Server) workspaceDirectoryRoutes(m *recordingMux, workspace string) {
-	m.useScope(scopeNone)
-	m.HandleFunc("PUT /api/v1/system/directory-mappings", s.protected(true, s.bindDirectoryEntity))
-	m.HandleFunc("GET /api/v1/system/directory-mappings", s.protected(true, s.listDirectoryMappings))
-	m.HandleFunc("POST /api/v1/system/directory-mappings/batch", s.protected(true, s.bindDirectoryBatch))
+	none := m.scoped(scopeNone)
+	none.HandleFunc("PUT /api/v1/system/directory-mappings", s.protected(true, s.bindDirectoryEntity))
+	none.HandleFunc("GET /api/v1/system/directory-mappings", s.protected(true, s.listDirectoryMappings))
+	none.HandleFunc("POST /api/v1/system/directory-mappings/batch", s.protected(true, s.bindDirectoryBatch))
 	for _, base := range []string{"/api/v1/orgs/{org}", workspace} {
-		m.HandleFunc("PUT "+base+"/access-blocks/{user}", s.protected(true, s.setAccessBlock))
-		m.HandleFunc("DELETE "+base+"/access-blocks/{user}", s.protected(true, s.setAccessBlock))
+		none.HandleFunc("PUT "+base+"/access-blocks/{user}", s.protected(true, s.setAccessBlock))
+		none.HandleFunc("DELETE "+base+"/access-blocks/{user}", s.protected(true, s.setAccessBlock))
 	}
 }
 

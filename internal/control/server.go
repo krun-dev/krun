@@ -189,8 +189,9 @@ func (s *Server) initCloudflare() {
 
 func (s *Server) routes() {
 	m := newRecordingMux()
-	s.mux = m.ServeMux
-	m.useScope(scopeNone)
+	s.mux = m.mux
+	none := m.scoped(scopeNone)
+	actor := m.scoped(scopeActor)
 	liveHandler := func(w http.ResponseWriter, _ *http.Request) {
 		s.json(w, 200, map[string]string{"status": "ok"})
 	}
@@ -205,24 +206,22 @@ func (s *Server) routes() {
 		}
 		s.json(w, 200, map[string]string{"status": "ok"})
 	}
-	m.HandleFunc("GET /api/healthz", readyHandler)
-	m.HandleFunc("GET /api/livez", liveHandler)
-	m.HandleFunc("GET /api/readyz", readyHandler)
-	m.HandleFunc("GET /api/auth/providers", s.providersHandler)
-	m.HandleFunc("POST /api/auth/csrf", s.csrfHandler)
-	m.HandleFunc("POST /api/auth/{provider}/login", s.loginHandler)
-	m.HandleFunc("POST /api/auth/{provider}/email/code", s.emailCodeHandler)
-	m.HandleFunc("POST /api/auth/{provider}/email/verify", s.emailVerifyHandler)
-	m.HandleFunc("GET /api/auth/{provider}/callback", s.callbackHandler)
-	m.useScope(scopeActor)
-	m.HandleFunc("GET /api/auth/me", s.protected(false, s.me))
-	m.HandleFunc("POST /api/auth/logout", s.protected(true, s.logout))
+	none.HandleFunc("GET /api/healthz", readyHandler)
+	none.HandleFunc("GET /api/livez", liveHandler)
+	none.HandleFunc("GET /api/readyz", readyHandler)
+	none.HandleFunc("GET /api/auth/providers", s.providersHandler)
+	none.HandleFunc("POST /api/auth/csrf", s.csrfHandler)
+	none.HandleFunc("POST /api/auth/{provider}/login", s.loginHandler)
+	none.HandleFunc("POST /api/auth/{provider}/email/code", s.emailCodeHandler)
+	none.HandleFunc("POST /api/auth/{provider}/email/verify", s.emailVerifyHandler)
+	none.HandleFunc("GET /api/auth/{provider}/callback", s.callbackHandler)
+	actor.HandleFunc("GET /api/auth/me", s.protected(false, s.me))
+	actor.HandleFunc("POST /api/auth/logout", s.protected(true, s.logout))
 	s.oauthRoutes(m)
 	s.apiRoutes(m)
 	s.workersRoutes(m)
 	s.cloudflareRoutes(m)
-	m.useScope(scopeNone)
-	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
+	none.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
 	s.routeScopes = m.scopes
 	s.internalMux = http.NewServeMux()
 	s.internalMux.HandleFunc("GET /healthz", readyHandler)
@@ -253,11 +252,11 @@ func (s *Server) routes() {
 	s.internalMux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, notFound()) })
 	if s.Config.MergedDeployment {
 		proxy := s.mergedRuntimeProxy()
-		m.Handle("/api/internal/workers", proxy)
-		m.Handle("/api/internal/workers/", proxy)
+		none.Handle("/api/internal/workers", proxy)
+		none.Handle("/api/internal/workers/", proxy)
 	}
 	if s.Config.StaticDir == "" {
-		m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
+		none.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.writeError(w, r, s.notFoundForRequest(r)) })
 		return
 	}
 	staticRoot := s.Config.StaticDir
@@ -282,7 +281,7 @@ func (s *Server) routes() {
 	}
 	publicOrigin, _ := url.Parse(s.Config.PublicURL)
 	redirect := s.consoleDomainRedirect(publicOrigin)
-	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	none.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if isMistypedCloudflarePath(r.URL.Path) {
 			s.writeError(w, r, s.notFoundForRequest(r))
 			return

@@ -9,17 +9,17 @@ import (
 )
 
 func (s *Server) scopedKeyRoutes(m *recordingMux, workspace string) {
-	m.useScope(scopeNone)
+	none := m.scoped(scopeNone)
 	base := workspace + "/api-keys"
-	m.HandleFunc("GET "+base, s.protected(true, s.workspaceKeyList))
-	m.HandleFunc("POST "+base, s.protected(true, s.workspaceKeyCreate))
+	none.HandleFunc("GET "+base, s.protected(true, s.workspaceKeyList))
+	none.HandleFunc("POST "+base, s.protected(true, s.workspaceKeyCreate))
 	for _, route := range []string{base, "/api/v1/me/api-keys"} {
-		m.HandleFunc("GET "+route+"/{key}", s.protected(true, s.scopedKeyDetail))
-		m.HandleFunc("PATCH "+route+"/{key}", s.protected(true, s.scopedKeyUpdate))
-		m.HandleFunc("POST "+route+"/{key}/rotations", s.protected(true, s.scopedKeyRotate))
+		none.HandleFunc("GET "+route+"/{key}", s.protected(true, s.scopedKeyDetail))
+		none.HandleFunc("PATCH "+route+"/{key}", s.protected(true, s.scopedKeyUpdate))
+		none.HandleFunc("POST "+route+"/{key}/rotations", s.protected(true, s.scopedKeyRotate))
 	}
-	m.HandleFunc("POST "+base+"/{key}/policy-replacements", s.protected(true, s.scopedKeyReplace))
-	m.HandleFunc("DELETE "+base+"/{key}", s.protected(true, s.workspaceKeyRevoke))
+	none.HandleFunc("POST "+base+"/{key}/policy-replacements", s.protected(true, s.scopedKeyReplace))
+	none.HandleFunc("DELETE "+base+"/{key}", s.protected(true, s.workspaceKeyRevoke))
 }
 
 func (s *Server) workspaceKeyList(st *State, p Principal, r *http.Request) (any, int, error) {
