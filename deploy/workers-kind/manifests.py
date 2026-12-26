@@ -258,8 +258,11 @@ if dev_config:
 else:
  items.append(resource('ConfigMap','control-config',data={'control.yaml':config}))
 backend_image = f'krun-workers-backend:{tag}'
+# Keep both ends of the fixture's TCP bridge alive while the terminating
+# endpoint is removed from Service routing on each node.
+drain={'preStop': {'sleep': {'seconds': 5}}}
 deployment('backend', [
- {'name': 'backend', 'image': backend_image, 'imagePullPolicy': 'Never',
+ {'name': 'backend', 'lifecycle': drain, 'image': backend_image, 'imagePullPolicy': 'Never',
   'env': [env(n) for n in ['KRUN_DATABASE_URL', 'KRUN_S3_ACCESS', 'KRUN_S3_SECRET',
                           'KRUN_RUNTIME_TOKEN', 'KRUN_MANAGEMENT_TOKEN', 'KRUN_ISOLATED_RUNTIME_TOKEN',
                           'KRUN_ISOLATED_MANAGEMENT_TOKEN', 'KRUN_WORKERS_SECRETS_KEY']],
@@ -271,7 +274,7 @@ deployment('backend', [
                      'periodSeconds': 5}},
  # The control plane is reached through kubectl port-forward. Only the
  # authenticated Runtime API is forwarded onto the Pod network.
- {'name': 'runtime-api-forwarder', 'image': backend_image, 'imagePullPolicy': 'Never',
+ {'name': 'runtime-api-forwarder', 'lifecycle': drain, 'image': backend_image, 'imagePullPolicy': 'Never',
   'command': ['socat', 'TCP4-LISTEN:9001,reuseaddr,fork', 'TCP4:127.0.0.1:9002'],
   'securityContext': secure(),
   'resources': limits('64Mi', '16Mi'),
@@ -512,6 +515,7 @@ if dev_config:
  backend=next(item for item in items if item['kind']=='Deployment' and item['metadata']['name']=='backend')['spec']['template']['spec']
  migration_container=dict(backend['containers'][0])
  del migration_container['readinessProbe']
+ del migration_container['lifecycle']
  migration_container['command']=['/app/krun-server','migrate','--config','/config/control.yaml']
  migration=resource('Job','database-migration',apiVersion='batch/v1',spec={
   'backoffLimit':0,'ttlSecondsAfterFinished':600,
