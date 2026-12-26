@@ -100,6 +100,7 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 		old, existed := bw.Workers[id]
 		repositoryChanged := !existed || old.RepositoryRevision != svc.RepositoryRevision || !reflect.DeepEqual(old.Repository, svc.Repository)
 		domainsChanged := existed && old.DomainsRevision != svc.DomainsRevision
+		siteBarChanged := existed && old.SiteBarRevision != svc.SiteBarRevision
 		profileChanged := existed && old.NetworkProfile != svc.NetworkProfile
 		previewSetChanged := !existed && PreviewCount(svc.Environments) > 0 || existed && !samePreviewSet(old.Environments, svc.Environments)
 		if repositoryChanged {
@@ -121,9 +122,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			}
 			if !existed {
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_workers
-					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
-					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled)
+					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
+					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.SiteBarRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled)
 				if err != nil {
 					return err
 				}
@@ -131,7 +132,7 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				// requests (for example, the first two builds). That insert is
 				// idempotent. A repository mutation, however, promises CAS semantics
 				// for expected_revision=0 and only one writer may win.
-				if tag.RowsAffected() == 0 && (svc.RepositoryRevision != 0 || svc.Repository != nil || svc.DomainsRevision != 0 || svc.PreviewRevision != 0) {
+				if tag.RowsAffected() == 0 && (svc.RepositoryRevision != 0 || svc.Repository != nil || svc.DomainsRevision != 0 || svc.SiteBarRevision != 0 || svc.PreviewRevision != 0) {
 					return domain.Conflict("REVISION_CONFLICT", "Repository configuration changed")
 				}
 			} else {
@@ -162,13 +163,27 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				return err
 			}
 			tag, err := tx.Exec(ctx, `UPDATE krun_workers
-				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, domains=$7, site_bar_disabled=$8, updated_at=now()
-				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, domainsJSON, svc.SiteBarDisabled)
+				SET domains_revision=$2, network_profile=$4, workers_dev_disabled=$5, preview_urls_disabled=$6, domains=$7, updated_at=now()
+				WHERE worker_id=$1 AND domains_revision=$3`, id, svc.DomainsRevision, old.DomainsRevision, svc.NetworkProfile, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, domainsJSON)
 			if err != nil {
 				return err
 			}
 			if tag.RowsAffected() != 1 {
 				return domain.Conflict("REVISION_CONFLICT", "Domain configuration changed")
+			}
+		}
+		if siteBarChanged {
+			if svc.SiteBarRevision != old.SiteBarRevision+1 {
+				return domain.Conflict("REVISION_CONFLICT", "Site bar configuration changed")
+			}
+			tag, err := tx.Exec(ctx, `UPDATE krun_workers
+				SET site_bar_revision=$2, site_bar_disabled=$4, updated_at=now()
+				WHERE worker_id=$1 AND site_bar_revision=$3`, id, svc.SiteBarRevision, old.SiteBarRevision, svc.SiteBarDisabled)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return domain.Conflict("REVISION_CONFLICT", "Site bar configuration changed")
 			}
 		}
 		if profileChanged && !domainsChanged {

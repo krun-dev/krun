@@ -29,7 +29,7 @@ func (s *Service) siteBarView(st *domain.State, p authorization.Principal, t aut
 		current.AutoHideSeconds = s.Config.Workers.SiteBarAutoHideSeconds
 	}
 	return SiteBarView{GloballyDisabled: current.Disabled, Enabled: !ws.SiteBarDisabled, AutoHideSeconds: current.AutoHideSeconds, GuideURL: current.GuideURL,
-		Revision: ws.DomainsRevision, CanManage: err == nil && decision.Allowed}
+		Revision: ws.SiteBarRevision, CanManage: err == nil && decision.Allowed}
 }
 
 func (s *Service) WorkerSiteBar(st *domain.State, p authorization.Principal, t authorization.Target, in *SiteBarUpdate) (SiteBarView, error) {
@@ -40,14 +40,13 @@ func (s *Service) WorkerSiteBar(st *domain.State, p authorization.Principal, t a
 	if in.Enabled == nil || in.ExpectedRevision == nil {
 		return SiteBarView{}, domain.Invalid("SITE_BAR_INVALID", "enabled and expected_revision are required")
 	}
-	if *in.ExpectedRevision != ws.DomainsRevision {
-		return SiteBarView{}, domain.Conflict("REVISION_CONFLICT", "Worker routing configuration changed")
+	if *in.ExpectedRevision != ws.SiteBarRevision {
+		return SiteBarView{}, domain.Conflict("REVISION_CONFLICT", "Site bar configuration changed")
 	}
 	disabled := !*in.Enabled
 	if ws.SiteBarDisabled != disabled {
-		ws = s.Worker(st, t)
 		ws.SiteBarDisabled = disabled
-		ws.DomainsRevision++
+		ws.SiteBarRevision++
 		st.Workers.Workers[t.ID] = ws
 		s.audit(st, p, "workers.site-bar.update", t.ID, true)
 	}

@@ -123,6 +123,7 @@ type Worker struct {
 	// changes to the preview-environment set; it prevents concurrent creates
 	// from both passing the configured preview limit.
 	DomainsRevision int    `json:"domains_revision"`
+	SiteBarRevision int    `json:"-"`
 	PreviewRevision int    `json:"preview_revision"`
 	Worker          string `json:"worker_id"`
 	Organization    string `json:"organization_id"`
