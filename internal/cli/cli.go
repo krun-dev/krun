@@ -583,7 +583,7 @@ Organizations and access
     revoke: --id ID
     System groups/roles: replace --org ID with --system
   krun workspace list [--mine] | create | get | update | members | invitations | invite | accept | remove | block | unblock
-  krun workspace-workers list | create | get | update | delete --org ID --workspace ID
+  krun workspace-workers list | create | get | delete --org ID --workspace ID
   krun models list --org ID --workspace ID
   krun personal-keys list | create | get | update | rotate | revoke
   krun workspace-keys list | create | get | update | rotate | replace-policy | revoke --org ID --workspace ID
