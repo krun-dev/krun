@@ -56,7 +56,6 @@ func NewWorkerState() *WorkerState {
 	return &WorkerState{
 		Configurations:   map[string]WorkerConfiguration{},
 		Buckets:          map[string]WorkerBucket{},
-		Revision:         1,
 		Workers:          map[string]Worker{},
 		Placements:       map[string]WorkerPlacement{},
 		Builds:           map[string]WorkerBuild{},

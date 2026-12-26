@@ -134,7 +134,7 @@ func cloneWorkerState(source *WorkerState) *WorkerState {
 	if source == nil {
 		return nil
 	}
-	dst := &WorkerState{Revision: source.Revision}
+	dst := &WorkerState{}
 	dst.Configurations = cloneConfigurations(source.Configurations)
 	dst.Buckets = maps.Clone(source.Buckets)
 	dst.Workers = cloneWorkers(source.Workers)

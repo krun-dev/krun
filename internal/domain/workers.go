@@ -296,7 +296,6 @@ type WorkerState struct {
 	ProjectionWorkers []string
 	Configurations    map[string]WorkerConfiguration
 	Buckets           map[string]WorkerBucket
-	Revision          int
 	Workers           map[string]Worker
 	Placements        map[string]WorkerPlacement
 	Builds            map[string]WorkerBuild

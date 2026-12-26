@@ -8,23 +8,6 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-// loadWorkers fills the public Workers metadata in one round trip. Build
-// source/log blobs and repository access tokens are intentionally fetched by
-// key only at the endpoints that need them.
-func (s *Store) loadWorkers(ctx context.Context, st *domain.State) error {
-	if st.Workers == nil {
-		st.Workers = domain.NewWorkerState()
-	}
-	scope, ok := ctx.Value(ReadScopeKey{}).(ReadScope)
-	if ok && scope.WorkerActivityOnly {
-		return s.loadWorkerActivity(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker)
-	}
-	batch := &pgx.Batch{}
-	readers := make([]batchReader, 0, 13)
-	queueWorkerReads(ctx, batch, &readers)
-	return s.runStateBatch(ctx, st, batch, readers)
-}
-
 func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchReader) {
 	add := func(table, query string, reader batchReader) {
 		if queueStateRead(ctx, batch, table, query) {

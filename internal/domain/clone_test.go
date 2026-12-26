@@ -31,7 +31,6 @@ func TestCloneStateCopiesReferenceFieldsAndInternalMetadata(t *testing.T) {
 	src.KeyHashes["key"] = "hash"
 	src.Invitations["source/subject"] = now
 
-	src.Workers.Revision = 9
 	src.Workers.Configurations["configuration"] = WorkerConfiguration{
 		Variables:          WorkerVariables{"nested": map[string]any{"value": "original"}},
 		HyperdriveBindings: map[string]string{"DB": "hyperdrive"},
