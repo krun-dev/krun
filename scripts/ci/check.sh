@@ -18,6 +18,7 @@ case "${1:?check name required}" in
     python3 scripts/with-test-tls.py node scripts/check-test-tls.mjs
     ;;
   web)
+    node scripts/ci/check-lockfiles.mjs
     npm run check:web-format
     npm run test:permissions
     npm run test:i18n
