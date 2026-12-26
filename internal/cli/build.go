@@ -15,6 +15,7 @@ import (
 const buildHelp = `Usage: krun build COMMAND [--org ID] --worker ID
   start   Start a build from the configured repository, a source file or an uploaded bundle
   list    List builds
+  groups  Group builds by artifact and show deployed versions (--env NAME)
   get     Inspect a build
   wait    Wait for a build to succeed
   logs    Read build logs
@@ -28,6 +29,8 @@ func (c *Client) build(ctx context.Context, args []string) error {
 	}
 	action, args := args[0], args[1:]
 	switch action {
+	case "groups":
+		return c.buildGroups(ctx, args)
 	case "start":
 		return c.buildStart(ctx, args)
 	case "upload":

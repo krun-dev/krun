@@ -6,18 +6,10 @@ import { ConfigurationsPanel } from "./workers/configurations";
 import { PreviewBasePanel } from "./workers/preview-base";
 import { VersionsPanel } from "./workers/versions";
 import { WorkerObservability } from "./workers/observability";
-import { BuildVersionMenu, CreateVersionDialog } from "./workers/version-create";
+import { CreateVersionDialog } from "./workers/version-create";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  GitBranch,
-  FileText,
-  LoaderCircle,
-  Rocket,
-  RefreshCw,
-} from "lucide-react";
+import { ArrowLeft, ArrowUpRight, GitBranch, RefreshCw } from "lucide-react";
 import { cloudflare, cloudflareAccount } from "@/lib/cloudflare";
 import { api, APIError, type List, type Resource } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
@@ -47,28 +39,15 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import {
-  Table,
-  TableHeader,
-  TableHead,
-  TableRow,
-  TableBody,
-  TableCell,
-} from "@/components/ui/table";
+import { BuildHistory } from "./workers/build-history";
+import { isActivating, trafficPercentage } from "@/lib/build-groups";
 import { Field, Loading, PageHeader, SelectField } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { RepositoryBuild, RepositorySettings } from "@/components/workers-repository";
 
-import {
-  Status,
-  artifactColors,
-  artifactIcons,
-  idempotency,
-  operationLabel,
-  workerURL,
-} from "./workers/shared";
+import { idempotency, operationLabel, workerURL } from "./workers/shared";
 import { VersionConfiguration } from "./workers/version-configuration";
-import { OperationPanel, VersionSummary } from "./workers/version";
+import { OperationPanel } from "./workers/version";
 import { WorkerDomains } from "./workers/domains";
 import { WorkerHostnameBindings } from "./workers/managed-hostnames";
 import { EnvironmentSettings } from "./workers/environment";
@@ -803,115 +782,159 @@ function WorkerDetail({
             {t("创建预览环境")}
           </Button>
         </div>
-        <div className="grid gap-3 md:grid-cols-3">
-          {data.environments.map((e) => (
-            <div
-              key={e.name}
-              role="button"
-              tabIndex={0}
-              onClick={() => setEnvironment(e.name)}
-              onKeyDown={(event) => {
-                if (
-                  event.target === event.currentTarget &&
-                  (event.key === "Enter" || event.key === " ")
-                ) {
-                  event.preventDefault();
-                  setEnvironment(e.name);
-                }
-              }}
-              aria-pressed={env?.name === e.name}
-              className={cn(
-                "min-w-0 cursor-pointer rounded-lg border bg-card p-4 text-left",
-                env?.name === e.name
-                  ? "border-primary ring-1 ring-primary/15"
-                  : "hover:border-primary/40",
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <div className="min-w-0">
-                  <strong className="break-all">{e.name}</strong>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {e.name === "production" ? t("生产环境") : t("预览环境")}
-                  </p>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    e.enabled && e.version_id === e.confirmed_version_id && e.version_id
-                      ? "border-primary/40 text-primary"
-                      : e.enabled && e.version_id !== e.confirmed_version_id
-                        ? "border-amber-500/40 text-amber-600 dark:text-amber-500"
-                        : "",
+        <div
+          className={cn(
+            "grid gap-3",
+            data.environments.length > 1 && "md:grid-cols-2 xl:grid-cols-3",
+          )}
+        >
+          {data.environments.map((e) => {
+            const last = data.histories[e.name]?.[0];
+            const activating = isActivating(data, e);
+            const percentage = e.confirmed_version_id
+              ? trafficPercentage(e, e.confirmed_version_id, activating)
+              : undefined;
+            return (
+              <div
+                key={e.name}
+                role="button"
+                tabIndex={0}
+                onClick={() => setEnvironment(e.name)}
+                onKeyDown={(event) => {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === "Enter" || event.key === " ")
+                  ) {
+                    event.preventDefault();
+                    setEnvironment(e.name);
+                  }
+                }}
+                aria-pressed={env?.name === e.name}
+                className={cn(
+                  "min-w-0 cursor-pointer rounded-lg border bg-card p-4 text-left",
+                  env?.name === e.name
+                    ? "border-primary ring-1 ring-primary/15"
+                    : "hover:border-primary/40",
+                )}
+              >
+                <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+                  <div className="min-w-0">
+                    <strong className="break-all">{e.name}</strong>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {e.name === "production" ? t("生产环境") : t("预览环境")}
+                    </p>
+                  </div>
+                  {e.confirmed_version_id && e.enabled && (
+                    <div className="grid min-w-0 gap-1 text-xs">
+                      <span className="text-muted-foreground">
+                        {!activating ? t("当前生效版本") : t("上次已确认")}
+                      </span>
+                      <code
+                        title={e.confirmed_version_id}
+                        className="break-all"
+                      >
+                        {shortID(e.confirmed_version_id)}{" "}
+                        {data.versions[e.confirmed_version_id]?.tag}
+                      </code>
+                      {e.candidate_version && (
+                        <code
+                          className="break-all"
+                          title={e.candidate_version}
+                        >
+                          {t("灰度版本")} · {shortID(e.candidate_version)}
+                        </code>
+                      )}
+                    </div>
                   )}
-                >
-                  {!e.enabled
-                    ? t("未启用")
-                    : e.version_id !== e.confirmed_version_id
-                      ? t("生效中")
-                      : e.version_id
-                        ? t("已发布")
-                        : t("未发布")}
-                </Badge>
-              </div>
-              {e.confirmed_version_id && (
-                <p className="mt-3 break-all text-xs text-muted-foreground">
-                  {t("当前生效版本")} ·{" "}
-                  <span title={e.confirmed_version_id}>
-                    {data.versions[e.confirmed_version_id]?.tag || shortID(e.confirmed_version_id)}
-                  </span>
-                </p>
-              )}
-              <div className="mt-3 grid gap-1">
-                {(e.hosts || []).map((host, i) => {
-                  const d = domains.find((x) => x.id === (e.domains || [])[i]);
-                  const text = d?.label ? `${host}（${d.label}）` : host;
-                  return e.version_id && e.enabled ? (
-                    <a
-                      key={host}
-                      href={workerURL(host)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 break-all text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      {text}
-                      <ArrowUpRight
-                        size={11}
-                        className="shrink-0"
-                      />
-                    </a>
-                  ) : (
-                    <code
-                      key={host}
-                      className="break-all text-[11px] text-muted-foreground"
-                    >
-                      {text}
+                  {percentage !== undefined && (
+                    <div className="grid gap-1 text-xs">
+                      <span className="text-muted-foreground">{t("流量占比")}</span>
+                      <span className="font-medium tabular-nums">{percentage}%</span>
+                      {e.candidate_version && (
+                        <span className="font-medium tabular-nums">
+                          {trafficPercentage(e, e.candidate_version, activating)}%
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {last && (
+                    <div className="grid gap-1 text-xs">
+                      <span className="text-muted-foreground">{t("最近生效时间")}</span>
+                      <time dateTime={last.time}>{new Date(last.time).toLocaleString()}</time>
+                    </div>
+                  )}
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "ml-auto",
+                      e.enabled && !activating && e.version_id
+                        ? "border-primary/40 text-primary"
+                        : e.enabled && activating
+                          ? "border-amber-500/40 text-amber-600 dark:text-amber-500"
+                          : "",
+                    )}
+                  >
+                    {!e.enabled
+                      ? t("未启用")
+                      : activating
+                        ? t("生效中")
+                        : e.version_id
+                          ? t("已发布")
+                          : t("未发布")}
+                  </Badge>
+                </div>
+                <div className="mt-3 grid gap-1">
+                  {(e.hosts || []).map((host, i) => {
+                    const d = domains.find((x) => x.id === (e.domains || [])[i]);
+                    const text = d?.label ? `${host}（${d.label}）` : host;
+                    return e.version_id && e.enabled ? (
+                      <a
+                        key={host}
+                        href={workerURL(host)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 break-all text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {text}
+                        <ArrowUpRight
+                          size={11}
+                          className="shrink-0"
+                        />
+                      </a>
+                    ) : (
+                      <code
+                        key={host}
+                        className="break-all text-[11px] text-muted-foreground"
+                      >
+                        {text}
+                      </code>
+                    );
+                  })}
+                  {(e.hosts || []).length === 0 ? (
+                    <code className="break-all text-[11px] text-muted-foreground">
+                      {t("未绑定域名")}
                     </code>
-                  );
-                })}
-                {(e.hosts || []).length === 0 ? (
-                  <code className="break-all text-[11px] text-muted-foreground">
-                    {t("未绑定域名")}
-                  </code>
+                  ) : null}
+                </div>
+                {e.name !== "production" ? (
+                  <div className="mt-2 flex justify-end">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPreviewDelete(e.name);
+                      }}
+                    >
+                      {t("删除")}
+                    </Button>
+                  </div>
                 ) : null}
               </div>
-              {e.name !== "production" ? (
-                <div className="mt-2 flex justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setPreviewDelete(e.name);
-                    }}
-                  >
-                    {t("删除")}
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
       {env ? (
@@ -990,104 +1013,16 @@ function WorkerDetail({
             </section>
             {tab === "delivery" ? (
               <>
-                <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-                  {Object.entries(artifactIcons).map(([label, Icon]) => (
-                    <span
-                      key={label}
-                      className={cn("inline-flex items-center gap-1.5", artifactColors[label])}
-                    >
-                      <Icon size={14} />
-                      {t(label)}
-                    </span>
-                  ))}
-                </div>
-                <Card className="py-0 shadow-none">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("构建记录")}</TableHead>
-                        <TableHead>{t("状态")}</TableHead>
-                        <TableHead className="min-w-48">{t("已部署到")}</TableHead>
-                        <TableHead>{t("操作")}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.builds.map((b) => (
-                        <TableRow key={b.id}>
-                          <TableCell>
-                            <code className="text-xs">{shortID(b.id)}</code>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {b.entrypoint} · {new Date(b.created_at).toLocaleString()}
-                            </p>
-                            {b.repository_source ? (
-                              <p className="mt-1 text-xs text-muted-foreground">
-                                {b.repository_source.repository} · {b.repository_source.ref} ·{" "}
-                                {b.repository_source.commit?.slice(0, 12) || t("等待解析 Commit")}
-                              </p>
-                            ) : null}
-                          </TableCell>
-                          <TableCell>
-                            <Status state={b.state} />
-                            {b.error ? (
-                              <p className="mt-1 max-w-xs text-xs text-destructive">{b.error}</p>
-                            ) : null}
-                          </TableCell>
-                          <TableCell>
-                            <VersionSummary
-                              build={b}
-                              data={data}
-                              onSelect={(name) => setEnvironment(name)}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-2">
-                              <Button
-                                variant="outline"
-                                className="border-primary/20 bg-primary/5 text-primary shadow-none hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-                                size="sm"
-                                disabled={!!inspectingBuild}
-                                onClick={() => void inspectBuild(b)}
-                              >
-                                {inspectingBuild === b.id ? (
-                                  <LoaderCircle
-                                    size={14}
-                                    className="animate-spin"
-                                  />
-                                ) : (
-                                  <FileText size={14} />
-                                )}
-                                {inspectingBuild === b.id ? t("加载中…") : t("日志与制品")}
-                              </Button>
-                              <Button
-                                size="sm"
-                                className="shadow-none"
-                                disabled={b.state !== "succeeded" || active || !env.enabled}
-                                onClick={() => setPublish(b)}
-                              >
-                                <Rocket size={14} />
-                                {t("发布")}
-                              </Button>
-                              <BuildVersionMenu
-                                disabled={b.state !== "succeeded" || busy || !env.enabled}
-                                create={() => setVersionDraft({ build: b, env })}
-                              />
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {data.builds.length === 0 ? (
-                        <TableRow>
-                          <TableCell
-                            colSpan={4}
-                            className="py-10 text-center text-muted-foreground"
-                          >
-                            {t("还没有构建。")}
-                          </TableCell>
-                        </TableRow>
-                      ) : null}
-                    </TableBody>
-                  </Table>
-                </Card>
+                <BuildHistory
+                  data={data}
+                  env={env}
+                  inspectingBuild={inspectingBuild}
+                  active={active}
+                  busy={busy}
+                  inspectBuild={inspectBuild}
+                  onPublish={setPublish}
+                  onCreate={(build) => setVersionDraft({ build, env })}
+                />
                 {operation ? (
                   <OperationPanel
                     base={base}

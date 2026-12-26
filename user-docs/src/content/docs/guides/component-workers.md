@@ -46,6 +46,22 @@ export default {
 
 如需限定编码 Agent 的使用范围，参照 [Workers 代码兼容范围](/docs/guides/workers-runtime-compatibility.html)。
 
+### 从构建记录查看生效版本
+
+1. 打开 **工作空间 → Workers → 目标 Worker**，在 **环境管理** ① 选择目标环境。核对当前生效版本、流量占比和最近生效时间。
+2. 进入 **构建** ②，查看表格左侧的 **部署版本** ③。构建记录由各环境共用，版本和流量随所选环境切换。
+3. 同一制品对应的构建排在一起，组内每行都可以单独查看日志或发起发布。两个构建产物相同，表示生成了相同的部署包，上传的源码可能不同。若同一份代码使用不同的配置发布，请按版本 ID 区分，展开历史版本可以查看同组较早的记录。
+
+[![① 选择环境，② 打开构建，③ 查看两次构建共用的当前版本与流量](/docs/screenshots/worker-builds/groups.png)](/docs/screenshots/worker-builds/groups.png)
+
+使用支持 `build groups` 的 krun CLI。先用 `krun login` 登录，自动化任务可通过 `KRUN_TOKEN` 提供具备读取权限的凭证。将 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID` 分别替换为组织、工作空间和 Worker 的 ID。可使用 `krun org list`、`krun workspace list --mine` 和 `krun workers list --org ORG_ID --workspace WORKSPACE_ID` 查询。
+
+```sh
+krun build groups --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production
+```
+
+在 `items` 里查找包含目标构建 ID 的 `build_ids`，再将同组的 `version_ids` 与 `confirmed_version_id` 和 `traffic` 对照。结果只包含当前可见的构建和可关联的部署版本。发布已提交但还未确认时，控制台显示“生效中”，CLI 的 `activating` 为 `true`，暂不返回 `traffic`。灰度时按各版本的 `percentage` 核对流量分配，0% 的灰度版本仍可用于定向验证。
+
 ### 灰度发布
 
 同一个 Worker 环境可以让两个版本按百分比分担同一域名的流量。先保存候选版本，再从 0% 定向验证开始，确认后逐步加量。控制台、krun CLI 和 Wrangler 共用发布记录。[灰度发布操作指南](/docs/guides/workers-gradual-deployments.html)
