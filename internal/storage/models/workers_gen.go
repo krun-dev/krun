@@ -25,6 +25,7 @@ type Worker struct {
 	Domains             json.RawMessage `bun:"domains,type:jsonb"`
 	RepositoryRevision  int             `bun:"repository_revision"`
 	DomainsRevision     int             `bun:"domains_revision"`
+	SiteBarRevision     int             `bun:"site_bar_revision"`
 	PreviewRevision     int             `bun:"preview_revision"`
 	WorkersDevDisabled  bool            `bun:"workers_dev_disabled"`
 	SiteBarDisabled     bool            `bun:"site_bar_disabled"`

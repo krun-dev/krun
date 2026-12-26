@@ -20,7 +20,7 @@ type ReadScope struct {
 	Summary                                      bool
 	ActorOnly, AllOrganizations                  bool
 	OrganizationWide                             bool
-	WorkerActivityOnly, WorkerHostnameTargets    bool
+	WorkerActivityOnly, WorkerSiteBarOnly, WorkerHostnameTargets bool
 }
 
 type ReadScopeKey struct{}

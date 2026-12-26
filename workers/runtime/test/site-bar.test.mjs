@@ -93,7 +93,12 @@ test("never read protected or over-limit (>25 MiB) responses", async () => {
 });
 
 test("preserves no-store when present and otherwise uses private, no-cache with Vary: Cookie", async () => {
-  if (typeof HTMLRewriter === "undefined") return;
+  if (typeof HTMLRewriter === "undefined") {
+    if (process.env.KRUN_REQUIRE_HTML_REWRITER === "1") {
+      assert.fail("HTMLRewriter is required when KRUN_REQUIRE_HTML_REWRITER=1");
+    }
+    return;
+  }
   const html = "<html><body>hello</body></html>";
   const pub = new Response(html, {
     headers: { "content-type": "text/html", "cache-control": "public, max-age=300", etag: '"v1"' },

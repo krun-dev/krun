@@ -30,6 +30,8 @@ const (
 	scopeWorker
 	// scopeWorkerActivity reads only the environments and unfinished work used by polling.
 	scopeWorkerActivity
+	// scopeWorkerSiteBar reads only the Worker row needed by site-bar settings.
+	scopeWorkerSiteBar
 	// scopeWorkerSummary bounds the Worker list and its search/cursor options.
 	scopeWorkerSummary
 	// scopeWorkerHostnameTargets loads the organization Worker catalog for route authorization.

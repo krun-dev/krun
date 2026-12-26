@@ -15,7 +15,7 @@ func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchRea
 		}
 	}
 	add("krun_worker_buckets", `SELECT bucket_id, org_id, name, store_id, enabled, revision, created_at FROM krun_worker_buckets`, readWorkerBuckets)
-	add("krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, preview_revision, workers_dev_disabled, site_bar_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`, readWorkers)
+	add("krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, site_bar_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`, readWorkers)
 	add("krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`, readWorkerPlacements)
 	add("krun_worker_environments", `SELECT worker_id, env_name, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`, readWorkerEnvironments)
 	add("krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`, readWorkerSecretVersions)
@@ -39,9 +39,9 @@ func readWorkers(results pgx.BatchResults, st *domain.State) error {
 	for rows.Next() {
 		var id, org, profile, locator string
 		var repository, domainsRaw []byte
-		var repositoryRevision, domainsRevision, previewRevision int
+		var repositoryRevision, domainsRevision, siteBarRevision, previewRevision int
 		var workersDevDisabled, siteBarDisabled, previewURLsDisabled bool
-		if err = rows.Scan(&id, &org, &profile, &repository, &domainsRaw, &repositoryRevision, &domainsRevision, &previewRevision, &workersDevDisabled, &siteBarDisabled, &previewURLsDisabled, &locator); err != nil {
+		if err = rows.Scan(&id, &org, &profile, &repository, &domainsRaw, &repositoryRevision, &domainsRevision, &siteBarRevision, &previewRevision, &workersDevDisabled, &siteBarDisabled, &previewURLsDisabled, &locator); err != nil {
 			return err
 		}
 		domains := []string{}
@@ -55,7 +55,7 @@ func readWorkers(results pgx.BatchResults, st *domain.State) error {
 		}
 		svc := domain.Worker{
 			Worker: id, Organization: org, AddressName: locator, NetworkProfile: profile, RepositoryRevision: repositoryRevision,
-			DomainsRevision: domainsRevision, PreviewRevision: previewRevision,
+			DomainsRevision: domainsRevision, SiteBarRevision: siteBarRevision, PreviewRevision: previewRevision,
 			WorkersDevDisabled: workersDevDisabled, SiteBarDisabled: siteBarDisabled, PreviewURLsDisabled: previewURLsDisabled,
 			Domains: domains, Environments: map[string]domain.WorkerEnvironment{},
 		}

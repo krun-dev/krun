@@ -39,3 +39,36 @@ func (s *Store) loadWorkerActivity(ctx context.Context, st *domain.State, org, w
 	}
 	return readWorkerOperations(results, st)
 }
+
+// loadWorkerSiteBar reads only the target Worker's site-bar fields without
+// loading builds, versions, deployments, operations, or history tables.
+func (s *Store) loadWorkerSiteBar(ctx context.Context, st *domain.State, org, worker string) error {
+	var (
+		id, orgID, profile, locator                       string
+		repository, domainsRaw                            []byte
+		repositoryRev, domainsRev, siteBarRev, previewRev int
+		workersDevDisabled, siteBarDisabled               bool
+		previewURLsDisabled                               bool
+	)
+	err := s.pool.QueryRow(ctx, `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, site_bar_disabled, preview_urls_disabled, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '')
+		FROM krun_workers WHERE worker_id=$1 AND org_id=$2`, worker, org).Scan(
+		&id, &orgID, &profile, &repository, &domainsRaw,
+		&repositoryRev, &domainsRev, &siteBarRev, &previewRev,
+		&workersDevDisabled, &siteBarDisabled, &previewURLsDisabled, &locator,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		return err
+	}
+	st.Workers.Workers[id] = domain.Worker{
+		Worker: id, Organization: orgID, AddressName: locator, NetworkProfile: profile,
+		RepositoryRevision: repositoryRev, DomainsRevision: domainsRev,
+		SiteBarRevision: siteBarRev, PreviewRevision: previewRev,
+		WorkersDevDisabled: workersDevDisabled, SiteBarDisabled: siteBarDisabled,
+		PreviewURLsDisabled: previewURLsDisabled,
+		Domains:             []string{}, Environments: map[string]domain.WorkerEnvironment{},
+	}
+	return nil
+}

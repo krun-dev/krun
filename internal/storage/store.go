@@ -173,13 +173,14 @@ func (s *Store) loadOnce(ctx context.Context, partition StatePartition) (*domain
 	}
 	scope, hasScope := ctx.Value(ReadScopeKey{}).(ReadScope)
 	workerActivityOnly := wantWorkers && hasScope && scope.WorkerActivityOnly
+	workerSiteBarOnly := wantWorkers && hasScope && scope.WorkerSiteBarOnly
 
 	batch := &pgx.Batch{}
 	readers := make([]batchReader, 0, 32)
 	if wantIAM {
 		queueIAMReads(ctx, batch, &readers)
 	}
-	if wantWorkers && !workerActivityOnly {
+	if wantWorkers && !workerActivityOnly && !workerSiteBarOnly {
 		queueWorkerReads(ctx, batch, &readers)
 	}
 	if err := s.runStateBatch(ctx, st, batch, readers); err != nil {
@@ -187,6 +188,11 @@ func (s *Store) loadOnce(ctx context.Context, partition StatePartition) (*domain
 	}
 	if workerActivityOnly {
 		if err := s.loadWorkerActivity(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker); err != nil {
+			return nil, err
+		}
+	}
+	if workerSiteBarOnly {
+		if err := s.loadWorkerSiteBar(ctx, st, domain.WorkerNamespace(scope.Organization, scope.Workspace), scope.Worker); err != nil {
 			return nil, err
 		}
 	}
