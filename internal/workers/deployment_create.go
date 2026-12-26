@@ -223,11 +223,11 @@ func (s *Service) WorkerVersionHistory(ctx context.Context, st *domain.State, p 
 	if e != nil {
 		return nil, Read, e
 	}
-	out := st.Workers.Histories[t.ID+"/"+env]
-	if out == nil {
-		out = []domain.WorkerHistory{}
+	current, ok := s.WorkerView(st, t).Environments[env]
+	if !ok {
+		return nil, Read, domain.NotFound()
 	}
-	return collection(out)
+	return collection(environmentHistory(st.Workers.Histories[t.ID+"/"+env], current.MinHistoryRevision))
 
 }
 
