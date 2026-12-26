@@ -24,8 +24,8 @@ kind 内的 TLS fixture 同时提供 Git smart-HTTP 与固定的 Hono npm 包；
 传入，不写入文件或镜像环境。生产应把 `workers.npm_registry` 指向稳定的公司 npm
 proxy，并由基础设施策略只放行该地址。
 
-部署脚本会同时校验当前 context 必须等于 `kind-$KIND_CLUSTER_NAME`，防止把破坏性
-故障注入发到错误集群。
+部署脚本会同时校验当前 context 必须等于 `kind-$KIND_CLUSTER_NAME`，防止在错误集群
+执行部署、重启或删除 Pod。
 
 ## 部署
 
@@ -59,11 +59,9 @@ KUBECONFIG="$KUBECONFIG" KIND_CLUSTER_NAME="$KIND_CLUSTER_NAME" node e2e.mjs
 - 发布 [`examples/workers-fullstack`](../../examples/workers-fullstack/README.md) 的真实前后端项目，
   验证同源 API、SPA fallback、HTML 规范化、ETag/304、immutable 缓存与静态域；
 - 重启 backend、替换 serving runtime Pod，并验证认领租约与持久化恢复；候选只由不接 Gateway 的 validator 加载；
-- 暂停一个承流 Pod 的配置同步，验证双版本发布停在 `committed`，恢复同步后进入
-  `available`。扩缩容与调权后，从 Gateway 检查承流 Pod、版本和 HTTPRoute；
-- 在目标 kind 节点做临时网络故障注入，随后撤销同一规则。
+- 验证双版本发布后每个承流 Pod 都提供新版本，域名与 HTTPRoute 保持不变；
+- 扩缩容和调权后，从 Gateway 检查实际承流的 Pod 和版本。
 
-因此运行者需要 Docker 权限以及 kind 节点中的 `crictl`、`nsenter`、`iptables`。
 控制面 API 通过脚本启动的 `kubectl port-forward` 访问，默认只绑定本机 `127.0.0.1:4380`。
 集群内的 Gateway 和 MinIO 请求仍从 tester Pod 发出。GET 和带幂等键的写请求可有限重试。
 

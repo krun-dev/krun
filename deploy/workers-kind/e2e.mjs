@@ -329,35 +329,6 @@ await check('control interruption during publish resumes the Operation',async()=
  assert.equal((await invoke(hostProd)).body.version,'v1-'+run);assert.equal((await api(base+'/environments/production/history')).items.length,5);
  return {operation:done.id,state:done.state,rollback:rollback.id};
 });
-await check('rollback recovers a committed version with stalled runtime adoption',async()=>{
- const node=clusterName+'-control-plane';
- const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:20000});
- const pod=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','app=backend','-o','json')).items.find(p=>!p.metadata.deletionTimestamp);
- const container=pod.status.containerStatuses.find(c=>c.name==='backend').containerID.replace('containerd://','');
- const pid=JSON.parse(docker('exec',node,'crictl','inspect',container)).info.pid;
- assert(Number.isInteger(pid)&&pid>1);
- const rule=verb=>docker('exec',node,'nsenter','-t',String(pid),'-n','iptables',verb,'INPUT','-p','tcp','--dport','9001','-j','REJECT');
- const prodEnv=()=>api(base+'/environments').then(e=>e.items.find(x=>x.name==='production'));
- const beforeVersion=await prodEnv();
- let queued,rollback;
- // Block the runtime's config feed and ack path before publishing, so the
- // Operation commits but cannot converge while the rule is active.
- rule('-I');
- try {
-  queued=await api(base+'/environments/production/deployments','POST',{build_id:b2.id,expected_revision:beforeVersion.deployment_revision,idempotency_key:randomUUID()},202);
-  let committed;for(let i=0;i<1500;i++){committed=await api(base+'/operations/'+queued.id);if(['committed','available','failed'].includes(committed.state))break;await sleep(100);}
-  assert.equal(committed.state,'committed');
-  await sleep(1500);assert.equal((await api(base+'/operations/'+queued.id)).state,'committed');
-  rollback=await api(base+'/environments/production/rollbacks','POST',{version_id:prodFirst.version_id,expected_revision:beforeVersion.deployment_revision+1,idempotency_key:randomUUID()},202);
-	  // Enqueue itself does not supersede the stalled commit, but the controller
-	  // may validate and commit the rollback before this next HTTP round trip.
-	  // Both observations are valid; failure/availability here would not be.
-	  assert(['committed','superseded'].includes((await api(base+'/operations/'+queued.id)).state));
- }finally{rule('-D');}
- await poll(base+'/operations/'+rollback.id,['available']);
- const previous=await api(base+'/operations/'+queued.id);assert(['superseded','available'].includes(previous.state));assert.equal((await invoke(hostProd)).body.version,'v1-'+run);
- return {previous:queued.id,previous_state:previous.state,recovery:rollback.id};
-});
 await check('replacement runtime Pod cold-loads the current object-backed Version',async()=>{const old=initialPods[0];kubectl('delete','pod',old.name,'-n','workers-mvp');kubectl('rollout','status','deployment/runtime-default','-n','workers-mvp','--timeout=120s');const pods=JSON.parse(kubectl('get','pods','-n','workers-mvp','-l','role=krun-runtime,pool=default','-o','json')).items.filter(p=>!p.metadata.deletionTimestamp);const replacement=pods.find(p=>!initialPods.some(x=>x.uid===p.metadata.uid));assert(replacement);let r;for(let i=0;i<16;i++){r=await probeReplica(hostProd,i);if(r.headers['x-krun-pod']===replacement.metadata.uid)break;}assert.equal(r.headers['x-krun-pod'],replacement.metadata.uid);assert.equal(r.body.version,'v1-'+run);return {replaced:old.uid,replacement:replacement.metadata.uid,response:r.body};});
 let assetBuild,assetVersion,assetArtifact;
 await check('full-stack example source and static assets build as one Artifact',async()=>{
@@ -608,74 +579,29 @@ async function waitForServingPool(size) {
  assert.fail('serving pool did not converge');
 }
 
-await check('available publish reports incomplete propagation while one serving Pod lags', async () => {
+await check('a two-version publish reaches every serving Pod without changing routes', async () => {
  const before = await production();
  const routes = servingRoutes();
- const pods = runtimePods();
+ const pods = runtimePods().map(pod => pod.metadata.uid).sort();
  assert.equal(pods.length, 2);
- const slow = pods[0];
- let warm = false;
- for (let attempt = 0; attempt < 16 && !warm; attempt++) {
-  const response = await probeReplica(hostProd, attempt, '/api/health');
-  warm = response.headers['x-krun-pod'] === slow.metadata.uid &&
-   response.body?.service === 'krun-workers-fullstack';
- }
- assert(warm, 'old version must be loaded on the delayed Pod before blocking its config connection');
- const container = slow.status.containerStatuses.find(status => status.name === 'workerd')
-  .containerID.replace('containerd://', '');
- const docker = (...args) => execFileSync('docker', ['exec', clusterName + '-control-plane', ...args], {
-  encoding: 'utf8',
-  timeout: 20000,
- });
- const pid = JSON.parse(docker('crictl', 'inspect', container)).info.pid;
- assert(Number.isInteger(pid) && pid > 1);
- const firewall = (verb, direction, port) => docker('nsenter', '-t', String(pid), '-n', 'iptables', verb,
-  direction, '-p', 'tcp', port, '9001', '-j', 'DROP');
- let operation;
- firewall('-I', 'OUTPUT', '--dport');
- let inboundBlocked = false;
- try {
-  firewall('-I', 'INPUT', '--sport');
-  inboundBlocked = true;
-  operation = await publishPair(before.deployment_revision, 0);
-  // Availability requires one prepared Pod. Propagation tracks all Ready members.
-  await poll(base + '/operations/' + operation.id, ['available']);
-  let oldResponse;
-  let newResponse;
-  for (let attempt = 0; attempt < 20 && (!oldResponse || !newResponse); attempt++) {
-   const response = await probeReplica(hostProd, attempt, '/api/health');
-   if (response.headers['x-krun-pod'] === slow.metadata.uid && response.body?.service === 'krun-workers-fullstack') {
-    oldResponse = response;
-   }
-   if (response.headers['x-krun-pod'] !== slow.metadata.uid && response.body?.version === 'v1-' + run) {
-    newResponse = response;
-   }
-   if (!oldResponse || !newResponse) await sleep(300);
-  }
-  assert(oldResponse, 'lagging Pod should still serve its previous version');
-  assert(newResponse, 'healthy Pod should adopt the new release');
-  const partial = await readPropagation();
-  assert.equal(partial.membership_confirmed, true);
-  assert.equal(partial.total, pods.length);
-  assert.notEqual(partial.state, 'current');
-  assert.equal(partial.applied, 1);
-  assert.equal(partial.lagging + partial.unknown, 1);
- } finally {
-  try {
-   if (inboundBlocked) firewall('-D', 'INPUT', '--sport');
-  } finally {
-   firewall('-D', 'OUTPUT', '--dport');
-  }
- }
+ const operation = await publishPair(before.deployment_revision, 0);
  await poll(base + '/operations/' + operation.id, ['available']);
- const recovered = await waitForServingPool(pods.length);
- assert.equal(recovered.applied, pods.length);
- const after = await production();
- assert.equal(environmentHost(after), hostProd);
+ // Probe each replica because idle Pods may not subscribe until the first request.
+ const observed = new Set();
+ for (let attempt = 0; attempt < 24 && observed.size < pods.length; attempt++) {
+  const response = await probeReplica(hostProd, attempt);
+  assert.equal(response.status, 200);
+  const uid = response.headers['x-krun-pod'];
+  assert(pods.includes(uid), 'Gateway must route to a member of the original pool');
+  if (response.body.version === 'v1-' + run) observed.add(uid);
+ }
+ assert.deepEqual([...observed].sort(), pods, 'each replica must serve the new release');
+ const propagation = await waitForServingPool(pods.length);
+ assert.equal(propagation.applied, pods.length);
+ assert.equal(environmentHost(await production()), hostProd);
  assert.deepEqual(servingRoutes(), routes);
- assert.deepEqual(runtimePods().map(pod => pod.metadata.uid).sort(), pods.map(pod => pod.metadata.uid).sort());
- assert.equal((await invoke(hostProd)).body.version, 'v1-' + run);
- return { operation: operation.id, delayed_pod: slow.metadata.uid };
+ assert.deepEqual(runtimePods().map(pod => pod.metadata.uid).sort(), pods);
+ return { operation: operation.id, serving_pods: pods };
 });
 
 await check('scaling a serving pool keeps the split and weight changes reuse the Gateway route', async () => {

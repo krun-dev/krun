@@ -84,7 +84,7 @@ docker run --rm --cpus=4 --memory=2g \
 
 ## 端到端与 UI
 
-独立 kind 栈的部署、故障注入和恢复步骤见 [kind E2E](../deploy/workers-kind/README.md)。
+独立 kind 栈的部署、重启恢复和多副本发布验证步骤见 [kind E2E](../deploy/workers-kind/README.md)。
 沿用独立集群的 `KUBECONFIG` 和 `KIND_CLUSTER_NAME`，使用与测试控制面 `public_url` 一致的同源入口运行：
 
 ```sh
