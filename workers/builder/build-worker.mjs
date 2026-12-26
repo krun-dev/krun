@@ -9,6 +9,7 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {runWranglerMode} from './wrangler-project.mjs';
+import {COMPATIBILITY_DATE_MAX,isSupportedCompatibilityDate} from './compatibility.mjs';
 const execute=promisify(execFile);
 const builderRoot=path.dirname(fileURLToPath(import.meta.url));
 const pinnedNpm=path.join(builderRoot,'node_modules','.bin','npm');
@@ -176,8 +177,8 @@ if(dispatchInput.build_mode==='wrangler'){
  const sourceRoot=path.join(workDir,'src');
  const entryStub=path.join(sourceRoot,'__krun_entry__.mjs');
  const input=dispatchInput;
- const compatibilityDate=input.compatibility_date||'2026-09-28';
- if(!/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate)||compatibilityDate<'2021-11-02'||compatibilityDate>'2026-09-28'||!validDate(compatibilityDate))throw new Error('Valid supported compatibility_date required');
+ const compatibilityDate=input.compatibility_date||COMPATIBILITY_DATE_MAX;
+ if(!isSupportedCompatibilityDate(compatibilityDate))throw new Error('Valid supported compatibility_date required');
  if(input.compatibility_flags!=null&&(!Array.isArray(input.compatibility_flags)||input.compatibility_flags.length>32||input.compatibility_flags.some(flag=>typeof flag!=='string'||!/^[a-z][a-z0-9_]{0,63}$/.test(flag))))throw new Error('Invalid compatibility_flags');
  if(input.compatibility_flags&&new Set(input.compatibility_flags).size!==input.compatibility_flags.length)throw new Error('Duplicate compatibility_flags');
  if(!input.source_url)throw new Error('Source bundle URL missing');

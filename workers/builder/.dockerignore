@@ -7,5 +7,6 @@
 !build-with-logs.mjs
 !proxy.mjs
 !wrangler-project.mjs
+!compatibility.mjs
 !test/
 !test/manager-smoke.mjs
