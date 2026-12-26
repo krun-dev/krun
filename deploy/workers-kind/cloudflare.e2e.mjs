@@ -896,7 +896,8 @@ function gradualFixture(workerName, marker) {
   );
   writeFileSync(
     source,
-    `export default {
+    `let instance;
+export default {
   fetch(request, env) {
     const cache = new URL(request.url).pathname === "/cache";
     return Response.json({
@@ -904,6 +905,7 @@ function gradualFixture(workerName, marker) {
       label: env.LABEL,
       version: env.META.id,
       requestId: crypto.randomUUID(),
+      instance: instance ??= crypto.randomUUID(),
       appAuthorization: request.headers.get("authorization") === "Bearer fixture-app",
       verificationAuthorization: request.headers.has("krun-workers-verify-authorization"),
     }, { headers: { "Cache-Control": cache ? "public, s-maxage=60" : "no-store" } });
@@ -1284,14 +1286,19 @@ await check(
         assert(keys.has(v1.id) && keys.has(v2.id));
       });
 
+      // Each workerd process owns a separate in-memory cache. A Pod can
+      // run multiple processes, so compare IDs only within the same isolate.
+      const cacheOwner = (response) => response.pod + "/" + response.instance;
       const warmed = new Map();
       for (const [version, key] of keys) {
         const ids = new Map();
+        const hitPods = new Set();
         for (let i = 0; i < 16; i++) {
           const response = await gatewayVersion(gateway, { [krunKey]: key }, "/cache");
           assert.equal(response.version, version);
           assert.equal(response.code, version === v1.id ? "cache-v1" : "cache-v2");
-          const previous = ids.get(response.pod);
+          assert(response.instance);
+          const previous = ids.get(cacheOwner(response));
           if (previous) {
             assert.equal(
               response.requestId,
@@ -1299,9 +1306,10 @@ await check(
               "public cache should reuse the same response",
             );
           }
-          ids.set(response.pod, response.requestId);
+          if (previous) hitPods.add(response.pod);
+          ids.set(cacheOwner(response), response.requestId);
         }
-        assert.equal(ids.size, 2);
+        assert.equal(hitPods.size, 2, "both serving Pods must produce cache hits");
         warmed.set(version, ids);
       }
 
@@ -1314,7 +1322,7 @@ await check(
       assert.equal(authenticated.version, v2.id);
       assert.equal(authenticated.appAuthorization, true);
       assert.match(authenticated.headers["cache-control"], /no-store/);
-      assert.notEqual(authenticated.requestId, warmed.get(v2.id).get(authenticated.pod));
+      assert(![...warmed.get(v2.id).values()].includes(authenticated.requestId));
 
       const verified = await gatewayVersion(
         gateway,
@@ -1328,13 +1336,13 @@ await check(
       assert.equal(verified.version, v2.id);
       assert.equal(verified.verificationAuthorization, false);
       assert.match(verified.headers["cache-control"], /no-store/);
-      assert.notEqual(verified.requestId, warmed.get(v2.id).get(verified.pod));
+      assert(![...warmed.get(v2.id).values()].includes(verified.requestId));
       assert.notEqual(verified.requestId, authenticated.requestId);
 
       const ordinary = await gatewayVersion(gateway, { [krunKey]: candidateKey }, "/cache");
       assert.equal(ordinary.version, v2.id);
       assert.equal(ordinary.appAuthorization, false);
-      assert.equal(ordinary.requestId, warmed.get(v2.id).get(ordinary.pod));
+      assert.equal(ordinary.requestId, warmed.get(v2.id).get(cacheOwner(ordinary)));
     } finally {
       await api(endpoint, "DELETE");
     }

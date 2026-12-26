@@ -13,16 +13,10 @@ export KRUN_CF_E2E_GATEWAY_ORIGIN="$KRUN_CLI_E2E_GATEWAY_ORIGIN"
 export KRUN_CF_E2E_PUBLIC_GATEWAY_ORIGIN=http://127.0.0.1:4383
 mkdir -p "$lab/evidence"
 pids=()
-restore=false
-hash_header() {
-  kubectl -n workers-mvp patch backendconfigpolicy runtime-default --type=json \
-    -p="[{\"op\":\"replace\",\"path\":\"/spec/loadBalancer/ringHash/hashPolicies/0/header/name\",\"value\":\"$1\"}]"
-}
 finish() {
   if (( ${#pids[@]} )); then
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   fi
-  if [[ "$restore" == true ]]; then hash_header :authority; fi
 }
 trap finish EXIT
 trap 'exit 1' INT TERM
@@ -70,7 +64,6 @@ forward kgateway-system service/workers-public 4383 8080
   suite cli.e2e.mjs
 )
 suite workspace-move.e2e.mjs
-# Let the same host reach both replicas for the Cloudflare cache and split tests.
-restore=true
-hash_header x-cf-e2e-key
+# Cloudflare discovers one stable authority per replica. Keep the Gateway's
+# normal ring hash so repeated cache probes use the same URL on each Pod.
 suite cloudflare.e2e.mjs

@@ -292,14 +292,11 @@ krun 原生环境配置的 `service_bindings` 可以指定同一目标环境的 
 将 kind 的私网 `workers-mvp` 和公网 `workers-public` Gateway 服务的 8080 端口
 分别转发到本机 4382 和 4383。以下命令假定控制台转发到 4380。
 
-默认网关按域名固定入口 Pod。跨 Pod 分桶和缓存断言要求同一域名的请求能到达两个副本。
-仅在本次验收专用的临时 kind 集群中，将默认池哈希键改为未设置的测试请求头。
-验收后销毁该临时集群，或把请求头改回 `:authority`。
+验收脚本通过不同端口的 Host 找到两个副本，保留网关默认的 `:authority` 哈希。
+每个 workerd 进程有独立的内存缓存，脚本按 Pod 和 Worker 实例核对响应，
+并要求两个 Pod 都实际命中缓存。
 
 ```sh
-test "$(kubectl --kubeconfig "$KUBECONFIG" config current-context)" = "kind-${KIND_CLUSTER_NAME:?}" || exit 1
-kubectl --kubeconfig "$KUBECONFIG" -n workers-mvp patch backendconfigpolicy runtime-default --type=json \
-  -p='[{"op":"replace","path":"/spec/loadBalancer/ringHash/hashPolicies/0/header/name","value":"x-cf-e2e-key"}]'
 npm ci --prefix workers/builder
 KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
   KRUN_CF_E2E_GATEWAY_ORIGIN=http://127.0.0.1:4382 \
