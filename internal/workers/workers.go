@@ -145,6 +145,16 @@ func workerEnvironmentNames(environments map[string]domain.WorkerEnvironment) []
 	return names
 }
 
+func environmentHistory(history []domain.WorkerHistory, floor int) []domain.WorkerHistory {
+	out := []domain.WorkerHistory{}
+	for _, h := range history {
+		if h.Revision > floor {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 type WorkerOverviewEnvironment struct {
 	Environment      domain.WorkerEnvironment `json:"environment"`
 	History          []domain.WorkerHistory   `json:"history"`
@@ -179,11 +189,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 		entry := WorkerOverviewEnvironment{Environment: env, History: []domain.WorkerHistory{}}
 		versionVisible[name] = versions
 		if versions {
-			for _, h := range st.Workers.Histories[t.ID+"/"+name] {
-				if h.Revision > env.MinHistoryRevision {
-					entry.History = append(entry.History, h)
-				}
-			}
+			entry.History = environmentHistory(st.Workers.Histories[t.ID+"/"+name], env.MinHistoryRevision)
 			if version, ok := st.Workers.Versions[env.Version]; ok {
 				value := PublicWorkerVersion(version)
 				entry.CurrentVersion = &value
