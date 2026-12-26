@@ -41,10 +41,9 @@ var managementResources = map[string]struct {
 			"list":   {http.MethodGet, "{workspace}/workers"},
 			"create": {http.MethodPost, "{workspace}/workers"},
 			"get":    {http.MethodGet, "{workspace}/workers/{id}"},
-			"update": {http.MethodPatch, "{workspace}/workers/{id}"},
 			"delete": {http.MethodDelete, "{account}/workers/workers/{id}"},
 		},
-		usage: "use workspace-workers list, create, get, update or delete",
+		usage: "use workspace-workers list, create, get or delete",
 	},
 	"personal-keys": {
 		operations: map[string]managementRoute{
@@ -150,6 +149,9 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		return errors.New("subcommand required")
 	}
 	operation := args[0]
+	if command == "workspace-workers" && operation == "update" {
+		return errors.New("workspace-workers update is deprecated: Worker names are immutable; use 'krun workers' subcommands (e.g. domains, site-bar, env, secrets) to update Worker settings")
+	}
 	f := flags(command, c.Err)
 	var mine bool
 	if operation == "list" && (command == "org" || command == "workspace") {
@@ -249,7 +251,7 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		input = map[string]string{"name": *name}
 	case "workspace invite":
 		input = map[string]string{"user_id": *user, "role": *role}
-	case "workspace update", "workspace-workers update":
+	case "workspace update":
 		input = map[string]any{"name": *name, "expected_revision": *revision}
 	case "personal-keys create":
 		if *file != "" {

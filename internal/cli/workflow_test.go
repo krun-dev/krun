@@ -207,3 +207,10 @@ func TestCloudflareResourceCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspaceWorkersUpdateDeprecated(t *testing.T) {
+	err := (&Client{}).manage(t.Context(), "workspace-workers", []string{"update", "--org", "team", "--workspace", "ws-orders", "--id", "w1", "--name", "new"})
+	if err == nil || !strings.Contains(err.Error(), "deprecated") {
+		t.Fatalf("expected deprecation error for workspace-workers update, got %v", err)
+	}
+}
