@@ -38,6 +38,8 @@ jobs:
       - name: Check test TLS
         run: bash scripts/ci/check.sh tls
       - run: npm ci
+      - name: Install Playwright video dependency
+        run: ./node_modules/.bin/playwright install ffmpeg
       - name: Native Access approval and management UI
         run: bash scripts/ci/check.sh access
         env:
