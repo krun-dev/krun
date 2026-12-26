@@ -45,9 +45,11 @@ func TestWorkerSiteBar(t *testing.T) {
 	}
 	domains := request(s, "GET", base+"/domains", admin, "")
 	var routing struct {
-		SiteBar workerapp.SiteBarView `json:"site_bar"`
+		Selected []string              `json:"selected"`
+		Revision int                   `json:"revision"`
+		SiteBar  workerapp.SiteBarView `json:"site_bar"`
 	}
-	if err := json.Unmarshal(domains.Body.Bytes(), &routing); err != nil || routing.SiteBar != v {
+	if err := json.Unmarshal(domains.Body.Bytes(), &routing); err != nil || routing.SiteBar != v || routing.Revision != 0 {
 		t.Fatalf("domain view: %s", domains.Body)
 	}
 	st, err := store.EdgeConfigState(t.Context(), []string{"svc-a"})
@@ -117,6 +119,12 @@ func TestWorkerSiteBar(t *testing.T) {
 		t.Fatal("worker change did not invalidate route")
 	} else {
 		generation = next
+	}
+	// Site-bar updates use an independent revision and must not conflict with
+	// concurrent domain updates still holding domains_revision=0.
+	domainPayload, _ := json.Marshal(map[string]any{"domains": routing.Selected, "expected_revision": 0})
+	if r := request(s, "PUT", base+"/domains", admin, string(domainPayload)); r.Code != 200 {
+		t.Fatalf("domain update after site-bar toggles should not conflict: %d %s", r.Code, r.Body)
 	}
 	const path = "/api/v1/system/config/site-bar"
 	set := func(key, payload string, want int) {

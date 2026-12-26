@@ -65,6 +65,8 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 		scope.Summary = true
 	case scopeWorkerActivity:
 		scope.WorkerActivityOnly = true
+	case scopeWorkerSiteBar:
+		scope.WorkerSiteBarOnly = true
 	case scopeWorkerSummary:
 		scope.Summary = true
 	case scopeCloudflareOrganization:
