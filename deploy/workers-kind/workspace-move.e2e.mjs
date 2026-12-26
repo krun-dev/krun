@@ -1,5 +1,6 @@
+import { kubectl } from "./target.mjs";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
@@ -7,25 +8,14 @@ import { resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const {
-  KUBECONFIG: kubeconfig,
-  KIND_CLUSTER_NAME: cluster,
   KRUN_UI_ORIGIN: origin,
   KRUN_CF_E2E_GATEWAY_ORIGIN: gateway,
   KRUN_TEST_WRANGLER_JS,
 } = process.env;
-assert(
-  kubeconfig && cluster && origin && gateway,
-  "Set the isolated kind context and both local origins",
-);
+assert(origin && gateway, "Set both local origins");
 for (const endpoint of [origin, gateway]) {
   assert.equal(new URL(endpoint).hostname, "127.0.0.1", "The fixture endpoints must be loopback");
 }
-const kube = (...args) =>
-  execFileSync("kubectl", ["--kubeconfig", kubeconfig, ...args], {
-    encoding: "utf8",
-    timeout: 30000,
-  });
-assert.equal(kube("config", "current-context").trim(), "kind-" + cluster);
 const binary = resolve(
   KRUN_TEST_WRANGLER_JS || "workers/builder/node_modules/wrangler/bin/wrangler.js",
 );
@@ -71,7 +61,7 @@ const callback = new URL(login.redirect_url, origin);
 await http(callback.pathname + callback.search, { status: 303 });
 const me = await http("/api/auth/me");
 if (!me.system_admin) {
-  kube(
+  kubectl(
     "exec",
     "-n",
     "workers-mvp",

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import {execFileSync,spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync,writeFileSync,openSync,closeSync,chmodSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
@@ -12,10 +12,8 @@ const evidenceDirectory=path.join(scriptDirectory,'evidence');
 const generatedDirectory=path.join(scriptDirectory,'generated');
 const evidencePath=name=>path.join(evidenceDirectory,name);
 const generatedPath=name=>path.join(generatedDirectory,name);
-const kubeconfig=process.env.KUBECONFIG;assert(kubeconfig,'KUBECONFIG must identify the intended kind cluster');
-const kubectl=(...args)=>execFileSync('kubectl',['--kubeconfig',kubeconfig,...args],{encoding:'utf8',timeout:180000});
-const clusterName=process.env.KIND_CLUSTER_NAME;assert(clusterName,'KIND_CLUSTER_NAME must identify the intended kind cluster');
-const expectedContext='kind-'+clusterName;assert.equal(kubectl('config','current-context').trim(),expectedContext,'Verification requires the intended kind context');
+import { kubectl } from './target.mjs';
+const kubeconfig=process.env.KUBECONFIG;
 const sql=query=>kubectl('exec','-n','workers-mvp','deploy/postgres','--','psql','-U','postgres','-d',process.env.KRUN_E2E_DATABASE||'krun_e2e','-tAc',query).trim();
 const bucket=process.env.KRUN_E2E_BUCKET||'krun-e2e';
 const storage='http://minio:9000/'+bucket;
@@ -102,7 +100,7 @@ mkdirSync(evidenceDirectory,{recursive:true});
 mkdirSync(generatedDirectory,{recursive:true});
 writeFileSync(evidencePath('transport-retries.json'),'[]');
 await startForward();
-await check('kind keeps console login off the Runtime API Service', async () => {
+await check('Kubernetes keeps console login off the Runtime API Service', async () => {
  const service = JSON.parse(kubectl('-n', 'workers-mvp', 'get', 'service', 'backend', '-o', 'json'));
  const ports = service.spec.ports.map(port => port.port);
  assert.deepEqual(ports, [9001]);
@@ -324,7 +322,10 @@ await check('control interruption during build resumes the durable Job',async()=
 await check('control interruption during publish resumes the Operation',async()=>{
  const queued=await api(base+'/environments/production/deployments','POST',{build_id:recoveryBuild.id,expected_revision:3,idempotency_key:randomUUID()},202);
  kubectl('rollout','restart','deployment/backend','-n','workers-mvp');kubectl('rollout','status','deployment/backend','-n','workers-mvp','--timeout=120s');await startForward();
- const done=await poll(base+'/operations/'+queued.id,['available']);assert.equal((await invoke(hostProd)).body.version,'v3-'+run);
+ const done=await poll(base+'/operations/'+queued.id,['available']);
+ const response=await invoke(hostProd);
+ assert.equal(response.status,200,'Production request after interrupted publish returned HTTP '+response.status);
+ assert.equal(response.body.version,'v3-'+run);
  const rollback=await api(base+'/environments/production/rollbacks','POST',{version_id:prodFirst.version_id,expected_revision:4,idempotency_key:randomUUID()},202);await poll(base+'/operations/'+rollback.id,['available']);
  assert.equal((await invoke(hostProd)).body.version,'v1-'+run);assert.equal((await api(base+'/environments/production/history')).items.length,5);
  return {operation:done.id,state:done.state,rollback:rollback.id};
@@ -647,4 +648,4 @@ await check('scaling a serving pool keeps the split and weight changes reuse the
  return { scaled_up: observed.size, scaled_down: remaining.size };
 });
 
-console.log('PASS '+evidence.length+' kind backend end-to-end checks');
+console.log('PASS '+evidence.length+' Kubernetes backend end-to-end checks');

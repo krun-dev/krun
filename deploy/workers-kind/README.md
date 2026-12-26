@@ -1,10 +1,44 @@
-# Workers kind 独立 E2E
+# Workers Kubernetes 独立 E2E
 
 本目录创建完整、独立的集群验收栈：backend、PostgreSQL、MinIO、builder、serving runtime、独立 validator
 和 kgateway 都在 kind 内。它不是日常开发环境；不要与
 [local-first](../../docs/local-dev.md) 同时运行。
 
-## 前置条件
+## CI 和本地整套验收
+
+使用干净的检出目录，预留本地端口 4380、4382、4383。两种环境都执行
+`bash scripts/ci/k8s-e2e.sh`，依次验证原生发布与故障恢复、CLI、Workspace 迁移和
+Cloudflare 兼容接口。脚本会重启控制面、替换 Pod、扩缩容并临时修改网关哈希键。
+只在专用测试集群运行。详细日志和临时凭据留在本机，禁止上传整个工作目录。
+
+GitHub 和本地 kind 模式需要 Docker、kind、Helm 3、kubectl、Go、Node.js 24、
+Python 3 和 OpenSSL。在仓库根目录执行以下命令，退出时会删除本次创建的临时集群。
+
+```bash
+npm ci
+npm ci --prefix workers/builder
+bash scripts/ci/kind-e2e.sh
+```
+
+已有的独立 Kubernetes 集群（包括 vCluster）使用标准 kubectl。管理员先安装与
+`gateway.sh` 同版本的 Gateway API 和 kgateway，再检查并应用
+`python3 deploy/workers-kind/cluster.py` 输出的命名空间、控制面权限和内部网关。
+平台必须为该集群保留 `workers-mvp`，每次仅运行一套验收。测试作业不能修改平台资源。
+
+在 shell 中指定单个 `KUBECONFIG` 和 `KRUN_E2E_CONTEXT`，取消 `KIND_CLUSTER_NAME`。
+准备镜像前执行 `bash deploy/workers-kind/prepare.sh amd64`。按本目录的 Dockerfile 构建
+backend、带测试 CA 的 builder、runtime 和 git-mock。只将 CA 公钥证书加入镜像。
+用环境变量 `KRUN_E2E_<组件>_IMAGE` 传入集群能拉取的不可变镜像引用，
+组件为 `BACKEND`、`BUILDER`、`RUNTIME`、`GIT`、`MINIO`、`LOGS`、`POSTGRES`。
+集群内作业设置 `KRUN_E2E_IN_CLUSTER=true`，直接连接两个 Gateway 的 ClusterIP。
+本地运行需要网关端口转发权限。数据库与对象存储用临时卷，清理测试栈会丢弃数据。
+
+```bash
+bash deploy/workers-kind/deploy.sh
+bash scripts/ci/k8s-e2e.sh
+```
+
+## 手动部署 kind 的前置条件
 
 - Docker、kubectl、Python 3、Node.js、Go 1.26、OpenSSL
 - 已安装 Gateway API、kgateway 和默认 StorageClass；启用 NetworkPolicy 时 CNI 必须支持它

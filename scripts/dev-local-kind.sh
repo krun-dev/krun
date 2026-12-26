@@ -15,7 +15,6 @@ fi
 export KRUN_E2E_ORIGIN="http://127.0.0.1:$port" KRUN_E2E_DATABASE=krun_dev KRUN_E2E_BUCKET=krun-dev
 # These objects belong to this dedicated local cluster.
 export KRUN_MANAGE_NETWORK_POLICIES=false
-helm_bin="${KRUN_DEV_HELM:-helm}"
 for tool in docker kind kubectl go node npm python3 openssl curl lsof; do
   command -v "$tool" >/dev/null || { echo "Missing development dependency: $tool" >&2; exit 1; }
 done
@@ -27,23 +26,7 @@ if [[ "${1:-}" != "--forward-only" ]]; then
     echo "Expected the dedicated local kind kubeconfig in $state" >&2
     exit 1
   fi
-  if ! kubectl get gatewayclass kgateway >/dev/null 2>&1; then
-    command -v "$helm_bin" >/dev/null || { echo "Install Helm to initialize the local Gateway." >&2; exit 1; }
-    kind_node="$KIND_CLUSTER_NAME-control-plane"
-    architecture="$(kubectl get node "$kind_node" -o jsonpath='{.status.nodeInfo.architecture}')"
-    for image in cr.kgateway.dev/kgateway-dev/kgateway:v2.3.6 cr.kgateway.dev/kgateway-dev/envoy-wrapper:v2.3.6; do
-      if [[ "$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null || true)" != "$architecture" ]]; then
-        docker pull --platform "linux/$architecture" "$image"
-      fi
-      docker save --platform "linux/$architecture" "$image" \
-        | docker exec -i "$kind_node" ctr --namespace=k8s.io images import --platform "linux/$architecture" -
-    done
-    kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.4.0/standard-install.yaml
-    for chart in kgateway-crds kgateway; do
-      "$helm_bin" upgrade --install "$chart" "oci://cr.kgateway.dev/kgateway-dev/charts/$chart" \
-        --version v2.3.6 --namespace kgateway-system --create-namespace --wait --timeout 180s
-    done
-  fi
+  bash deploy/workers-kind/gateway.sh
   if [[ ! -f .data/dev.yaml ]]; then
     cat >.data/dev.yaml <<'YAML'
 organization_self_service: true

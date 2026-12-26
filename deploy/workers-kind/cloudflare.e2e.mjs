@@ -1,7 +1,8 @@
+import { kubectl } from "./target.mjs";
 // Run against the isolated kind backend through its same-origin console entry.
 // All generated projects, CLI logs and credentials stay under ignored .data/.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { Agent, request as httpRequest } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -73,15 +74,6 @@ const callback = new URL(login.redirect_url, origin);
 await api(callback.pathname + callback.search, "GET", undefined, true, 303);
 const loginUser = await api("/api/auth/me", "GET", undefined, true);
 if (!loginUser.system_admin) {
-  const kubeconfig = process.env.KUBECONFIG;
-  const cluster = process.env.KIND_CLUSTER_NAME;
-  assert(kubeconfig && cluster, "Use the isolated kind kubeconfig and cluster name");
-  const kubectl = (...args) =>
-    execFileSync("kubectl", ["--kubeconfig", kubeconfig, ...args], {
-      encoding: "utf8",
-      timeout: 30000,
-    });
-  assert.equal(kubectl("config", "current-context").trim(), "kind-" + cluster);
   kubectl(
     "exec",
     "-n",

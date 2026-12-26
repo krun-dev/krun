@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import base64,json,pathlib,secrets,os,ipaddress,socket,re,hmac,hashlib
+from cluster import platform
 root=pathlib.Path(__file__).resolve().parent
 build_dir=root/'generated'
 dev_config=os.environ.get('KRUN_DEV_KIND_CONFIG')
@@ -16,7 +17,12 @@ if 'worker_secrets_key' not in credentials:
 git_mock_certificate=(build_dir/'git-mock.crt').read_text()
 git_mock_private_key=(build_dir/'git-mock.key').read_text()
 git_mock_ca=(build_dir/'git-mock-ca.crt').read_text()
-api_ips=[str(ipaddress.ip_address(x)) for x in os.environ['KRUN_KUBE_API_IPS'].split(',')]
+api_ips=[]
+if os.environ.get('KRUN_MANAGE_NETWORK_POLICIES') == 'true':
+ api_ips=[str(ipaddress.ip_address(x)) for x in os.environ['KRUN_KUBE_API_IPS'].split(',')]
+external=bool(os.environ.get('KRUN_E2E_CONTEXT'))
+if external and dev_config:
+ raise SystemExit('Local development configuration is only supported on kind')
 ns='workers-mvp';tag='20261013';items=[]
 database=os.environ.get('KRUN_E2E_DATABASE','krun_e2e')
 if not re.fullmatch(r'[a-z][a-z0-9_]{0,62}',database): raise SystemExit('Invalid KRUN_E2E_DATABASE')
@@ -24,7 +30,7 @@ bucket=os.environ.get('KRUN_E2E_BUCKET','krun-e2e')
 if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]',bucket): raise SystemExit('Invalid KRUN_E2E_BUCKET')
 def resource(kind,name,**fields):
  return {'apiVersion':fields.pop('apiVersion','v1'),'kind':kind,'metadata':{'name':name,'namespace':ns},**fields}
-items.append({'apiVersion':'v1','kind':'Namespace','metadata':{'name':ns,'labels':{'lab':'krun-workers-mvp'}}})
+if not external: items.extend(platform())
 def derive_token(key, label):
  return base64.urlsafe_b64encode(hmac.new(credentials[key].encode(),label.encode(),hashlib.sha256).digest()).decode().rstrip('=')
 
@@ -56,6 +62,7 @@ providers:
     type: dev
     name: kind 开发登录
 workers:
+  site_bar_guide_url: https://docs.krun.test/docs/
   reconcile_concurrency: 8
   namespace: workers-mvp
   builder_image: krun-worker-builder:20261013
@@ -209,6 +216,20 @@ workers:
       priority: 30
       base_url: https://gitlab.com
 '''
+if external:
+ images={
+  'postgres:18-alpine':os.environ['KRUN_E2E_POSTGRES_IMAGE'],
+  'krun-e2e-minio:20250907':os.environ['KRUN_E2E_MINIO_IMAGE'],
+  'victoriametrics/victoria-logs:v1.55.0':os.environ['KRUN_E2E_LOGS_IMAGE'],
+  f'krun-e2e-git-mock:{tag}':os.environ['KRUN_E2E_GIT_IMAGE'],
+  f'krun-workers-backend:{tag}':os.environ['KRUN_E2E_BACKEND_IMAGE'],
+  f'krun-worker-runtime:{tag}':os.environ['KRUN_E2E_RUNTIME_IMAGE'],
+  f'krun-worker-builder:{tag}':os.environ['KRUN_E2E_BUILDER_IMAGE'],
+ }
+ if not all(re.fullmatch(r'[A-Za-z0-9_./:-]+(@sha256:[a-f0-9]{64})?', image) for image in images.values()):
+  raise SystemExit('Invalid E2E image reference')
+ config=config.replace('builder_image: krun-worker-builder:20261013','builder_image: '+json.dumps(images[f'krun-worker-builder:{tag}']))
+ config=config.replace('builder_pull_policy: Never','builder_pull_policy: IfNotPresent')
 config=config.replace('krun-artifacts',bucket)
 console_origin = os.environ.get('KRUN_E2E_ORIGIN', 'http://127.0.0.1:4380').removesuffix('/')
 origin_match = re.fullmatch(r'http://127\.0\.0\.1(?::([1-9][0-9]{0,4}))?', console_origin)
@@ -236,11 +257,6 @@ if dev_config:
  items.append(resource('Secret','control-config',stringData={'control.yaml':config}))
 else:
  items.append(resource('ConfigMap','control-config',data={'control.yaml':config}))
-items.append(resource('ServiceAccount','workers-control'))
-items.append(resource('Role','workers-control',apiVersion='rbac.authorization.k8s.io/v1',rules=[{'apiGroups':[''],'resources':['pods'],'verbs':['get','list','delete']},{'apiGroups':[''],'resources':['secrets'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['batch'],'resources':['jobs'],'verbs':['get','list','create','patch','delete']},{'apiGroups':['discovery.k8s.io'],'resources':['endpointslices'],'verbs':['get','list']},{'apiGroups':['gateway.networking.k8s.io'],'resources':['httproutes'],'verbs':['get','list','create','patch','delete'] },{'apiGroups':['gateway.kgateway.dev'],'resources':['directresponses'],'verbs':['get','create','patch']}]))
-items.append(resource('RoleBinding','workers-control',apiVersion='rbac.authorization.k8s.io/v1',roleRef={'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'workers-control'},subjects=[{'kind':'ServiceAccount','name':'workers-control','namespace':ns}]))
-items.append({'apiVersion':'rbac.authorization.k8s.io/v1','kind':'Role','metadata':{'name':'workers-mvp-reader','namespace':'kgateway-system'},'rules':[{'apiGroups':['gateway.networking.k8s.io'],'resources':['gateways'],'resourceNames':['workers-mvp','workers-public'],'verbs':['get']}]})
-items.append({'apiVersion':'rbac.authorization.k8s.io/v1','kind':'RoleBinding','metadata':{'name':'workers-mvp-reader','namespace':'kgateway-system'},'roleRef':{'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'workers-mvp-reader'},'subjects':[{'kind':'ServiceAccount','name':'workers-control','namespace':ns}]})
 backend_image = f'krun-workers-backend:{tag}'
 deployment('backend', [
  {'name': 'backend', 'image': backend_image, 'imagePullPolicy': 'Never',
@@ -448,7 +464,7 @@ policy('backend',{'app':'backend'},ingress=[{'from':[{'podSelector':{'matchExpre
 repository_ips=set()
 if os.environ.get('KRUN_REPOSITORY_EGRESS_IPS'):
  repository_ips.update(str(ipaddress.ip_address(v)) for v in os.environ['KRUN_REPOSITORY_EGRESS_IPS'].split(','))
-else:
+elif os.environ.get('KRUN_MANAGE_NETWORK_POLICIES') == 'true':
  # Repository checkout uses Git smart HTTP against the configured origin
  # itself. api.github.com is also needed by the optional GitHub identity flow.
  for host in ['github.com','api.github.com','gitlab.com','gitlab.example.internal']:
@@ -476,18 +492,21 @@ for pool in ['default','isolated']:
  policy(f'{runtime}-execution',{'app':runtime},ingress=[{'from':[selector(runtime)],'ports':[tcp(8082)]}],egress=[{'to':[selector(runtime)],'ports':[tcp(8082)]}])
 policy('validator',{'role':'krun-validator'},ingress=[{'from':[selector('backend')],'ports':[tcp(8083)]}],egress=[{'to':[selector('backend')],'ports':[tcp(9001)]},{'to':[selector('minio')],'ports':[tcp(9000)]}])
 policy('tester',{'app':'tester'},egress=[{'to':[selector('minio')],'ports':[tcp(9000)]},{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kgateway-system'}}}],'ports':[tcp(8080)]}])
-# Private instance: the only Gateway any private host may attach to.
-items.append({'apiVersion':'gateway.networking.k8s.io/v1','kind':'Gateway','metadata':{'name':'workers-mvp','namespace':'kgateway-system'},'spec':{'gatewayClassName':'kgateway','listeners':[{'name':'private','port':8080,'protocol':'HTTP','allowedRoutes':{'namespaces':{'from':'Selector','selector':{'matchLabels':{'lab':'krun-workers-mvp'}}}}}]}})
-# Public instance: a distinct proxy deployment. Isolation lives on this
-# instance boundary, so no private hostname ever exists in its route table.
-items.append({'apiVersion':'gateway.networking.k8s.io/v1','kind':'Gateway','metadata':{'name':'workers-public','namespace':'kgateway-system'},'spec':{'gatewayClassName':'kgateway','listeners':[{'name':'public','port':8080,'protocol':'HTTP','allowedRoutes':{'namespaces':{'from':'Selector','selector':{'matchLabels':{'lab':'krun-workers-mvp'}}}}}]}})
-for name in ['workers-mvp','workers-public']:
- items.append({
-  'apiVersion':'gateway.kgateway.dev/v1alpha1','kind':'ListenerPolicy',
-  'metadata':{'name':f'{name}-stream-upgrade','namespace':'kgateway-system'},
-  'spec':{'targetRefs':[{'group':'gateway.networking.k8s.io','kind':'Gateway','name':name}],
-          'default':{'httpSettings':{'upgradeConfig':{'enabledUpgrades':['websocket']}}}},
- })
+if external:
+ # Only the platform operator owns namespaces, identities and the two gateways.
+ # Fail closed if a new cluster-scoped or cross-namespace resource is added.
+ items=[item for item in items if item['metadata'].get('namespace')==ns and
+        item['kind'] in ('Service','Secret','Deployment','ConfigMap','BackendConfigPolicy')]
+ for item in items:
+  item['metadata'].setdefault('labels',{})['lab']='krun-workers-mvp'
+  if item['kind']!='Deployment': continue
+  pod=item['spec']['template']['spec']
+  for container in pod['containers']:
+   container['image']=images[container['image']]
+   container['imagePullPolicy']='IfNotPresent'
+  for volume in pod.get('volumes',[]):
+   if volume.pop('persistentVolumeClaim',None):
+    volume['emptyDir']={'sizeLimit':'1Gi'}
 if dev_config:
  data_resources=[item for item in items if item['kind']=='Namespace' or item['metadata']['name'] in ('workers-credentials','control-config','postgres-data','postgres')]
  backend=next(item for item in items if item['kind']=='Deployment' and item['metadata']['name']=='backend')['spec']['template']['spec']

@@ -64,3 +64,25 @@ jobs:
         env:
           KRUN_TEST_CF: ${{ runner.temp }}/krun-cf/node_modules/.bin/cf
           KRUN_TEST_POSTGRES_URL: postgres://krun:krun_test@127.0.0.1:5432/krun_test?sslmode=disable
+  k8s-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Prepare kind and test clients
+        run: |
+          go install sigs.k8s.io/kind@v0.33.0
+          npm ci
+          npm ci --prefix workers/builder
+      - name: Run Kubernetes end-to-end tests
+        run: bash scripts/ci/kind-e2e.sh
