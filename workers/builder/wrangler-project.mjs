@@ -9,6 +9,7 @@ import globToRegExp from 'glob-to-regexp';
 import ignore from 'ignore';
 import {parse as parseJSONC,printParseErrorCode} from 'jsonc-parser';
 import {parse as parseTOML} from 'smol-toml';
+import {isSupportedCompatibilityDate} from './compatibility.mjs';
 
 const exec = promisify(execFile);
 
@@ -48,7 +49,7 @@ const hash=raw=>createHash('sha256').update(raw).digest('hex');
 const within=(root,target)=>target===root||target.startsWith(root+path.sep);
 const byteLength=value=>Buffer.byteLength(value,'utf8');
 const safeRelative=(name,maxBytes=240)=>typeof name==='string'&&name!==''&&byteLength(name)<=maxBytes&&!name.startsWith('/')&&!name.startsWith('../')&&!name.includes('\\')&&path.posix.normalize(name)===name&&!name.split('/').some(part=>part===''||part==='.'||part==='..')&&![...name].some(char=>{const code=char.codePointAt(0);return code<0x20||code===0x7f;});
-const validDate=value=>{const date=new Date(value+'T00:00:00Z');return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(date.valueOf())&&date.toISOString().slice(0,10)===value&&value>='2021-11-02'&&value<='2026-09-28';};
+const validDate=isSupportedCompatibilityDate;
 
 const contentType=name=>({
  '.html':'text/html; charset=utf-8','.htm':'text/html; charset=utf-8',
