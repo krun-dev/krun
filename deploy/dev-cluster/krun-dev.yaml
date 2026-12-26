@@ -446,6 +446,8 @@ data:
             (name = "assets.js", esModule = embed "/app/assets.js"),
             (name = "site-bar.js", esModule = embed "/app/site-bar.js"),
             (name = "service.js", esModule = embed "/app/service.js"),
+            (name = "otlp.js", esModule = embed "/app/otlp.js"),
+            (name = "manifest.js", esModule = embed "/app/manifest.js"),
             (name = "cache.js", esModule = embed "/app/cache.js"),
             (name = "storage/signature.js", esModule = embed "/app/storage/signature.js"),
             (name = "storage/signer.js", esModule = embed "/app/storage/signer.js"),

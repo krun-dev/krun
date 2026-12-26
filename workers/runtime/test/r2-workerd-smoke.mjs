@@ -683,6 +683,8 @@ const moduleNames = [
   "assets.js",
   "site-bar.js",
   "service.js",
+  "otlp.js",
+  "manifest.js",
   "cache.js",
   ...["binding", "metadata", "xml", "signature", "signer"].map((name) => "storage/" + name + ".js"),
 ];

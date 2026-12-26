@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  COMPATIBILITY_DATE_MAX,
+  COMPATIBILITY_DATE_MIN,
+  validateArtifactManifest,
+} from "../manifest.js";
+
+const helpers = {
+  exactKeys: (value, allowed) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    const set = new Set(allowed);
+    return Object.keys(value).every((key) => set.has(key));
+  },
+  safeModuleName: (name) => typeof name === "string" && name.length > 0 && !name.startsWith("/"),
+  sameStrings: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]),
+};
+
+function validManifest(overrides = {}) {
+  return {
+    schema_version: 2,
+    profile: "workerd-bundle-v2",
+    compatibility_date: COMPATIBILITY_DATE_MAX,
+    compatibility_flags: ["nodejs_compat"],
+    main_module: "index.js",
+    modules: [{ name: "index.js", type: "esm" }],
+    ...overrides,
+  };
+}
+
+test("validateArtifactManifest accepts valid bundle manifests at boundary dates", () => {
+  for (const date of [COMPATIBILITY_DATE_MIN, COMPATIBILITY_DATE_MAX]) {
+    const manifest = validManifest({ compatibility_date: date });
+    validateArtifactManifest(
+      manifest,
+      {
+        profile: "workerd-bundle-v2",
+        compatibility_date: date,
+        compatibility_flags: ["nodejs_compat"],
+      },
+      helpers,
+    );
+  }
+});
+
+test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and mismatches", () => {
+  assert.throws(
+    () =>
+      validateArtifactManifest(
+        validManifest({ compatibility_date: "2021-11-01" }),
+        { profile: "workerd-bundle-v2", compatibility_date: "2021-11-01", compatibility_flags: ["nodejs_compat"] },
+        helpers,
+      ),
+    /artifact manifest unsupported/,
+  );
+  assert.throws(
+    () =>
+      validateArtifactManifest(
+        validManifest({ compatibility_date: "2026-09-29" }),
+        { profile: "workerd-bundle-v2", compatibility_date: "2026-09-29", compatibility_flags: ["nodejs_compat"] },
+        helpers,
+      ),
+    /artifact manifest unsupported/,
+  );
+  assert.throws(
+    () =>
+      validateArtifactManifest(
+        validManifest({ compatibility_flags: ["nodejs_compat", "nodejs_compat"] }),
+        { profile: "workerd-bundle-v2", compatibility_date: COMPATIBILITY_DATE_MAX, compatibility_flags: ["nodejs_compat", "nodejs_compat"] },
+        helpers,
+      ),
+    /artifact manifest unsupported/,
+  );
+  assert.throws(
+    () =>
+      validateArtifactManifest(
+        validManifest(),
+        { profile: "workerd-bundle-v2", compatibility_date: COMPATIBILITY_DATE_MIN, compatibility_flags: ["nodejs_compat"] },
+        helpers,
+      ),
+    /artifact compatibility mismatch/,
+  );
+});
