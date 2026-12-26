@@ -1,6 +1,6 @@
 // Only the platform entrypoint uses this module. Never instrument service
 // bindings or look inside arbitrary worker streams.
-const maxBytes = 512 * 1024;
+const maxBytes = 25 * 1024 * 1024;
 const secureCookieName = "__Host-krun-site-bar";
 const plainCookieName = "krun-site-bar";
 const skipHeaders = [
@@ -76,7 +76,7 @@ export function isSiteBarNavigation(request) {
 //   render the 40px full-width top bar (manual close only, no layout-shift auto-hide).
 // - Otherwise, mount a lightweight floating pill on document.documentElement
 //   (never touching document.body) using Closed Shadow DOM + Popover Top Layer,
-//   with corner collision avoidance and hover/background-paused auto-fade.
+//   with 3-slot collision avoidance (right -> left -> center) and hover/background-paused auto-fade.
 function mountSiteBar(seconds, guide, secureCookie, plainCookie) {
   try {
     document.currentScript?.remove();
@@ -87,11 +87,16 @@ function mountSiteBar(seconds, guide, secureCookie, plainCookie) {
     )
       return;
 
-    const dismissed = () =>
-      document.cookie.split(";").some((pair) => {
-        const t = pair.trim();
-        return t === secureCookie + "=1" || t === plainCookie + "=1";
-      });
+    const dismissed = () => {
+      try {
+        return document.cookie.split(";").some((pair) => {
+          const t = pair.trim();
+          return t === secureCookie + "=1" || t === plainCookie + "=1";
+        });
+      } catch {
+        return false;
+      }
+    };
     if (dismissed()) return;
 
     const writeDismissCookie = () => {
@@ -154,22 +159,31 @@ function mountSiteBar(seconds, guide, secureCookie, plainCookie) {
       window.addEventListener("pageshow", onShow);
     };
 
-    const hasCornerConflict = (side) => {
+    const hasSlotConflict = (slotPos) => {
       if (innerWidth < 260 || innerHeight < 200) return true;
       const y = innerHeight - 34;
       const xs =
-        side === "right"
+        slotPos === "right"
           ? [innerWidth - 24, innerWidth - 100, innerWidth - 176]
-          : [24, 100, 176];
+          : slotPos === "left"
+            ? [24, 100, 176]
+            : [innerWidth / 2 - 76, innerWidth / 2, innerWidth / 2 + 76];
       const interactiveSelector =
         'a,button,input,select,textarea,[role="button"],[role="link"],[tabindex]:not([tabindex="-1"])';
       for (const x of xs) {
         if (x < 0 || x > innerWidth) continue;
         for (const el of document.elementsFromPoint(x, y)) {
           if (!el || el === document.documentElement || el === document.body) continue;
+          const style = getComputedStyle(el);
+          if (style.pointerEvents === "none" || style.visibility === "hidden" || style.opacity === "0")
+            continue;
           if (el.matches?.(interactiveSelector) || el.closest?.(interactiveSelector)) return true;
-          const pos = getComputedStyle(el).position;
-          if (pos === "fixed" || pos === "sticky") return true;
+          if (style.position === "fixed" || style.position === "sticky") {
+            const rect = el.getBoundingClientRect();
+            const isFullScreenBackdrop =
+              rect.width >= innerWidth * 0.85 && rect.height >= innerHeight * 0.85;
+            if (!isFullScreenBackdrop) return true;
+          }
         }
       }
       return false;
@@ -178,22 +192,34 @@ function mountSiteBar(seconds, guide, secureCookie, plainCookie) {
     const mountPill = () => {
       if (dismissed() || document.fullscreenElement) return;
       let side = null;
-      if (!hasCornerConflict("right")) side = "right";
-      else if (!hasCornerConflict("left")) side = "left";
+      if (!hasSlotConflict("right")) side = "right";
+      else if (!hasSlotConflict("left")) side = "left";
+      else if (!hasSlotConflict("center")) side = "center";
       if (!side) return;
 
       const host = document.createElement("krun-site-badge");
       host.setAttribute("popover", "manual");
-      const inset = side === "right" ? "auto 16px 16px auto" : "auto auto 16px 16px";
+      const hostPos =
+        side === "right"
+          ? "inset:auto 16px 16px auto;"
+          : side === "left"
+            ? "inset:auto auto 16px 16px;"
+            : "inset:auto auto 16px 50%;transform:translateX(-50%);";
       host.style.cssText =
-        "position:fixed;inset:" +
-        inset +
-        ";margin:0;padding:0;border:0;background:transparent;overflow:visible;z-index:2147483647;";
+        "position:fixed;" +
+        hostPos +
+        "margin:0;padding:0;border:0;background:transparent;overflow:visible;z-index:2147483647;";
 
       const shadow = host.attachShadow({ mode: "closed" });
       const sheet = new CSSStyleSheet();
-      const posRule = side === "right" ? "right:16px;left:auto;" : "left:16px;right:auto;";
-      const mobilePosRule = side === "right" ? "right:12px;" : "left:12px;";
+      const posRule =
+        side === "right"
+          ? "right:16px;left:auto;"
+          : side === "left"
+            ? "left:16px;right:auto;"
+            : "left:50%;right:auto;transform:translateX(-50%);";
+      const mobilePosRule =
+        side === "right" ? "right:12px;" : side === "left" ? "left:12px;" : "left:50%;";
       sheet.replaceSync(`
         :host {
           all: initial;
@@ -384,50 +410,15 @@ function snippet(env, policy) {
   );
 }
 
-// A Worker can misreport or omit Content-Length. Keep a strict byte budget and
-// avoid waiting indefinitely if it actually supplied a slow stream.
-async function boundedCopy(response, size) {
-  const reader = response.clone().body.getReader();
-  let timer;
-  const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(null), 150);
-  });
-  try {
-    const budget = size === null ? maxBytes : size;
-    const chunks = [];
-    let used = 0;
-    for (;;) {
-      const chunk = await Promise.race([reader.read(), timeout]);
-      if (!chunk) return null;
-      if (chunk.done) {
-        if (used === 0) return null;
-        if (size !== null && used !== size) return null;
-        const bytes = new Uint8Array(used);
-        let offset = 0;
-        for (const c of chunks) {
-          bytes.set(c, offset);
-          offset += c.byteLength;
-        }
-        return bytes;
-      }
-      if (chunk.value.byteLength > budget - used) return null;
-      chunks.push(chunk.value);
-      used += chunk.value.byteLength;
-    }
-  } finally {
-    clearTimeout(timer);
-    reader.cancel().catch(() => {});
-  }
-}
-
-// Never send a partial rewrite. Inspect a bounded copy and accept the output
-// only if it consists of the original bytes with one insertion.
-export async function siteBarResponse(env, response, size, policy = {}) {
+// Stream HTML through workerd's native HTMLRewriter without buffering the full
+// document in V8 memory. Supports static assets and dynamic Workers up to 25 MiB.
+export function siteBarResponse(env, response, size, policy = {}) {
   try {
     const h = response.headers;
     const validSize =
       size === null || (Number.isSafeInteger(size) && size > 0 && size <= maxBytes);
     if (
+      typeof HTMLRewriter !== "function" ||
       response.status !== 200 ||
       !response.body ||
       !validSize ||
@@ -440,50 +431,7 @@ export async function siteBarResponse(env, response, size, policy = {}) {
       return response;
     const script = snippet(env, policy);
     if (!script) return response;
-    const bytes = await boundedCopy(response, size);
-    if (!bytes) return response;
-    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-    const original = decoder.decode(bytes);
-    if (
-      !/<\/body\s*>/i.test(original) ||
-      /krun-site-bar-loader|krun-bar\.js|<krun-site-bar\b|<krun-site-badge\b|\bkrun-bar\b/i.test(
-        original,
-      )
-    )
-      return response;
-    let skip = false;
-    let bodies = 0;
-    const parser = new HTMLRewriter()
-      .on("meta", {
-        element(el) {
-          const charset = el.getAttribute("charset");
-          const equiv = el.getAttribute("http-equiv");
-          if (charset && !/^utf-8$/i.test(charset)) {
-            skip = true;
-          } else if (equiv) {
-            if (/content-type|refresh/i.test(equiv)) {
-              skip = true;
-            } else if (
-              /content-security-policy/i.test(equiv) &&
-              cspBlocksInlineScript(el.getAttribute("content"))
-            ) {
-              skip = true;
-            }
-          }
-        },
-      })
-      .on("body", {
-        element(el) {
-          bodies++;
-          el.onEndTag((tag) => tag.before(script, { html: true }));
-        },
-      });
-    const output = await parser.transform(new Response(bytes)).arrayBuffer();
-    if (skip || bodies !== 1) return response;
-    const result = decoder.decode(output);
-    const at = result.indexOf(script);
-    if (at < 0 || result.slice(0, at) + result.slice(at + script.length) !== original)
-      return response;
+
     const headers = new Headers(h);
     for (const key of [
       "etag",
@@ -501,9 +449,53 @@ export async function siteBarResponse(env, response, size, policy = {}) {
     const vary = headers.get("vary");
     if (!vary) headers.set("vary", "Cookie");
     else if (!/(?:^|,)\s*(?:\*|cookie)\s*(?:,|$)/i.test(vary)) headers.set("vary", `${vary}, Cookie`);
-    const changed = new Response(output, { status: 200, statusText: response.statusText, headers });
-    response.body.cancel().catch(() => {});
-    return changed;
+
+    let blocked = false;
+    let bodies = 0;
+    const rewriter = new HTMLRewriter()
+      .on("meta", {
+        element(el) {
+          const charset = el.getAttribute("charset");
+          const equiv = el.getAttribute("http-equiv");
+          if (charset && !/^utf-8$/i.test(charset)) {
+            blocked = true;
+          } else if (equiv) {
+            if (/content-type|refresh/i.test(equiv)) {
+              blocked = true;
+            } else if (
+              /content-security-policy/i.test(equiv) &&
+              cspBlocksInlineScript(el.getAttribute("content"))
+            ) {
+              blocked = true;
+            }
+          }
+        },
+      })
+      .on(
+        "script[data-krun-site-bar-loader], script[src*='krun-bar.js'], krun-site-bar, krun-site-badge, .krun-bar",
+        {
+          element() {
+            blocked = true;
+          },
+        },
+      )
+      .on("body", {
+        element(el) {
+          bodies++;
+          el.onEndTag((tag) => {
+            if (!blocked && bodies === 1) {
+              tag.before(script, { html: true });
+            }
+          });
+        },
+      });
+
+    const source = new Response(response.body, {
+      status: 200,
+      statusText: response.statusText,
+      headers,
+    });
+    return rewriter.transform(source);
   } catch {
     return response;
   }

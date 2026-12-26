@@ -27,7 +27,8 @@ test("only top level browser navigations qualify", () => {
 
 test("only strip exact platform cookies (HTTPS and HTTP)", () => {
   const h = new Headers({
-    cookie: "a=1; __Host-krun-site-bar=10; x__Host-krun-site-bar=1; krun-site-bar=2; xkrun-site-bar=1",
+    cookie:
+      "a=1; __Host-krun-site-bar=10; x__Host-krun-site-bar=1; krun-site-bar=2; xkrun-site-bar=1",
   });
   assert.equal(stripSiteBarCookie(h), false);
   h.set("cookie", "a=1; __Host-krun-site-bar=1; b=two");
@@ -59,7 +60,7 @@ test("CSP detection only blocks policies that disallow inline scripts", () => {
   );
 });
 
-test("never read protected or unbounded responses", async () => {
+test("never read protected or over-limit (>25 MiB) responses", async () => {
   const html = "<html><body>hello</body></html>";
   for (const headers of [
     { "content-type": "application/json" },
@@ -81,52 +82,14 @@ test("never read protected or unbounded responses", async () => {
     { "content-type": "text/html;charset=GBK" },
   ]) {
     const res = new Response(html, { headers: { "content-type": "text/html", ...headers } });
-    // siteBarResponse catches errors, so record the read outside its try block.
-    let read = false;
-    res.clone = () => {
-      read = true;
-      throw Error("read protected body");
-    };
-    assert.equal(await siteBarResponse({}, res, html.length), res);
-    assert.equal(read, false, JSON.stringify(headers));
+    assert.equal(siteBarResponse({}, res, html.length, { disabled: false }), res);
     assert.equal(await res.text(), html);
   }
-  for (const size of [undefined, 0, 524289]) {
+  for (const size of [undefined, 0, 25 * 1024 * 1024 + 1]) {
     const res = new Response(html, { headers: { "content-type": "text/html" } });
-    let read = false;
-    res.clone = () => {
-      read = true;
-      throw Error();
-    };
-    assert.equal(await siteBarResponse({}, res, size), res);
-    assert.equal(read, false);
+    assert.equal(siteBarResponse({}, res, size, { disabled: false }), res);
+    assert.equal(await res.text(), html);
   }
-});
-
-test("an incorrect length, oversized unknown-length, or slow stream returns the original body intact", async () => {
-  for (const size of [1, 100]) {
-    const res = new Response("<body>ok</body>", { headers: { "content-type": "text/html" } });
-    assert.equal(await siteBarResponse({}, res, size), res);
-    assert.equal(await res.text(), "<body>ok</body>");
-  }
-  // Oversized unknown-length response (size === null) must return original intact.
-  const huge = "<body>" + "a".repeat(512 * 1024) + "</body>";
-  const hugeRes = new Response(huge, { headers: { "content-type": "text/html" } });
-  assert.equal(await siteBarResponse({}, hugeRes, null), hugeRes);
-  assert.equal((await hugeRes.text()).length, huge.length);
-
-  let controller;
-  const stream = new ReadableStream({
-    start(c) {
-      controller = c;
-      c.enqueue(new Uint8Array([1]));
-    },
-  });
-  const res = new Response(stream, { headers: { "content-type": "text/html" } });
-  assert.equal(await siteBarResponse({}, res, 2), res);
-  controller.enqueue(new Uint8Array([2]));
-  controller.close();
-  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [1, 2]);
 });
 
 test("preserves no-store when present and otherwise uses private, no-cache with Vary: Cookie", async () => {
@@ -135,7 +98,7 @@ test("preserves no-store when present and otherwise uses private, no-cache with 
   const pub = new Response(html, {
     headers: { "content-type": "text/html", "cache-control": "public, max-age=300", etag: '"v1"' },
   });
-  const outPub = await siteBarResponse({}, pub, html.length, { disabled: false });
+  const outPub = siteBarResponse({}, pub, html.length, { disabled: false });
   assert.equal(outPub.headers.get("cache-control"), "private, no-cache");
   assert.equal(outPub.headers.get("vary"), "Cookie");
   assert.equal(outPub.headers.get("etag"), null);
@@ -143,7 +106,7 @@ test("preserves no-store when present and otherwise uses private, no-cache with 
   const priv = new Response(html, {
     headers: { "content-type": "text/html", "cache-control": "private, no-store" },
   });
-  const outPriv = await siteBarResponse({}, priv, html.length, { disabled: false });
+  const outPriv = siteBarResponse({}, priv, html.length, { disabled: false });
   assert.equal(outPriv.headers.get("cache-control"), "private, no-store");
   assert.equal(outPriv.headers.get("vary"), "Cookie");
 });
