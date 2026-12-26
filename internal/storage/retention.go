@@ -18,50 +18,61 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		return err
 	}
 
-	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_workspace_invitations WHERE invitation_id IN (
-		SELECT invitation_id FROM krun_workspace_invitations i
-		WHERE expires_at <= now() OR NOT EXISTS (SELECT 1 FROM krun_workspaces w WHERE w.workspace_id=i.workspace_id)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_workspace_invitations i WHERE i.invitation_id IN (
+		SELECT invitation_id FROM krun_workspace_invitations
+		WHERE expires_at <= now() OR NOT EXISTS (SELECT 1 FROM krun_workspaces w WHERE w.workspace_id=krun_workspace_invitations.workspace_id)
 		ORDER BY expires_at LIMIT 1000
-	)`); err != nil {
+	) AND (i.expires_at <= now() OR NOT EXISTS (SELECT 1 FROM krun_workspaces w WHERE w.workspace_id=i.workspace_id))`); err != nil {
 		return err
 	}
 
 	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_directory_grants WHERE (namespace,kind,target_id,user_id) IN (
 		SELECT namespace,kind,target_id,user_id FROM krun_directory_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000
-	)`); err != nil {
+	) AND expires_at<=now()`); err != nil {
 		return err
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_workspace_transfers WHERE transfer_id IN (
 		SELECT transfer_id FROM krun_workspace_transfers WHERE expires_at<=now()-interval '30 days' ORDER BY expires_at LIMIT 1000
-	)`); err != nil {
+	) AND expires_at<=now()-interval '30 days'`); err != nil {
 		return err
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_api_key_credentials WHERE expires_at IS NOT NULL AND (key_id,hash) IN (
-		SELECT key_id,hash FROM krun_api_key_credentials c WHERE expires_at IS NOT NULL
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_api_key_credentials c WHERE c.expires_at IS NOT NULL AND (c.key_id,c.hash) IN (
+		SELECT key_id,hash FROM krun_api_key_credentials
+		WHERE expires_at IS NOT NULL
 		AND (expires_at<=now() OR NOT EXISTS (
-			SELECT 1 FROM krun_api_keys k WHERE k.key_id=c.key_id AND NOT k.revoked
+			SELECT 1 FROM krun_api_keys k WHERE k.key_id=krun_api_key_credentials.key_id AND NOT k.revoked
 		)) ORDER BY expires_at LIMIT 1000
-	)`); err != nil {
+	) AND (c.expires_at<=now() OR NOT EXISTS (
+		SELECT 1 FROM krun_api_keys k WHERE k.key_id=c.key_id AND NOT k.revoked
+	))`); err != nil {
 		return err
 	}
 	at := now()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_address_claims WHERE label IN
-		(SELECT label FROM krun_worker_address_claims WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000)`); err != nil {
+		(SELECT label FROM krun_worker_address_claims WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000)
+		AND expires_at<=now()`); err != nil {
 		return err
 	}
 	// Idle timeout and absolute expiry match the checks in authenticate.
 	sessionCutoff := at.Add(-30 * time.Minute)
-	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_deployments WHERE deployment_id IN(SELECT d.deployment_id FROM krun_worker_deployments d WHERE d.expires_at<=now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=d.worker_id AND e.env_name=d.env_name) ORDER BY d.expires_at LIMIT 1000)`); err != nil {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_deployments d WHERE d.deployment_id IN (
+		SELECT deployment_id FROM krun_worker_deployments
+		WHERE expires_at<=now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=krun_worker_deployments.worker_id AND e.env_name=krun_worker_deployments.env_name)
+		ORDER BY expires_at LIMIT 1000
+	) AND (d.expires_at<=now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=d.worker_id AND e.env_name=d.env_name))`); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM krun_worker_retained_assets a WHERE (a.worker_id,a.env_name,a.version_id) IN (
+		SELECT worker_id,env_name,version_id FROM krun_worker_retained_assets r
+		WHERE r.expires_at <= now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=r.worker_id AND e.env_name=r.env_name)
+		ORDER BY expires_at LIMIT 1000
+	) AND (a.expires_at <= now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=a.worker_id AND e.env_name=a.env_name))`); err != nil {
 		return err
 	}
 	statements := []struct {
 		sql  string
 		args []any
 	}{
-		{`DELETE FROM krun_worker_retained_assets a WHERE (a.worker_id,a.env_name,a.version_id) IN (
-			SELECT worker_id,env_name,version_id FROM krun_worker_retained_assets r
-			WHERE r.expires_at <= now() OR NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=r.worker_id AND e.env_name=r.env_name)
-			ORDER BY expires_at LIMIT 1000)`, nil},
 		{`DELETE FROM krun_worker_asset_session_files WHERE NOT EXISTS(SELECT 1 FROM krun_worker_asset_sessions s WHERE s.session_id=krun_worker_asset_session_files.session_id AND s.expires_at > $1)`, []any{at}},
 		{`DELETE FROM krun_worker_asset_sessions WHERE expires_at <= $1`, []any{at}},
 		{`DELETE FROM krun_oauth_authorizations WHERE expires_at <= $1`, []any{at}},
@@ -75,6 +86,7 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		{`WITH expired AS (
    DELETE FROM krun_access_service_tokens WHERE ctid IN
    (SELECT ctid FROM krun_access_service_tokens WHERE expires_at <= now() OR revoked_at < now()-interval '1 day' LIMIT 1000)
+   AND (expires_at <= now() OR revoked_at < now()-interval '1 day')
    RETURNING worker_id,env_name
   ) SELECT krun_runtime_touch('access_policy',id) FROM (SELECT DISTINCT worker_id||'/'||env_name id FROM expired) targets`, nil},
 		{`DELETE FROM krun_access_handoffs WHERE expires_at <= $1`, []any{at}},
@@ -84,17 +96,20 @@ func (s *Store) RetainExpired(ctx context.Context) error {
 		{`DELETE FROM krun_worker_idempotency WHERE created_at <= $1`, []any{at.Add(-workerIdempotencyRetain)}},
 		{`DELETE FROM krun_worker_operations WHERE state IN ('succeeded','failed','available','superseded') AND created_at <= $1`, []any{at.Add(-workerOperationRetain)}},
 		{`UPDATE krun_worker_build_private SET log_key='' WHERE build_id IN (SELECT p.build_id FROM krun_worker_build_private p JOIN krun_worker_builds b ON b.build_id=p.build_id WHERE b.created_at<=$1 AND length(p.log_key)>0 ORDER BY b.created_at LIMIT 1000)`, []any{at.Add(-workerBuildLogRetain)}},
-		{`WITH victims AS MATERIALIZED (SELECT version_id FROM krun_worker_versions rel WHERE rel.created_at<=$1
- AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE rel.version_id IN (e.version_id,e.candidate_version_id))
+		{`WITH victims AS MATERIALIZED (SELECT version_id, use_revision FROM krun_worker_versions rel WHERE rel.created_at<=$1
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.version_id=rel.version_id)
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.candidate_version_id=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE e.confirmed_version_id=rel.version_id)
- AND NOT EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE rel.version_id IN (d.version_id,d.candidate_version_id))
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE d.version_id=rel.version_id)
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_deployments d WHERE d.candidate_version_id=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_retained_assets a WHERE a.version_id=rel.version_id AND a.expires_at>now())
  AND NOT EXISTS(SELECT 1 FROM krun_worker_history h WHERE h.version_id=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_versions src CROSS JOIN LATERAL jsonb_each(src.service_bindings) b WHERE b.value->>'version_id'=rel.version_id)
  AND NOT EXISTS(SELECT 1 FROM krun_worker_environments src CROSS JOIN LATERAL jsonb_each(src.service_bindings) b WHERE b.value->>'version_id'=rel.version_id)
- AND NOT EXISTS(SELECT 1 FROM krun_worker_operations o WHERE rel.version_id IN (o.version_id,o.candidate_version_id))
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_operations o WHERE o.version_id=rel.version_id)
+ AND NOT EXISTS(SELECT 1 FROM krun_worker_operations o WHERE o.candidate_version_id=rel.version_id)
  ORDER BY rel.created_at LIMIT 1000)
- DELETE FROM krun_worker_versions WHERE version_id IN(SELECT version_id FROM victims)`, []any{at.Add(-WorkerArtifactRetain)}},
+ DELETE FROM krun_worker_versions v USING victims WHERE v.version_id=victims.version_id AND v.use_revision=victims.use_revision`, []any{at.Add(-WorkerArtifactRetain)}},
 		{`DELETE FROM krun_worker_secret_versions WHERE secret_version_id IN (SELECT secret.secret_version_id FROM krun_worker_secret_versions secret WHERE secret.created_at<=$1
  AND NOT EXISTS(SELECT 1 FROM krun_worker_environments e WHERE krun_jsonb_values(e.secret_bindings) @> ARRAY[secret.secret_version_id])
  AND NOT EXISTS(SELECT 1 FROM krun_worker_versions v WHERE krun_jsonb_values(v.secret_bindings) @> ARRAY[secret.secret_version_id])

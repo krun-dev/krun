@@ -87,7 +87,13 @@ func (s *Service) WorkerEnvironmentCreate(ctx context.Context, st *domain.State,
 	if previews >= limit {
 		return nil, Read, domain.Conflict("ENVIRONMENT_LIMIT", "Too many preview environments")
 	}
-	env := domain.WorkerEnvironment{Name: in.Name, Enabled: true, ConfigRevision: 1, Variables: map[string]any{}, SecretVersions: map[string]string{}}
+	floor := 0
+	for _, h := range st.Workers.Histories[t.ID+"/"+in.Name] {
+		if h.Revision > floor {
+			floor = h.Revision
+		}
+	}
+	env := domain.WorkerEnvironment{Name: in.Name, Enabled: true, ConfigRevision: 1, Revision: floor, MinHistoryRevision: floor, Variables: map[string]any{}, SecretVersions: map[string]string{}}
 	if ws.PreviewBase != nil && !in.IgnoreBase {
 		env.Variables = domain.CloneWorkerVariables(ws.PreviewBase.Variables)
 		env.R2Bindings = domain.CloneR2Bindings(ws.PreviewBase.R2Bindings)

@@ -80,6 +80,9 @@ func writeWorkersDiff(ctx context.Context, tx pgx.Tx, before, after *domain.Stat
 	if err := writeVersionsWithPin(ctx, tx, bw, aw, false); err != nil {
 		return err
 	}
+	if err := pinReferencedVersions(ctx, tx, bw, aw); err != nil {
+		return err
+	}
 	if err := writeDeployments(ctx, tx, bw, aw); err != nil {
 		return err
 	}
@@ -220,9 +223,12 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					}
 				}
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_environments
-					(worker_id, env_name, enabled, config_revision, variables, deployment_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, service_bindings, gradual_asset_retention_seconds)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::jsonb,'{}'::jsonb),$12,$13,COALESCE(NULLIF($14::jsonb,'null'::jsonb),'{}'::jsonb),$15) ON CONFLICT (worker_id, env_name) DO NOTHING`,
-					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds)
+					(worker_id, env_name, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, service_bindings, gradual_asset_retention_seconds)
+					VALUES ($1,$2,$3,$4,$5,
+						GREATEST($6::integer, COALESCE((SELECT max(revision) FROM krun_worker_history WHERE worker_id=$1 AND env_name=$2), 0)),
+						GREATEST($16::integer, COALESCE((SELECT max(revision) FROM krun_worker_history WHERE worker_id=$1 AND env_name=$2), 0)),
+						$7,$8,$9,$10,COALESCE($11::jsonb,'{}'::jsonb),$12,$13,COALESCE(NULLIF($14::jsonb,'null'::jsonb),'{}'::jsonb),$15) ON CONFLICT (worker_id, env_name) DO NOTHING`,
+					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds, env.MinHistoryRevision)
 				if err != nil {
 					return err
 				}
@@ -266,6 +272,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					return domain.Conflict("REVISION_CONFLICT", "Environment configuration changed")
 				}
 				if err := supersedeEnvironmentOperations(ctx, tx, id, name, "Environment deleted"); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_deployments WHERE worker_id=$1 AND env_name=$2`, id, name); err != nil {
 					return err
 				}
 				if err := deleteWorkerAccess(ctx, tx, id, name); err != nil {
@@ -713,6 +722,122 @@ func pinVersionArtifacts(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerSt
 
 func writeVersions(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
 	return writeVersionsWithPin(ctx, tx, bw, aw, true)
+}
+
+// pinReferencedVersions increments use_revision on every existing version row
+// newly referenced by deployments, operations, or service bindings in this
+// transaction. Acquiring row locks in deterministic version_id order forces
+// RetainExpired's version GC to serialize against new references under Read
+// Committed MVCC so neither side can leave a dangling reference.
+func pinReferencedVersions(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
+	type versionPinKey struct {
+		versionID string
+		scoped    bool
+		orgID     string
+		workerID  string
+		envName   string
+	}
+	byKey := map[versionPinKey]bool{}
+	addScoped := func(versionID, orgID, workerID, envName string, required bool) {
+		if versionID == "" {
+			return
+		}
+		k := versionPinKey{versionID: versionID, scoped: true, orgID: orgID, workerID: workerID, envName: envName}
+		byKey[k] = byKey[k] || required
+	}
+	addBinding := func(versionID string) {
+		if versionID == "" {
+			return
+		}
+		byKey[versionPinKey{versionID: versionID}] = true
+	}
+
+	for id, d := range aw.Deployments {
+		if _, existed := bw.Deployments[id]; existed {
+			continue
+		}
+		addScoped(d.Version, d.Organization, d.Worker, d.Environment, true)
+		addScoped(d.Candidate, d.Organization, d.Worker, d.Environment, true)
+	}
+	for id, op := range aw.Operations {
+		if _, existed := bw.Operations[id]; existed {
+			continue
+		}
+		// Operations accompanying a deployment already require the version via
+		// the deployment pin above; standalone operations still bump
+		// use_revision when the version row exists so GC cannot race them.
+		addScoped(op.Version, op.Organization, op.Worker, op.Environment, false)
+		addScoped(op.Candidate, op.Organization, op.Worker, op.Environment, false)
+	}
+	for id, svc := range aw.Workers {
+		oldSvc := bw.Workers[id]
+		oldEnvs := domain.StorageWorkerEnvironments(oldSvc)
+		for name, env := range domain.StorageWorkerEnvironments(svc) {
+			oldEnv, existed := oldEnvs[name]
+			for bName, b := range env.ServiceBindings {
+				if b.Version == "" {
+					continue
+				}
+				if existed && oldEnv.ServiceBindings[bName] == b {
+					continue
+				}
+				addBinding(b.Version)
+			}
+		}
+	}
+	for id, v := range aw.Versions {
+		if _, existed := bw.Versions[id]; existed {
+			continue
+		}
+		for _, b := range v.ServiceBindings {
+			addBinding(b.Version)
+		}
+	}
+	if len(byKey) == 0 {
+		return nil
+	}
+	pins := make([]versionPinKey, 0, len(byKey))
+	for p := range byKey {
+		pins = append(pins, p)
+	}
+	sort.Slice(pins, func(i, j int) bool {
+		if pins[i].versionID != pins[j].versionID {
+			return pins[i].versionID < pins[j].versionID
+		}
+		if pins[i].scoped != pins[j].scoped {
+			return pins[i].scoped
+		}
+		if pins[i].orgID != pins[j].orgID {
+			return pins[i].orgID < pins[j].orgID
+		}
+		if pins[i].workerID != pins[j].workerID {
+			return pins[i].workerID < pins[j].workerID
+		}
+		return pins[i].envName < pins[j].envName
+	})
+	for _, p := range pins {
+		var (
+			tag interface{ RowsAffected() int64 }
+			err error
+		)
+		if p.scoped {
+			tag, err = tx.Exec(ctx, `UPDATE krun_worker_versions
+				SET use_revision = use_revision + 1
+				WHERE version_id=$1 AND org_id=$2 AND worker_id=$3 AND env_name=$4`,
+				p.versionID, p.orgID, p.workerID, p.envName)
+		} else {
+			tag, err = tx.Exec(ctx, `UPDATE krun_worker_versions
+				SET use_revision = use_revision + 1
+				WHERE version_id=$1`, p.versionID)
+		}
+		if err != nil {
+			return err
+		}
+		if byKey[p] && tag.RowsAffected() != 1 {
+			return domain.Conflict("VERSION_UNAVAILABLE", "Version is no longer available")
+		}
+	}
+	return nil
 }
 
 func writeVersionsWithPin(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState, pinArtifacts bool) error {

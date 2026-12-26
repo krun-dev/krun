@@ -130,25 +130,36 @@ func (w *Controller) CollectArtifactAssets(ctx context.Context, a domain.WorkerA
 	return true, nil
 }
 
-func (w *Controller) removeObjectKeys(ctx context.Context, bucket string, keys []string) error {
+func (w *Controller) removeObjectKeysWithFailures(ctx context.Context, bucket string, keys []string) ([]string, error) {
 	if len(keys) == 0 {
-		return nil
+		return nil, nil
 	}
 	objects := make(chan objectstore.ObjectInfo, len(keys))
 	for _, key := range keys {
 		objects <- objectstore.ObjectInfo{Key: key}
 	}
 	close(objects)
-	var failures []error
+	var (
+		failedKeys []string
+		failures   []error
+	)
 	for result := range w.S3.RemoveObjects(ctx, bucket, objects, objectstore.RemoveObjectsOptions{}) {
 		if result.Err != nil {
+			if result.ObjectName != "" {
+				failedKeys = append(failedKeys, result.ObjectName)
+			}
 			failures = append(failures, result.Err)
 		}
 	}
 	if err := errors.Join(failures...); err != nil {
-		return err
+		return failedKeys, err
 	}
-	return ctx.Err()
+	return nil, ctx.Err()
+}
+
+func (w *Controller) removeObjectKeys(ctx context.Context, bucket string, keys []string) error {
+	_, err := w.removeObjectKeysWithFailures(ctx, bucket, keys)
+	return err
 }
 
 // collectWorkerObjects bounds every object family produced by builds and edge
@@ -256,28 +267,67 @@ func (w *Controller) CollectWorkerObjects(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+const maxObjectGCRetryQueue = 2000
+
 func (w *Controller) RemoveWorkerObjects(ctx context.Context, prefix string, remove func(string, time.Time) bool) error {
 	if w.objectGCAfter == nil {
 		w.objectGCAfter = map[string]string{}
 	}
+	if w.objectGCRetry == nil {
+		w.objectGCRetry = map[string][]string{}
+	}
+	var failures []error
+	if pending := w.objectGCRetry[prefix]; len(pending) > 0 {
+		failedKeys, err := w.removeObjectKeysWithFailures(ctx, w.Config.ArtifactStorage.Bucket, pending)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("retry expired artifact objects under %q: %w", prefix, err))
+			if len(failedKeys) > 0 {
+				w.objectGCRetry[prefix] = failedKeys
+			}
+		} else {
+			delete(w.objectGCRetry, prefix)
+		}
+	}
+
 	count := 0
+	var toDelete []string
+	lastKey := ""
 	listCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for object := range w.S3.ListObjects(listCtx, w.Config.ArtifactStorage.Bucket, objectstore.ListObjectsOptions{Prefix: prefix, Recursive: true, StartAfter: w.objectGCAfter[prefix], MaxKeys: 500}) {
 		if object.Err != nil {
-			return fmt.Errorf("list artifact objects under %q: %w", prefix, object.Err)
+			failures = append(failures, fmt.Errorf("list artifact objects under %q: %w", prefix, object.Err))
+			return errors.Join(failures...)
 		}
 		if remove(object.Key, object.LastModified) {
-			if err := w.S3.RemoveObject(ctx, w.Config.ArtifactStorage.Bucket, object.Key, objectstore.RemoveObjectOptions{}); err != nil {
-				return fmt.Errorf("delete expired artifact object under %q: %w", prefix, err)
-			}
+			toDelete = append(toDelete, object.Key)
 		}
-		w.objectGCAfter[prefix] = object.Key
+		lastKey = object.Key
 		count++
 		if count >= 500 {
-			return nil
+			break
 		}
 	}
-	delete(w.objectGCAfter, prefix)
-	return nil
+	if len(toDelete) > 0 {
+		failedKeys, err := w.removeObjectKeysWithFailures(ctx, w.Config.ArtifactStorage.Bucket, toDelete)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("delete expired artifact objects under %q: %w", prefix, err))
+			if len(failedKeys) == 0 {
+				// Without per-object failure attribution, keep the cursor in place so the batch retries.
+				return errors.Join(failures...)
+			}
+			// Record failed items in the bounded retry queue before advancing the cursor.
+			queue := append(w.objectGCRetry[prefix], failedKeys...)
+			if len(queue) > maxObjectGCRetryQueue {
+				queue = queue[:maxObjectGCRetryQueue]
+			}
+			w.objectGCRetry[prefix] = queue
+		}
+	}
+	if count >= 500 && lastKey != "" {
+		w.objectGCAfter[prefix] = lastKey
+	} else {
+		delete(w.objectGCAfter, prefix)
+	}
+	return errors.Join(failures...)
 }

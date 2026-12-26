@@ -211,11 +211,26 @@ func (s *Store) ConfirmOperation(ctx context.Context, id, pool string, target Ru
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO krun_worker_history (worker_id, env_name, revision, version_id, operation_id, kind, created_at)
+	tag, err = tx.Exec(ctx, `INSERT INTO krun_worker_history (worker_id, env_name, revision, version_id, operation_id, kind, created_at)
 		SELECT worker_id, env_name, deployment_revision, version_id, operation_id, kind, now()
 		FROM krun_worker_operations WHERE operation_id=$1
-		ON CONFLICT (worker_id, env_name, revision) DO NOTHING`, id); err != nil {
+		ON CONFLICT (worker_id, env_name, revision) DO NOTHING`, id)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var matches bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM krun_worker_history h
+			JOIN krun_worker_operations o ON o.operation_id=$1
+			WHERE h.worker_id=o.worker_id AND h.env_name=o.env_name AND h.revision=o.deployment_revision
+			  AND h.version_id=o.version_id AND h.operation_id=o.operation_id
+		)`, id).Scan(&matches); err != nil {
+			return err
+		}
+		if !matches {
+			return errors.New("worker history revision conflict: existing entry points to a different version")
+		}
 	}
 	// Keep retiring manifests readable through convergence and a bounded
 	// request drain. An intervening publish carries pending refs forward.
