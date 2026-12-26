@@ -2969,8 +2969,7 @@ async function serveWorkerRequest(
         : rawLength === null
           ? null
           : Number(rawLength);
-    if (!asset || size <= assetCacheFileMax(env))
-      return siteBarResponse(env, out, size, globalSiteBar);
+    return siteBarResponse(env, out, size, globalSiteBar);
   }
   return out;
 }

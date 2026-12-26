@@ -5,7 +5,7 @@ description: 用控制台或 CLI 管理 Worker 的品牌标识（自动悬浮胶
 
 开启后，KRUN 会按站点接入方式自动选择合适形态展示品牌标识，访客可点击「我也想建站」打开建站指南。**新旧 Worker 默认开启，普通站点无需修改源码或加载 SDK：**
 
-- **未预留占位符的站点（自动注入）**：在页面右下角展示**轻量悬浮胶囊**，挂载在 `<html>` 末尾的独立 Closed Shadow DOM + Popover Top Layer 中，**不修改 `<body>` 结构、不改变页面高度（0 布局偏移）**。右下角存在交互元素或固定浮窗时自动切到左下角，两角均冲突时自动退让。
+- **未预留占位符的站点（自动注入）**：在页面右下角展示**轻量悬浮胶囊**，挂载在 `<html>` 末尾的独立 Closed Shadow DOM + Popover Top Layer 中，**不修改 `<body>` 结构、不改变页面高度（0 布局偏移）**。自动按「右下 → 左下 → 底部居中」避让交互元素与角落浮动组件，三处均冲突时自动退让。
 - **预留了占位符的站点（模板接入）**：在页面预留的 `<div data-krun-site-bar hidden></div>` 中展示 **40px 黑色全宽顶栏**，与页面自身布局融为一体。
 
 开启只表示允许展示，遇到受保护或不适合注入的页面会自动原样透传。
@@ -84,9 +84,9 @@ node examples/site-bar/preview.mjs
 
 ## 为什么某些页面没有显示
 
-- 仅处理浏览器顶层 GET 导航，要求状态为 200、UTF-8 HTML 且不超过 512 KiB，包含完整的 `</body>` 结束标签（支持静态资产以及未声明 `Content-Length` 的动态 Worker / SSR 响应，并在 150ms 超时预算内安全读取）。浏览器未发送所需导航请求头时也会跳过。
+- 仅处理浏览器顶层 GET 导航，要求状态为 200、UTF-8 HTML 且不超过 25 MiB，包含完整的 `</body>` 结束标签（全程走 `workerd` 原生流式 `HTMLRewriter`，零整页缓冲，支持大体积单文件原型、静态资产及未声明 `Content-Length` 的动态 Worker / SSR 响应）。浏览器未发送所需导航请求头时也会跳过。
 - API 请求、iframe、下载、范围请求、压缩内容、显式 `transfer-encoding` 流、限制内联脚本的 CSP（`script-src-elem`/`script-src`/`default-src` 不允许 `'unsafe-inline'` 或含 nonce/hash）、`no-transform`、`immutable` 或带完整性签名的页面会跳过。仅含 `frame-ancestors` 等无关指令的 CSP 不会被误杀。检测到旧版 KRUN 顶栏时也会跳过。
-- 自动注入模式下，全屏状态或右下角与左下角同时存在交互元素/固定浮窗时会自动退让跳过。强制刷新前，请先检查站点开关、Cookie 和浏览器缓存。不要为了显示品牌标识而降低安全策略。
+- 自动注入模式下，全屏状态或右下、左下、底部居中三处同时存在交互元素/角落浮窗时会自动退让跳过（忽略 `pointer-events: none` 与全屏 `fixed` 背景层）。强制刷新前，请先检查站点开关、Cookie 和浏览器缓存。不要为了显示品牌标识而降低安全策略。
 
 组件使用独立的 Closed Shadow DOM，不修改原有 JS 文件，自动注入模式也不触碰 `<body>` 子节点与页面高度。运行时会向 HTML 末尾插入一段自清理脚本；实际发生注入时，原页未声明 `no-store` 的响应会设为 `Cache-Control: private, no-cache` 与 `Vary: Cookie`（保留 bfcache 并阻止共享缓存污染），原页已声明 `no-store` 的响应保持 `private, no-store`。依赖原始响应字节完整性校验的站点，请关闭此开关。
 
