@@ -8,6 +8,8 @@
 !site-bar.js
 !cache.js
 !service.js
+!otlp.js
+!manifest.js
 !storage.js
 !storage/
 !storage/**

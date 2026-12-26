@@ -567,6 +567,8 @@ export class SmokeManagement extends Management {
     "assets.js",
     "site-bar.js",
     "service.js",
+    "otlp.js",
+    "manifest.js",
     "cache.js",
     "storage/binding.js",
     "storage/metadata.js",
