@@ -29,16 +29,17 @@ func (s *Server) cloudflareRoutes(m *recordingMux) {
 		return s.workerObjects(st, p, r)
 	}
 	for _, route := range s.cf.Routes(objects) {
+		var scope readScopeMode
 		if route.Pattern == "POST "+cfPrefix+"/accounts/{account}/move" {
-			m.useScope(scopeNone)
+			scope = scopeNone
 		} else if route.Pattern == "GET "+cfPrefix+"/accounts/{account}/members" ||
 			route.Pattern == "GET "+cfPrefix+"/accounts/{account}/members/{member}" {
-			m.useScope(scopeWorkspaceDirectory)
+			scope = scopeWorkspaceDirectory
 		} else if route.AccountScope {
-			m.useScope(scopeCloudflareAccounts)
+			scope = scopeCloudflareAccounts
 		} else {
-			m.useScope(scopeCloudflareOrganization)
+			scope = scopeCloudflareOrganization
 		}
-		m.HandleFunc(route.Pattern, route.Handler)
+		m.handleFunc(scope, route.Pattern, route.Handler)
 	}
 }

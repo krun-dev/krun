@@ -12,13 +12,13 @@ import (
 )
 
 func (s *Server) organizationInvitationRoutes(m *recordingMux) {
-	m.useScope(scopeNone)
+	none := m.scoped(scopeNone)
 	base := "/api/v1/orgs/{org}/invitation-links"
-	m.HandleFunc("GET "+base, s.organizationInvitationManage)
-	m.HandleFunc("POST "+base, s.organizationInvitationManage)
-	m.HandleFunc("DELETE "+base+"/{invitation}", s.organizationInvitationManage)
-	m.HandleFunc("POST /api/v1/invitation-links/preview", s.organizationInvitationPreview)
-	m.HandleFunc("POST /api/v1/invitation-links/accept", s.organizationInvitationAccept)
+	none.HandleFunc("GET "+base, s.organizationInvitationManage)
+	none.HandleFunc("POST "+base, s.organizationInvitationManage)
+	none.HandleFunc("DELETE "+base+"/{invitation}", s.organizationInvitationManage)
+	none.HandleFunc("POST /api/v1/invitation-links/preview", s.organizationInvitationPreview)
+	none.HandleFunc("POST /api/v1/invitation-links/accept", s.organizationInvitationAccept)
 }
 
 func (s *Server) invitationCredentials(r *http.Request) (authCredentials, error) {

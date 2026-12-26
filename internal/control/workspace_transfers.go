@@ -8,12 +8,12 @@ import (
 )
 
 func (s *Server) workspaceTransferRoutes(m *recordingMux) {
-	m.useScope(scopeNone)
+	none := m.scoped(scopeNone)
 	const base = "/api/v1/workspace-transfers"
-	m.HandleFunc("POST "+base, s.protected(true, s.planWorkspaceTransfer))
-	m.HandleFunc("GET "+base+"/{transfer}", s.protected(true, s.getWorkspaceTransfer))
-	m.HandleFunc("POST "+base+"/{transfer}/approvals", s.protected(true, s.approveWorkspaceTransfer))
-	m.HandleFunc("POST "+base+"/{transfer}/execute", s.protected(true, s.executeWorkspaceTransfer))
+	none.HandleFunc("POST "+base, s.protected(true, s.planWorkspaceTransfer))
+	none.HandleFunc("GET "+base+"/{transfer}", s.protected(true, s.getWorkspaceTransfer))
+	none.HandleFunc("POST "+base+"/{transfer}/approvals", s.protected(true, s.approveWorkspaceTransfer))
+	none.HandleFunc("POST "+base+"/{transfer}/execute", s.protected(true, s.executeWorkspaceTransfer))
 }
 
 func (s *Server) workspaceTransferView(st *State, r *http.Request, t domain.WorkspaceTransfer, status int) (any, int, error) {

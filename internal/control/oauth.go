@@ -12,13 +12,13 @@ import (
 const oauthPrefix = "/api/auth/oauth"
 
 func (s *Server) oauthRoutes(m *recordingMux) {
-	m.useScope(scopeNone)
-	m.HandleFunc("GET "+oauthPrefix+"/authorize", s.oauthAuthorize)
-	m.HandleFunc("POST "+oauthPrefix+"/device/auth", s.oauthDeviceStart)
-	m.HandleFunc("GET "+oauthPrefix+"/requests/{request}", s.oauthRequest)
-	m.HandleFunc("POST "+oauthPrefix+"/requests/{request}", s.oauthDecide)
-	m.HandleFunc("POST "+oauthPrefix+"/token", s.oauthToken)
-	m.HandleFunc("POST "+oauthPrefix+"/revoke", s.oauthRevoke)
+	none := m.scoped(scopeNone)
+	none.HandleFunc("GET "+oauthPrefix+"/authorize", s.oauthAuthorize)
+	none.HandleFunc("POST "+oauthPrefix+"/device/auth", s.oauthDeviceStart)
+	none.HandleFunc("GET "+oauthPrefix+"/requests/{request}", s.oauthRequest)
+	none.HandleFunc("POST "+oauthPrefix+"/requests/{request}", s.oauthDecide)
+	none.HandleFunc("POST "+oauthPrefix+"/token", s.oauthToken)
+	none.HandleFunc("POST "+oauthPrefix+"/revoke", s.oauthRevoke)
 }
 func (s *Server) oauthError(w http.ResponseWriter, r *http.Request, err error) {
 	var oauth *authapp.OAuthError

@@ -44,37 +44,47 @@ const (
 )
 
 type recordingMux struct {
-	*http.ServeMux
+	mux    *http.ServeMux
+	scopes map[string]readScopeMode
+}
 
-	scopes  map[string]readScopeMode
-	current readScopeMode
+// scopedMux binds one explicit readScopeMode to route registrations without
+// mutating shared state on recordingMux.
+type scopedMux struct {
+	root  *recordingMux
+	scope readScopeMode
 }
 
 func newRecordingMux() *recordingMux {
 	return &recordingMux{
-		ServeMux: http.NewServeMux(),
-		scopes:   map[string]readScopeMode{},
+		mux:    http.NewServeMux(),
+		scopes: map[string]readScopeMode{},
 	}
 }
 
-// useScope applies to every route registered after it.
-func (m *recordingMux) useScope(mode readScopeMode) {
-	m.current = mode
+func (m *recordingMux) scoped(mode readScopeMode) scopedMux {
+	if mode == scopeUnset {
+		panic("read scope must be explicitly declared")
+	}
+	return scopedMux{root: m, scope: mode}
 }
 
-func (m *recordingMux) HandleFunc(pattern string, handler http.HandlerFunc) {
-	m.record(pattern)
-	m.ServeMux.HandleFunc(pattern, handler)
+func (m *recordingMux) handleFunc(mode readScopeMode, pattern string, handler http.HandlerFunc) {
+	m.scoped(mode).HandleFunc(pattern, handler)
 }
 
-func (m *recordingMux) Handle(pattern string, handler http.Handler) {
-	m.record(pattern)
-	m.ServeMux.Handle(pattern, handler)
-}
-
-func (m *recordingMux) record(pattern string) {
-	if m.current == scopeUnset {
+func (s scopedMux) HandleFunc(pattern string, handler http.HandlerFunc) {
+	if s.scope == scopeUnset {
 		panic("route " + pattern + " does not declare a read scope")
 	}
-	m.scopes[pattern] = m.current
+	s.root.scopes[pattern] = s.scope
+	s.root.mux.HandleFunc(pattern, handler)
+}
+
+func (s scopedMux) Handle(pattern string, handler http.Handler) {
+	if s.scope == scopeUnset {
+		panic("route " + pattern + " does not declare a read scope")
+	}
+	s.root.scopes[pattern] = s.scope
+	s.root.mux.Handle(pattern, handler)
 }
