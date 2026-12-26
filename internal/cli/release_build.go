@@ -61,13 +61,13 @@ func (b releaseBuild) validate(f *pflag.FlagSet) error {
 	return nil
 }
 
-func (b releaseBuild) resolve(ctx context.Context, c *Client, action, base, env, releaseKey string) (string, error) {
+func (b releaseBuild) resolve(ctx context.Context, c *Client, target workerScope, action, base, env, releaseKey string) (string, error) {
 	if b.id != "" {
 		return b.id, nil
 	}
 	buildKey := "cli-build-" + securetoken.Digest(action+"\x00"+releaseKey)
 	if b.localPath != "" {
-		return b.resolveLocal(ctx, c, base, env, buildKey)
+		return b.resolveLocal(ctx, c, target, base, env, buildKey)
 	}
 
 	input := map[string]any{"environment": env}
@@ -84,17 +84,17 @@ func (b releaseBuild) resolve(ctx context.Context, c *Client, action, base, env,
 	if err := c.request(ctx, "POST", base+"/builds", input, &build, false); err != nil {
 		return "", err
 	}
-	return b.wait(ctx, c, base, build.ID, "repository")
+	return b.wait(ctx, c, target, base, build.ID, "repository")
 }
 
-func (b releaseBuild) wait(ctx context.Context, c *Client, base, id, source string) (string, error) {
+func (b releaseBuild) wait(ctx context.Context, c *Client, target workerScope, base, id, source string) (string, error) {
 	if id == "" {
 		return "", errors.New("build response did not include a build ID")
 	}
 	fmt.Fprintln(c.Err, "Build ID:", id)
 	_, err := c.waitForResult(ctx, base+"/builds/"+url.PathEscape(id), id, b.timeout, buildTerminal)
 	if err != nil {
-		return "", fmt.Errorf("%s build: %w; inspect with krun build logs --build %s", source, err, id)
+		return "", fmt.Errorf("%s build: %w; inspect with %s", source, err, target.buildLogsCommand(id))
 	}
 	return id, nil
 }

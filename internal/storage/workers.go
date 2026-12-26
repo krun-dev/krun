@@ -298,6 +298,11 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 				if err := deleteEnvironmentConfigurations(ctx, tx, id, name); err != nil {
 					return err
 				}
+				if name != "production" && name != domain.PreviewBaseName {
+					if _, err := tx.Exec(ctx, `DELETE FROM krun_worker_versions WHERE worker_id=$1 AND env_name=$2`, id, name); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}

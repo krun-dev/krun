@@ -264,6 +264,18 @@ pub(crate) fn protect(
     Ok(())
 }
 
+fn error_message(status: u16) -> &'static str {
+    match status {
+        400 => "invalid request",
+        401 => "authentication required",
+        403 => "access request denied",
+        404 => "route not found",
+        410 => "environment disabled",
+        503 => "service not ready",
+        _ => "request failed",
+    }
+}
+
 pub(crate) async fn filter(
     session: &mut Session,
     agent: &Agent,
@@ -276,7 +288,7 @@ pub(crate) async fn filter(
         Ok(Some(reply)) => reply,
         Err(status) => browser::Reply::json(
             status,
-            json!({"error":"access request denied","status":status}),
+            json!({"error": error_message(status), "status": status}),
         ),
     };
     reply.write(session).await?;
@@ -584,5 +596,16 @@ mod tests {
         ] {
             assert!(static_args("static.test", &invalid).is_err());
         }
+    }
+
+    #[test]
+    fn error_messages_distinguish_unready_and_missing_routes_from_access_denial() {
+        assert_eq!(error_message(400), "invalid request");
+        assert_eq!(error_message(401), "authentication required");
+        assert_eq!(error_message(403), "access request denied");
+        assert_eq!(error_message(404), "route not found");
+        assert_eq!(error_message(410), "environment disabled");
+        assert_eq!(error_message(503), "service not ready");
+        assert_eq!(error_message(500), "request failed");
     }
 }

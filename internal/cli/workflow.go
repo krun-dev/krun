@@ -159,6 +159,21 @@ func (s workerScope) resolvedPath(f *pflag.FlagSet) (string, error) {
 	return base + "/" + url.PathEscape(*s.worker), nil
 }
 
+func (s workerScope) buildLogsCommand(id string) string {
+	parts := []string{"krun", "build", "logs"}
+	if s.org != nil && *s.org != "" {
+		parts = append(parts, "--org", *s.org)
+	}
+	if s.workspace != nil && *s.workspace != "" {
+		parts = append(parts, "--workspace", *s.workspace)
+	}
+	if s.worker != nil && *s.worker != "" {
+		parts = append(parts, "--worker", *s.worker)
+	}
+	parts = append(parts, "--build", id)
+	return strings.Join(parts, " ")
+}
+
 func (s workerScope) collectionPath(f *pflag.FlagSet) (string, error) {
 	if err := resolveScopedPath(f, "workers", s.org, s.workspace, s.worker); err != nil {
 		return "", err
