@@ -188,7 +188,8 @@ func TestDeployLocalUpload(t *testing.T) {
 			wantCalls = append(wantCalls, "GET /builds/bld_fixture")
 			switch tc.buildState {
 			case "failed":
-				if err == nil || !strings.Contains(err.Error(), "compile error") || out.Len() != 0 {
+				wantHint := "inspect with krun build logs --org org-a --worker wrk_a --build bld_fixture"
+				if err == nil || !strings.Contains(err.Error(), "compile error") || !strings.Contains(err.Error(), wantHint) || out.Len() != 0 {
 					t.Fatalf("build failure: %v, stdout: %s", err, &out)
 				}
 			case "queued":
@@ -260,6 +261,54 @@ func TestDeployRejectsUnsupportedLocalFiles(t *testing.T) {
 				t.Fatalf("invalid local source: got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestDeployFailedBuildLogsHintWithoutDefaultOrg(t *testing.T) {
+	const worker = "/api/v1/orgs/org-a/workspaces/ws-a/workers/wrk-a"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := r.Method + " " + strings.TrimPrefix(r.URL.Path, worker)
+		w.Header().Set("Content-Type", "application/json")
+		switch call {
+		case "POST /environments/production/local-builds":
+			w.WriteHeader(http.StatusAccepted)
+			fmt.Fprint(w, `{"kind":"worker","build":{"id":"bld-fail-1","state":"queued"}}`)
+		case "GET /builds/bld-fail-1":
+			fmt.Fprint(w, `{"id":"bld-fail-1","state":"failed","error":"Unexpected end of file"}`)
+		case "GET /builds/bld-fail-1/logs":
+			fmt.Fprint(w, `{"log":"Unexpected end of file\n"}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	source := filepath.Join(dir, "site")
+	writeLocalDeployFixture(t, filepath.Join(source, "index.html"), []byte("<h1>Hi</h1>"))
+	profile := filepath.Join(dir, "profile.yaml")
+	writeLocalDeployFixture(t, profile, []byte("endpoint: "+server.URL+"\n"))
+	t.Setenv("KRUN_ENDPOINT", "")
+	t.Setenv("KRUN_TOKEN", "fixture-ci-key")
+
+	err := Run(t.Context(), []string{
+		"deploy", "--org", "org-a", "--workspace", "ws-a", "--worker", "wrk-a",
+		"--env", "production", "--revision", "0", "--path", source, "--profile", profile,
+	}, strings.NewReader(""), io.Discard, io.Discard)
+	wantHint := "krun build logs --org org-a --workspace ws-a --worker wrk-a --build bld-fail-1"
+	if err == nil || !strings.Contains(err.Error(), wantHint) {
+		t.Fatalf("deploy failure = %v, want hint %q", err, wantHint)
+	}
+
+	// Verify the suggested command works as-is with the same org-less profile.
+	var logOut bytes.Buffer
+	hintArgs := append(strings.Fields(strings.TrimPrefix(wantHint, "krun ")), "--profile", profile)
+	if err := Run(t.Context(), hintArgs, strings.NewReader(""), &logOut, io.Discard); err != nil {
+		t.Fatalf("suggested build logs command failed: %v", err)
+	}
+	if !strings.Contains(logOut.String(), "Unexpected end of file") {
+		t.Fatalf("unexpected build logs output: %s", logOut.String())
 	}
 }
 

@@ -393,11 +393,18 @@ func TestCallbackFailuresAndRateLimitsDoNotAppendAuditRows(t *testing.T) {
 	s, store := testServer(t)
 	path := "/api/auth/local/callback?state=invalid&code=invalid"
 	var last *httptest.ResponseRecorder
-	for i := 0; i < 121; i++ {
+	rateLimited := false
+	// Allow up to two full 1-minute windows so crossing a minute boundary mid-loop
+	// still deterministically hits the 120/min auth rate limit.
+	for i := 0; i < 242; i++ {
 		last = browserRequest(s, http.MethodGet, path, nil, nil)
+		if strings.Contains(last.Header().Get("Location"), "RATE_LIMITED") {
+			rateLimited = true
+			break
+		}
 	}
-	if location := last.Header().Get("Location"); !strings.Contains(location, "RATE_LIMITED") {
-		t.Fatalf("callback was not rate limited: status=%d location=%q", last.Code, location)
+	if !rateLimited {
+		t.Fatalf("callback was not rate limited: status=%d location=%q", last.Code, last.Header().Get("Location"))
 	}
 	if len(testAudits(t, store)) != 0 {
 		t.Fatalf("attacker-controlled callback failures appended %d audit rows", len(testAudits(t, store)))

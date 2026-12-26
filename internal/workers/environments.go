@@ -133,6 +133,16 @@ func (s *Service) WorkerEnvironmentDelete(ctx context.Context, st *domain.State,
 			delete(st.Workers.Configurations, id)
 		}
 	}
+	for id, version := range st.Workers.Versions {
+		if version.Worker == t.ID && version.Environment == env {
+			delete(st.Workers.Versions, id)
+		}
+	}
+	for id, deployment := range st.Workers.Deployments {
+		if deployment.Worker == t.ID && deployment.Environment == env {
+			delete(st.Workers.Deployments, id)
+		}
+	}
 	delete(ws.Environments, env)
 	ws.PreviewRevision++
 	st.Workers.Workers[t.ID] = ws

@@ -23,7 +23,7 @@ const (
 	localBuildFilesMax   = 4096
 )
 
-func (b releaseBuild) resolveLocal(ctx context.Context, c *Client, base, env, buildKey string) (string, error) {
+func (b releaseBuild) resolveLocal(ctx context.Context, c *Client, target workerScope, base, env, buildKey string) (string, error) {
 	scope, err := environmentPath(base, env)
 	if err != nil {
 		return "", err
@@ -49,7 +49,7 @@ func (b releaseBuild) resolveLocal(ctx context.Context, c *Client, base, env, bu
 	if err := c.request(ctx, http.MethodPost, endpoint, payload, &result, false); err != nil {
 		return "", err
 	}
-	return b.wait(ctx, c, base, result.Build.ID, "local")
+	return b.wait(ctx, c, target, base, result.Build.ID, "local")
 }
 
 func localBuildPayload(ctx context.Context, source string) (requestPayload, error) {

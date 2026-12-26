@@ -133,7 +133,7 @@ func (c *Client) deploy(ctx context.Context, action string, args []string, loadS
 	input := map[string]any{"expected_revision": current, "idempotency_key": releaseKey}
 	switch {
 	case action == "deploy":
-		buildID, err := build.resolve(ctx, c, action, base, *env, releaseKey)
+		buildID, err := build.resolve(ctx, c, target, action, base, *env, releaseKey)
 		if err != nil {
 			return err
 		}
@@ -292,7 +292,7 @@ func (c *Client) versionUpload(ctx context.Context, args []string) error {
 		return err
 	}
 	releaseKey := c.submissionKey(*key)
-	buildID, err := build.resolve(ctx, c, "versions upload", base, *env, releaseKey)
+	buildID, err := build.resolve(ctx, c, target, "versions upload", base, *env, releaseKey)
 	if err != nil {
 		return err
 	}

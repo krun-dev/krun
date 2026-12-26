@@ -47,14 +47,30 @@ func TestWorkerRecreatedPreviewIsolation(t *testing.T) {
 	if r := request(s, "GET", path+"/history", admin, ""); r.Code != 404 {
 		t.Errorf("history of deleted preview returned %d", r.Code)
 	}
+	if r := request(s, "GET", base+"/versions/"+op.Version, admin, ""); r.Code != 404 {
+		t.Errorf("version of deleted preview returned %d", r.Code)
+	}
+	if r := request(s, "GET", base+"/versions?environment=fix-demo", admin, ""); r.Code != 200 || strings.Contains(r.Body.String(), op.Version) {
+		t.Errorf("deleted preview version still listed: status=%d body=%s", r.Code, r.Body.String())
+	}
 	if r := request(s, "POST", previews, admin, `{"name":"fix-demo"}`); r.Code != 200 {
 		t.Fatal(r.Code, r.Body.String())
 	}
 	if r := request(s, "GET", path+"/history", admin, ""); r.Code != 200 || strings.Contains(r.Body.String(), op.Version) {
 		t.Error("prior preview history visible", r.Code, r.Body.String())
 	}
+	if r := request(s, "GET", base+"/versions?environment=fix-demo", admin, ""); r.Code != 200 || strings.Contains(r.Body.String(), op.Version) {
+		t.Error("prior preview version visible", r.Code, r.Body.String())
+	}
+	if r := request(s, "GET", base+"/versions/"+op.Version, admin, ""); r.Code != 404 {
+		t.Errorf("prior preview version detail returned %d", r.Code)
+	}
+	r = request(s, "POST", path+"/deployments", admin, `{"version_id":"`+op.Version+`","expected_revision":1,"idempotency_key":"republish"}`)
+	if r.Code != 404 {
+		t.Errorf("republish prior preview version returned %d: %s", r.Code, r.Body.String())
+	}
 	r = request(s, "POST", path+"/rollbacks", admin, `{"version_id":"`+op.Version+`","expected_revision":1,"idempotency_key":"after"}`)
-	if r.Code != 409 || !strings.Contains(r.Body.String(), "ROLLBACK_NOT_PUBLISHED") {
-		t.Error("rollback to deleted preview", r.Code, r.Body.String())
+	if r.Code != 404 {
+		t.Errorf("rollback to deleted preview returned %d: %s", r.Code, r.Body.String())
 	}
 }
