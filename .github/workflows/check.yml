@@ -11,7 +11,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check migration immutability
-        run: ./scripts/check-migrations.sh "origin/${{ github.base_ref }}"
+        run: bash scripts/ci/check.sh migrations "origin/$GITHUB_BASE_REF"
   check:
     runs-on: ubuntu-latest
     services:
@@ -35,64 +35,30 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - name: Check test TLS
+        run: bash scripts/ci/check.sh tls
       - run: npm ci
-      - name: Test native Krun Access approval in Chrome
-        run: go test -count=1 -v -tags accessbrowser ./internal/control -run '^TestAccessApprovalBrowser$'
+      - name: Native Access approval and management UI
+        run: bash scripts/ci/check.sh access
         env:
           KRUN_TEST_BROWSER_CHANNEL: chrome
           KRUN_TEST_POSTGRES_URL: postgres://krun:krun_test@127.0.0.1:5432/krun_test?sslmode=disable
-      - name: Check frontend formatting
-        run: npm run check:web-format
-      - run: npm run test:permissions
-      - run: npm run test:i18n
-      - run: npm --prefix web test
-      - run: npm run build
-      - run: make check-secrets check-static-build
-      - run: npm ci --prefix workers/builder && npm test --prefix workers/builder
-      - name: Test real Cloudflare Vite plugin build
-        run: npm run test:vite --prefix workers/builder
-      - run: docker build -t krun-worker-builder:test workers/builder
-      - name: Smoke-test builder image isolation
-        run: >-
-          docker run --rm --read-only
-          --tmpfs /tmp:rw,noexec,nosuid,size=16m
-          -e HOME=/tmp -e WRANGLER_SEND_METRICS=false
-          -e WRANGLER_LOG_PATH=/tmp/wrangler.log
-          --entrypoint sh krun-worker-builder:test -c
-          'test "$(id -u)" = 1000 &&
-          test ! -e /app/package-lock.json &&
-          test ! -e /usr/local/lib/node_modules/npm &&
-          test ! -e /usr/local/bin/npm &&
-          test ! -e /usr/local/bin/npx &&
-          test ! -e /app/node_modules/npm/node_modules/undici &&
-          test ! -e /app/node_modules/npm/node_modules/ip-address &&
-          test ! -e /app/node_modules/npm/node_modules/tar &&
-          test ! -e /app/node_modules/npm/node_modules/glob &&
-          test ! -e /app/node_modules/npm/node_modules/minimatch &&
-          test ! -e /app/node_modules/npm/node_modules/promzard &&
-          test "$(node_modules/.bin/wrangler --version | tail -n 1)" = 4.173.1'
-      - run: npm ci --prefix workers/runtime && npm test --prefix workers/runtime
-      - name: Smoke-test the resource configuration agent, execution pool and version metrics
-        run: |
-          docker build -t krun-worker-runtime:test workers/runtime
-          runtime_smoke() {
-            docker run --rm --cpus 4 --memory 8g --read-only --tmpfs /tmp:rw,mode=1777 \
-              --mount "type=bind,src=$PWD/workers/runtime/test,dst=/app/test,readonly" \
-              --mount "type=bind,src=$PWD/workers/runtime/node_modules/ws,dst=/app/node_modules/ws,readonly" \
-              -e KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor \
-              -e KRUN_TEST_EXPECT_CPU_METRICS=1 -e KRUN_TEST_EXPECT_MEMORY_METRICS=1 \
-              krun-worker-runtime:test node /app/test/r2-workerd-smoke.mjs "$@"
-          }
-          runtime_smoke
-          runtime_smoke --access
-      - run: npm ci --prefix examples/workers-fullstack && npm test --prefix examples/workers-fullstack && npm run build --prefix examples/workers-fullstack
-      - run: go vet ./...
+      - name: Check frontend, docs, CLI and storage models
+        run: bash scripts/ci/check.sh web
+      - name: Install Worker dependencies
+        run: npm ci --prefix workers/builder && npm ci --prefix workers/runtime
+      - name: Check Workers and Cloudflare Vite
+        run: bash scripts/ci/check.sh workers
+      - name: Build and smoke-test builder image
+        run: bash scripts/ci/docker-smoke.sh builder
+      - name: Build and smoke-test runtime image
+        run: bash scripts/ci/docker-smoke.sh runtime
+      - name: Check fullstack example
+        run: bash scripts/ci/check.sh example
       - name: Install Cloudflare CLI for protocol tests
         run: npm install --prefix "$RUNNER_TEMP/krun-cf" --ignore-scripts --no-save cf@1.1.0
-      - run: make test-go
+      - name: Go vet, race tests and builds
+        run: bash scripts/ci/check.sh go
         env:
           KRUN_TEST_CF: ${{ runner.temp }}/krun-cf/node_modules/.bin/cf
-          KRUN_TEST_WRANGLER_JS: ${{ github.workspace }}/workers/builder/node_modules/wrangler/bin/wrangler.js
-          KRUN_TEST_WRANGLER: ${{ github.workspace }}/workers/builder/node_modules/.bin/wrangler
           KRUN_TEST_POSTGRES_URL: postgres://krun:krun_test@127.0.0.1:5432/krun_test?sslmode=disable
-      - run: go build ./cmd/krun ./cmd/krun-server
