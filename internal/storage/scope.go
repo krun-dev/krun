@@ -15,7 +15,7 @@ type ReadScope struct {
 	Search, Workspace, DirectoryOrg                              string
 	NewestFirst                                                  *CreationCursor
 	WorkspaceDiscovery                                           bool
-	WorkspaceDirectory                                           bool
+	WorkspaceDirectory, WorkspacePolicies                        bool
 	Limit                                                        int
 	Summary                                                      bool
 	ActorOnly, AllOrganizations                                  bool
@@ -69,6 +69,25 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 }
 
 func scopePredicate(table string, scope ReadScope) string {
+	if scope.WorkspacePolicies {
+		// Restrict policy subjects to the requested workspace. Preserve
+		// the actor's membership, group and parent grants for authorization.
+		const workspace = `scope_kind='workspace' AND scope_id=$9`
+		switch table {
+		case "krun_users":
+			return `user_id=$1 OR user_id IN (SELECT subject_id FROM krun_assignments WHERE subject_kind='user' AND ` + workspace + `)`
+		case "krun_groups":
+			return `(scope_kind='system' OR scope_id=$2) AND (group_id IN (SELECT group_id FROM krun_group_members WHERE user_id=$1)
+				OR group_id IN (SELECT subject_id FROM krun_assignments WHERE subject_kind='group' AND ` + workspace + `))`
+		case "krun_assignments":
+			return `(` + workspace + `) OR ((scope_kind='system' OR scope_kind='organization' AND scope_id=$2)
+				AND (subject_kind='user' AND subject_id=$1 OR subject_kind='group' AND subject_id IN (SELECT group_id FROM krun_group_members WHERE user_id=$1)))`
+		case "krun_resources", "krun_worker_buckets":
+			return "false"
+		case "krun_api_keys":
+			return `key_id=$4`
+		}
+	}
 	if scope.OrganizationWide && (table == "krun_directory_grants" || table == "krun_access_blocks") {
 		return `user_id=$1 OR (kind='organization' AND target_id=$2)`
 	}

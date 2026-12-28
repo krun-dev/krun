@@ -30,6 +30,7 @@ export function UserPicker({
   // Keep search text out of the parent form and its submission payload.
   const [draft, setDraft] = useState("");
   const [selected, setSelected] = useState<Match>();
+  const [pastedID, setPastedID] = useState("");
   const [focused, setFocused] = useState(false);
   const [result, setResult] = useState<{ url: string; items: Match[]; error?: boolean }>();
   const [index, setIndex] = useState(-1);
@@ -48,7 +49,12 @@ export function UserPicker({
     const timer = setTimeout(() => {
       api<List<Match>>(url, "GET", undefined, controller.signal)
         .then((data) => {
-          if (!controller.signal.aborted) setResult({ url, items: data.items });
+          if (controller.signal.aborted) return;
+          // A pasted legacy ID must match an actual local ID, never just
+          // a name, email or LDAP account. Typed searches require selection.
+          const exact = pastedID && pastedID === q && data.items.find((user) => user.user_id === q);
+          if (exact) select(exact);
+          else setResult({ url, items: data.items });
         })
         .catch(() => {
           if (!controller.signal.aborted) setResult({ url, items: [], error: true });
@@ -58,8 +64,9 @@ export function UserPicker({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [url]);
+  }, [url, pastedID]);
   function select(user: Match) {
+    setPastedID("");
     setSelected(user);
     setDraft("");
     onChange(user.user_id);
@@ -95,6 +102,8 @@ export function UserPicker({
           setSelected(undefined);
           const text = e.target.value;
           const local = /^usr-[a-zA-Z0-9_-]+$/.test(text.trim());
+          const pasted = (e.nativeEvent as InputEvent).inputType === "insertFromPaste";
+          setPastedID(!local && pasted ? text.trim() : "");
           setDraft(local ? "" : text);
           onChange(local ? text.trim() : "");
         }}

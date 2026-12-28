@@ -200,3 +200,21 @@ func TestDirectoryWorkspaceNamesRequireAnAllowedMemberSession(t *testing.T) {
 	st.AccessBlocks[domain.DirectoryKey("organization", "a", user.ID)] = domain.AccessBlock{Kind: "organization", TargetID: "a", UserID: user.ID}
 	check(0)
 }
+
+func TestLegacyDirectoryDiscoveryDoesNotListMembers(t *testing.T) {
+	svc, st, user := fixture()
+	delete(st.Members, domain.MemberKey("a", user.ID))
+	g := domain.DirectoryGrant{Kind: "organization", TargetID: "a", UserID: user.ID, Role: "member", Expires: time.Now().Add(time.Hour)}
+	for _, role := range []string{"member", authorization.DepartmentMember, authorization.DepartmentWorkspaceCreator} {
+		g.Role = role
+		st.DirectoryGrants["dept"] = g
+		list, err := svc.Members(st, target("a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := authorization.OrganizationMember(st, user, "a")
+		if active != (role != "member") || (len(list) == 1) != active || !authorization.DirectoryMember(st, user, "a") {
+			t.Fatalf("directory role %s: active=%v list=%v", role, active, list)
+		}
+	}
+}

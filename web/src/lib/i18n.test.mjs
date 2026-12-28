@@ -42,9 +42,10 @@ test("one organization membership is distinct from resource editor and administr
   await setLanguage("en");
   assert.deepEqual(["organization_super_admin", "member", "viewer"].map(roleLabel), [
     "Organization administrator",
-    "Organization members",
+    "Organization member",
     "Read only",
   ]);
+  assert.equal(t("组织成员"), "Organization members");
   assert.notEqual(roleLabel("member"), roleLabel("resource_editor"));
   assert.equal(roleLabel("system_admin"), "System administrator");
   await setLanguage("zh-CN");

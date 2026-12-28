@@ -295,3 +295,52 @@ func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
 	}
 	mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_admin", "", 200, nil)
 }
+
+func TestCreatorPersonalAccessIgnoresPlatformPrivileges(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		delete(st.Members, memberKey("org-b", "admin"))
+	})
+	const token = "krun_cli_admin"
+	for _, org := range []string{"org-a", "org-b"} {
+		var w domain.Workspace
+		base := "/api/v1/orgs/" + org + "/workspaces"
+		mustWorkspaceRequest(t, s, "POST", base, token, `{"name":"Created"}`, 201, &w)
+		var list struct{ Items []domain.Workspace }
+		mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces?view=mine&organization_id="+org, token, "", 200, &list)
+		if org == "org-a" && (len(list.Items) != 1 || list.Items[0].ID != w.ID) || org == "org-b" && len(list.Items) != 0 {
+			t.Fatalf("%s: personal workspace list: %v", org, list)
+		}
+	}
+}
+
+func TestScopedWorkspaceAssignmentsIncludeSubjectNamesAndOrdering(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		workerFixture(st)
+		st.WorkspaceMembers[memberKey(workerTestWS, "viewer")] = domain.WorkspaceMember{Workspace: workerTestWS, User: "viewer", Role: "workspace_admin"}
+		user := st.Users["admin"]
+		user.Name = "Operator"
+		st.Users[user.ID] = user
+		st.Groups["team"] = domain.Group{ID: "team", Name: "Engineering", ScopeKind: "organization", ScopeID: "org-a", Revision: 1}
+		for _, a := range []domain.Assignment{
+			{ID: "z", SubjectKind: "user", SubjectID: "admin", Role: "workers_read"},
+			{ID: "a", SubjectKind: "user", SubjectID: "admin", Role: "r2_read"},
+			{ID: "g", SubjectKind: "group", SubjectID: "team", Role: "r2_read"},
+		} {
+			a.ScopeKind = "workspace"
+			a.ScopeID = workerTestWS
+			a.Revision = 1
+			st.Assignments[a.ID] = a
+		}
+	})
+	var grants struct {
+		Items []struct {
+			ID   string `json:"assignment_id"`
+			Name string `json:"subject_name"`
+		}
+	}
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/role-assignments", "krun_cli_viewer", "", 200, &grants)
+	rows := grants.Items
+	if len(rows) != 3 || rows[0].ID != "g" || rows[0].Name != "Engineering" || rows[1].ID != "a" || rows[1].Name != "Operator" || rows[2].ID != "z" {
+		t.Fatalf("unexpected workspace policies: %+v", rows)
+	}
+}

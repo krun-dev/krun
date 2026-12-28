@@ -124,6 +124,8 @@ Worker、模型与桶还返回完整的 `resource_path`。
 
 ![① 组织范围，② 管理员角色，③ 权限说明](../user-docs/public/images/organization-admin-scope.png)
 
+升级前目录中仅用于发现空间名称的 `member` 记录，需要重新登录刷新后才会出现在成员名单和授权搜索中。已有手动成员资格独立生效。
+
 升级后，历史 `member` 授权按 `resource_editor` 读取和执行。授权接口再写 `member` 返回 422 `POLICY_INVALID`。已有 `org_admin` 保留组织及全部空间的原有权限。新建或更新时传 `org_admin` 会规范为 `organization_super_admin`。需要保留跨空间管理时先单独授予 `all_workspaces_admin`，组织直属资源也需按需授权。
 
 组织管理员通过 `POST /api/v1/orgs/{org}/role-assignments` 指定 `scope_kind: workspace` 和工作空间 ID。账号范围角色适用于整个工作空间，不能附加环境条件。超范围的角色、错误的组织归属或不支持的环境条件返回 HTTP 422 `POLICY_INVALID`，请检查角色目录和资源归属。用户或用户组的工作空间授权依赖有效组织成员资格。工作空间邀请独立记录，适用于外部协作。产品角色与使用方法见[工作空间权限](workspaces.md#工作空间角色)。

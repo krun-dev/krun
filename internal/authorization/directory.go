@@ -37,7 +37,7 @@ func OrganizationMember(st *domain.State, user domain.User, org string) bool {
 	// Legacy "member" rows provided directory discovery only. Do not make
 	// dormant grants effective before a fresh login provisions the new role.
 	for _, g := range st.DirectoryGrants {
-		if g.Role != "member" && DepartmentRole(g, user, org) != "" {
+		if ActiveDepartmentMembership(g, user, org) {
 			return true
 		}
 	}
@@ -48,6 +48,11 @@ const (
 	DepartmentMember           = "department_member"
 	DepartmentWorkspaceCreator = "department_workspace_creator"
 )
+
+// ActiveDepartmentMembership excludes legacy discovery-only directory rows.
+func ActiveDepartmentMembership(g domain.DirectoryGrant, user domain.User, org string) bool {
+	return g.Role != "member" && DepartmentRole(g, user, org) != ""
+}
 
 // These storage values encode the directory's workspace creation policy.
 // Clients see a single membership regardless of how the user joined.

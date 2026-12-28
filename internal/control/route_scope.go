@@ -23,6 +23,8 @@ const (
 	// scopeWorkspaceDiscovery loads only Workspaces the actor may discover.
 	scopeWorkspaceDiscovery
 	scopeWorkspaceDirectory
+	// scopeWorkspacePolicies loads the actor and one workspace’s grants and subject names.
+	scopeWorkspacePolicies
 	// scopeOrganizationWide loads every user, group and grant in one
 	// organization for its administration lists.
 	scopeOrganizationWide

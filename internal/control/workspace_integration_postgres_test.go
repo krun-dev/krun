@@ -380,6 +380,18 @@ func TestWorkspaceMoveKeepsPublishedWorkerAndFencesOldWrites(t *testing.T) {
 	const collection = "/api/v1/orgs/org-a/workspaces"
 	var w domain.Workspace
 	mustWorkspaceRequest(t, s, "POST", collection, admin, `{"name":"Running"}`, 201, &w)
+	// Transfer requires explicit removal of the self-service creator grant.
+	var grants struct{ Items []Assignment }
+	mustWorkspaceRequest(t, s, "GET", collection+"/"+w.ID+"/role-assignments", admin, "", 200, &grants)
+	if len(grants.Items) != 1 || grants.Items[0].SubjectID != "admin" || grants.Items[0].Role != "workspace_admin" {
+		t.Fatalf("unexpected creator grants: %+v", grants)
+	}
+	var blocked struct{ Blockers []string }
+	mustWorkspaceRequest(t, s, "POST", "/api/v1/workspace-transfers", sourceAdmin, fmt.Sprintf(`{"workspace_id":%q,"source_organization_id":"org-a","target_organization_id":"org-b"}`, w.ID), 201, &blocked)
+	if len(blocked.Blockers) != 1 || blocked.Blockers[0] != "WORKSPACE_POLICIES_ACTIVE" {
+		t.Fatalf("expected creator grant to block transfer: %+v", blocked)
+	}
+	mustWorkspaceRequest(t, s, "DELETE", "/api/v1/orgs/org-a/role-assignments/"+grants.Items[0].ID, sourceAdmin, "", 204, nil)
 	account := cfPrefix + "/accounts/" + w.ID
 	mustWorkspaceRequest(t, s, "POST", account+"/workers/workers", admin, `{"name":"running-worker"}`, 200, nil)
 	var worker Resource
@@ -612,6 +624,8 @@ func TestScopedUserSearch(t *testing.T) {
 		st.AccessBlocks[domain.DirectoryKey("organization", "org-a", "usr-block")] = domain.AccessBlock{Kind: "organization", TargetID: "org-a", UserID: "usr-block"}
 		st.DirectoryMappings[domain.DirectoryKey("local", "organization", "team")] = domain.DirectoryMapping{Namespace: "local", Kind: "organization", ExternalID: "team", TargetID: "org-a", Active: true, Revision: 1}
 		st.DirectoryGrants[domain.DirectoryKey("local", "organization", "org-a", "usr-sso")] = domain.DirectoryGrant{MappingExternalID: "team", Namespace: "local", Kind: "organization", TargetID: "org-a", UserID: "usr-sso", Role: "department_workspace_creator", Expires: time.Now().Add(time.Hour)}
+		st.Users["usr-legacy"] = User{ID: "usr-legacy", Name: "Legacy", Source: "local", Subject: "legacy", ExternalID: "old-account", Status: "active", AuthVersion: 1}
+		st.DirectoryGrants[domain.DirectoryKey("local", "organization", "org-a", "usr-legacy")] = domain.DirectoryGrant{MappingExternalID: "team", Namespace: "local", Kind: "organization", TargetID: "org-a", UserID: "usr-legacy", Role: "member", Expires: time.Now().Add(time.Hour)}
 		st.WorkspaceMembers[memberKey(workerTestWS, "viewer")] = domain.WorkspaceMember{Workspace: workerTestWS, User: "viewer", Role: "workspace_admin"}
 	})
 	const org = "/api/v1/orgs/org-a"
@@ -625,6 +639,7 @@ func TestScopedUserSearch(t *testing.T) {
 		want               string
 	}{
 		{org, admin, "LDAP-L", 200, "usr-li"},
+		{org, admin, "old-account", 200, ""},
 		{org, admin, "Li+Ming", 200, "usr-li,usr-sso"},
 		{org, admin, "usr-li%40example.com", 200, "usr-li"},
 		{org, admin, "ldap-out", 200, ""},

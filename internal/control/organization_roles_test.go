@@ -373,7 +373,16 @@ func TestZoneRoutesDoNotGrantAccountOrOtherZoneAccess(t *testing.T) {
 	grant("zone_routes_read", "", 422)
 	grant("zone_routes_edit", "unknown", 422)
 	grant("domains_admin", id, 422)
-	read := grant("zone_routes_read", id, 201)
+	const orgPolicies = "/api/v1/orgs/org-a/role-assignments"
+	orgGrant := func(workspace string, status int) string {
+		t.Helper()
+		var a Assignment
+		body := fmt.Sprintf(`{"subject_kind":"user","subject_id":"viewer","scope_kind":"workspace","scope_id":%q,"role_id":"zone_routes_read","conditions":{"zone_id":%q}}`, workspace, id)
+		mustWorkspaceRequest(t, s, "POST", orgPolicies, admin, body, status, &a)
+		return a.ID
+	}
+	orgGrant("unknown", 422)
+	read := orgGrant(workerTestWS, 201)
 	mustWorkspaceRequest(t, s, "GET", zones, actor, "", 200, &catalog)
 	if len(catalog.Result) != 1 || catalog.Result[0].ID != id {
 		t.Fatalf("scoped catalog: %+v", catalog)

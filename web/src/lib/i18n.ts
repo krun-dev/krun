@@ -93,7 +93,7 @@ export function roleLabel(value: string): string {
 
     organization_super_admin: "组织管理员",
     org_admin: "组织及全部工作空间管理员（旧授权）",
-    member: "组织成员",
+    member: "Organization member",
     resource_editor: "组织直属资源编辑",
     all_workspaces_admin: "全部工作空间管理员",
     workspace_admin: "工作空间管理员",

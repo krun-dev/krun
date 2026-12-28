@@ -146,7 +146,7 @@ export function OrganizationInvitationDialog({ base, notify, reload }: Invitatio
               }}
             >
               <div className="space-y-2 rounded-md border bg-secondary/40 p-3">
-                <p className="text-sm font-medium">{t("组织成员")}</p>
+                <p className="text-sm font-medium">{roleLabel("member")}</p>
                 <p className="text-xs leading-5 text-muted-foreground">
                   {t("可创建并管理自己的工作空间。访问其他工作空间需单独授权。")}
                 </p>

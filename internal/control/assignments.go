@@ -1,9 +1,12 @@
 package control
 
 import (
+	"cmp"
 	"net/http"
+	"slices"
 
 	"github.com/krun-dev/krun/internal/adapters/cfcompat"
+	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/iam"
@@ -52,6 +55,13 @@ func (s *Server) assignmentWrite(st *State, p Principal, r *http.Request, update
 	if e = body(r, &in); e != nil {
 		return nil, 0, e
 	}
+	if in.Conditions.ZoneID != "" {
+		target, err := authorization.ResolveReference(st, in.ScopeKind, in.ScopeID, "global")
+		if err != nil || target.Kind != "workspace" || target.Organization != t.ID {
+			return nil, 0, domain.Invalid("POLICY_INVALID", "Select an application zone in the specified workspace")
+		}
+		in.ScopeID = target.ID
+	}
 	if err := s.validateZone(in); err != nil {
 		return nil, 0, err
 	}
@@ -94,6 +104,9 @@ func (s *Server) workspacePolicies(st *State, p Principal, r *http.Request) (any
 			}
 			out = append(out, item)
 		}
+		slices.SortFunc(out, func(a, b iam.ListedAssignment) int {
+			return cmp.Or(cmp.Compare(a.SubjectKind, b.SubjectKind), cmp.Compare(a.SubjectID, b.SubjectID), cmp.Compare(a.Role, b.Role), cmp.Compare(a.ID, b.ID))
+		})
 		return items(out)
 	case http.MethodPost:
 		var in iam.AssignmentInput

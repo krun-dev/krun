@@ -30,7 +30,7 @@ func (s *Server) workspaceRoutes(m *recordingMux) {
 	actor.HandleFunc("DELETE /api/v1/me/api-keys/{key}", s.protected(true, s.personalKeyRevoke))
 	none.HandleFunc("POST "+collection, s.protected(true, s.workspaceCreate))
 	none.HandleFunc("PATCH "+workspace, s.protected(true, s.workspaceUpdate))
-	none.HandleFunc("GET "+workspace+"/role-assignments", s.protected(true, s.workspacePolicies))
+	m.handleFunc(scopeWorkspacePolicies, "GET "+workspace+"/role-assignments", s.protected(true, s.workspacePolicies))
 	none.HandleFunc("POST "+workspace+"/role-assignments", s.protected(true, s.workspacePolicies))
 	none.HandleFunc("DELETE "+workspace+"/role-assignments/{assignment}", s.protected(true, s.workspacePolicies))
 	none.HandleFunc("POST "+workspace+"/invitations", s.protected(true, s.workspaceInvite))
@@ -208,13 +208,22 @@ func (s *Server) workspaceCreate(st *State, p Principal, r *http.Request) (any, 
 	if err != nil {
 		return nil, 0, err
 	}
-	// Grant the creator this account only, unless they already manage it
-	// through an explicit all-account, legacy or system policy.
+	// A platform operator may also be a self-service member. Check both
+	// capabilities without system grants so their new space appears in
+	// the personal catalog, but platform-only creation grants no ownership.
+	personal := authorization.ForPersonalCatalog(st, p)
+	create, err := authorization.Authorize(st, personal, "workspace.create", t)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !create.Allowed {
+		return value, 201, nil
+	}
 	target, err := authorization.Resolve(st, "workspace", value.ID, "global")
 	if err != nil {
 		return nil, 0, err
 	}
-	access, err := authorization.Authorize(st, p, "workspace.member.manage", target)
+	access, err := authorization.Authorize(st, personal, "workspace.member.manage", target)
 	if err != nil {
 		return nil, 0, err
 	}

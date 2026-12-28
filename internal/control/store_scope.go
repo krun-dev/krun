@@ -49,6 +49,9 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 			scope.DirectoryOrg = r.URL.Query().Get("directory_org")
 		}
 		scope.Summary = true
+	case scopeWorkspacePolicies:
+		scope.WorkspacePolicies = true
+		scope.Summary = true
 	case scopeWorkspaceDirectory:
 		scope.WorkspaceDirectory = true
 		scope.Summary = true

@@ -27,6 +27,7 @@ func TestRoutesDeclareReadScope(t *testing.T) {
 		"GET /api/v1/orgs/{org}/groups":                                          scopeOrganizationWide,
 		"GET /api/v1/orgs/{org}/role-assignments":                                scopeOrganizationWide,
 		"GET /api/v1/orgs/{org}/api-keys":                                        scopeOrganizationWide,
+		"GET /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments":         scopeWorkspacePolicies,
 		"GET /api/v1/system/groups":                                              scopeNone,
 		"GET /api/v1/system/users":                                               scopeNone,
 		"GET /api/v1/system/audit":                                               scopeActorAudit,

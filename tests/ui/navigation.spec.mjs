@@ -1833,6 +1833,16 @@ test("platform role grants always send system scope rather than the selected org
   await input.fill("demo");
   await page.getByRole("dialog").getByRole("option", {name: /user-demo/}).click();
   await expect(input).toHaveValue("user-demo");
+  await page.route("**/api/v1/system/users/search?q=user-demo", (route) =>
+    route.fulfill({ json: { items: [{ user_id: "user-demo", name: "Demo", external_id: "demo", source_id: "SSO" }] } }),
+  );
+  await input.fill("");
+  await input.evaluate((field) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(field, "user-demo");
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste" }));
+  });
+  await expect(page.getByRole("dialog").getByRole("status")).toHaveText("Demo · demo · SSO");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect.poll(() => grants.length).toBe(1);
   expect(grants[0]).toMatchObject({

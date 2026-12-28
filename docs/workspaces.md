@@ -12,11 +12,11 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 
 | 方法与路径 | 输入与结果 |
 | --- | --- |
-| POST /api/v1/orgs/{org}/workspaces | Session。需要 workspace.create。输入 name，成功返回 201 和 workspace_id。创建者在同一事务中取得该空间的 workspace_admin，已能管理该空间的账号沿用现有授权 |
+| POST /api/v1/orgs/{org}/workspaces | Session。需要 workspace.create。输入 name，成功返回 201 和 workspace_id。按成员自建权限创建时，若无全空间授权则在同一事务中取得 workspace_admin。兼任系统管理员的成员也能在普通视图看到自建空间。仅凭系统权限代建不新增个人授权 |
 | GET /api/v1/me/workspaces | 默认返回当前凭据可读的工作空间。加 `?view=mine` 时忽略系统管理员角色，对应 `krun workspace list --mine`。可用 `organization_id` 限定组织 ID，仍需满足访问权限。登录会话在 `view=mine` 时可附加 `directory_org=ORG_ID` 查询当前同步部门的其他工作空间名称，单独返回在 `directory` 中。仅原本具备读取权限的管理员获得 `management_id`。不向 API Key 提供名称目录 |
 | GET /api/v1/orgs/{org}/workspaces/{workspace} | 返回有权读取的 Workspace |
 | GET /api/v1/orgs/{org}/workspaces/{workspace}/permissions | 需要 workspace.read。返回 workspace_id 和当前凭据的产品动作布尔表 actions，以及有权读取的 route_zones（id、name、can_edit）。控制台据此显示产品入口和路由区域 |
-| GET /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments | 管理员 Session。返回 items 中的显式空间授权。workspace_admin 标记 revoke_blocked，需在组织级撤销 |
+| GET /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments | 管理员 Session。返回当前空间的显式授权，按主体类型、主体 ID、角色和授权 ID 排序。workspace_admin 标记 revoke_blocked，需在组织级撤销 |
 | POST /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments | 管理员 Session。写入用户或用户组的产品角色，201 返回 assignment_id 等字段 |
 | DELETE /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments/{assignment} | 管理员 Session。成功返回 204。其他空间的授权 ID 返回 404，撤销 workspace_admin 返回 403 |
 | PATCH /api/v1/orgs/{org}/workspaces/{workspace} | 输入 expected_revision、name 或 admission 更新名称或准入策略 |
@@ -113,7 +113,7 @@ krun workspace grant --org ORG_ID --workspace WORKSPACE_ID --subject USER_ID --r
 
 ![① 资源范围，② 工作空间 ID，③ 角色](../user-docs/public/images/organization-product-roles.png)
 
-跨组织转移遇到 `WORKSPACE_POLICIES_ACTIVE` 时，先由组织管理员撤销该空间的角色授权，再重新创建转移计划。
+跨组织转移遇到 `WORKSPACE_POLICIES_ACTIVE` 时，先由组织管理员撤销该空间的角色授权（包括自建时自动授予的 `workspace_admin`），再重新创建转移计划。转移后由新组织按需重新授权。
 
 工作空间机器 Key 需要显式申请 `hyperdrive.read` 或 `hyperdrive.manage`。旧 Key 只含 `worker.list` 或 `worker.create` 的，需单独授权并轮换。Cloudflare 适配接口对应权限组为 `hyperdrive-read` 和 `hyperdrive-write`。
 

@@ -209,7 +209,7 @@ func addPermitPolicy(ps *cedar.PolicySet, id, principal, actionClause, resource,
 	return addPolicy(ps, id, body)
 }
 
-// ForPersonalCatalog excludes platform-wide grants from discovery only.
+// ForPersonalCatalog evaluates the user's own rights without platform-wide grants.
 // Use an independent cache so listing items cannot affect operation permissions.
 func ForPersonalCatalog(st *domain.State, p Principal) Principal {
 	p.personalCatalog = true

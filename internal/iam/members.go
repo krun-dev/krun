@@ -26,8 +26,7 @@ func (s Service) Members(st *domain.State, t authorization.Target) ([]ListedMemb
 			continue
 		}
 		user := st.Users[g.UserID]
-		role := authorization.DepartmentRole(g, user, t.ID)
-		if user.Status != "active" || role == "" || !authorization.SourceAllowed(st, user, t.ID) || authorization.AccessBlocked(st, user.ID, t.ID, "") {
+		if user.Status != "active" || !authorization.ActiveDepartmentMembership(g, user, t.ID) || !authorization.SourceAllowed(st, user, t.ID) || authorization.AccessBlocked(st, user.ID, t.ID, "") {
 			continue
 		}
 		if i, ok := seen[user.ID]; ok {
