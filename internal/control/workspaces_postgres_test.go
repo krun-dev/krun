@@ -245,6 +245,9 @@ func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
 		}
 		for name, org := range map[string]string{"portal": "org-b", "shared": "org-b", "hidden": "org-b", "old": "expired", "foreign": "outside"} {
 			id := "ws-" + name
+			if name == "portal" {
+				id = workerTestWS
+			}
 			st.Workspaces[id] = domain.Workspace{ID: id, Name: name, Organization: org, Revision: 1, OwnershipRevision: 1}
 		}
 		for _, user := range []string{"viewer", "admin"} {
@@ -252,11 +255,15 @@ func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
 			st.AccessBlocks[domain.DirectoryKey("workspace", "ws-hidden", user)] = domain.AccessBlock{Kind: "workspace", TargetID: "ws-hidden", UserID: user}
 		}
 	})
+	s.Config.Workers = testWorkersConfig()
+	s.routes()
+	enableTestObjectStorage(t, s)
+	enableWorkerSecrets(s.Config.Workers)
 	const mine = "/api/v1/me/workspaces?view=mine"
 	for _, tc := range []struct{ user, query, want string }{
 		{"viewer", "", "null"},
 		{"viewer", "&directory_org=org-b", `[{"name":"portal"}]`},
-		{"admin", "&directory_org=org-b", `[{"management_id":"ws-portal","name":"portal"}]`},
+		{"admin", "&directory_org=org-b", `[{"management_id":"` + workerTestWS + `","name":"portal"}]`},
 		{"viewer", "&directory_org=outside", "[]"},
 		{"admin", "&directory_org=outside", "[]"},
 		{"viewer", "&directory_org=expired", "[]"},
@@ -276,9 +283,15 @@ func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
 			}
 		})
 	}
-	const path = "/api/v1/orgs/org-b/workspaces/ws-portal"
+	const path = "/api/v1/orgs/org-b/workspaces/" + workerTestWS
 	mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_viewer", "", 404, nil)
 	mustWorkspaceRequest(t, s, http.MethodGet, path+"/permissions", "krun_cli_viewer", "", 404, nil)
-	mustWorkspaceRequest(t, s, http.MethodGet, path+"/workers", "krun_cli_viewer", "", 403, nil)
+	const cf = cfPrefix + "/accounts/" + workerTestWS
+	for _, endpoint := range []string{path + "/workers", path + "/buckets", path + "/domains", cf + "/r2/buckets", cf + "/hyperdrive/configs"} {
+		t.Run(endpoint, func(t *testing.T) {
+			mustWorkspaceRequest(t, s, http.MethodGet, endpoint, "krun_cli_admin", "", 200, nil)
+			mustWorkspaceRequest(t, s, http.MethodGet, endpoint, "krun_cli_viewer", "", 403, nil)
+		})
+	}
 	mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_admin", "", 200, nil)
 }

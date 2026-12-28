@@ -1918,9 +1918,12 @@ test("department members see names without resource links or permission requests
   await expect(directory.locator("a,button")).toHaveCount(0);
   await expect(page.getByText("暂无可访问的工作空间")).toHaveCount(0);
   await markPlatform(page, "department-workspaces", [directory.getByText("业务报表"), directory.getByText(/仅名称可见/)]);
-  await page.locator("aside").getByRole("link", { name: "Workers", exact: true }).click();
-  await expect(page.getByText("请联系组织管理员创建工作空间并授予访问权限。")).toBeVisible();
-  expect(requests.some((path) => path.includes("/workspaces/"))).toBe(false);
+  for (const name of ["Workers", "对象存储", "Hyperdrive", "应用域名"]) {
+    await page.locator("aside").getByRole("link", { name, exact: true }).click();
+    await expect(page.getByText("请联系组织管理员创建工作空间并授予访问权限。")).toBeVisible();
+    await expect(page.getByText("业务报表")).toHaveCount(0);
+  }
+  expect(requests.some((path) => path.includes("/workspaces/") || path.includes("/accounts/"))).toBe(false);
   await page.goto(origin + "/?page=workspaces&workspace=org-b");
   await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
   await expect(directory).toHaveCount(0);
