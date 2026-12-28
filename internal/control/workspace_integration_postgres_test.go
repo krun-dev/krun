@@ -199,8 +199,12 @@ func TestWorkspaceCloudflareAccountAndMachineCredential(t *testing.T) {
 	createPolicy := fmt.Sprintf(`{"name":"provision","expires_in":3600,"policy":{"schema_version":1,"statements":[
 		{"effect":"allow","actions":["worker.create"],"resource":{"kind":"workspace","ids":[%q]}}]}}`, ws.ID)
 	mustWorkspaceRequest(t, s, "POST", path+"/api-keys", admin, createPolicy, 201, &provisioner)
+	mustWorkspaceRequest(t, s, "POST", account+"/hyperdrive/configs", provisioner.Key, originBody, 403, nil)
+	mustWorkspaceRequest(t, s, "GET", account+"/hyperdrive/configs", key.Key, "", 403, nil)
+	hyperdrivePolicy := strings.Replace(createPolicy, `"worker.create"`, `"hyperdrive.read","hyperdrive.manage"`, 1)
+	mustWorkspaceRequest(t, s, "POST", path+"/api-keys", admin, hyperdrivePolicy, 201, &provisioner)
 	mustWorkspaceRequest(t, s, "POST", account+"/hyperdrive/configs", provisioner.Key, originBody, 200, &origin)
-	mustWorkspaceRequest(t, s, "GET", account+"/hyperdrive/configs/"+origin.Result.ID, key.Key, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", account+"/hyperdrive/configs/"+origin.Result.ID, provisioner.Key, "", 200, nil)
 	mustWorkspaceRequest(t, s, "GET", otherAccount+"/hyperdrive/configs/"+origin.Result.ID, admin, "", 404, nil)
 	mustWorkspaceRequest(t, s, "POST", path+"/api-keys", key.Key, policy, 403, nil)
 	var replacement struct {
@@ -465,5 +469,217 @@ func TestWorkspaceMoveKeepsPublishedWorkerAndFencesOldWrites(t *testing.T) {
 	}
 	if _, err := uploads.CompleteAssetUpload(ctx, w.ID, assetSession.Token); !isProblem(err, "ASSET_UPLOAD_EXPIRED") {
 		t.Fatalf("staging token from the previous owner survived transfer: %v", err)
+	}
+}
+
+func TestDepartmentFounderAndSelfService(t *testing.T) {
+	s, store, _ := cfTestServer(t)
+	cfg := appconfig.ProviderConfig{Source: "local", Registration: "jit", Directory: &appconfig.DirectorySyncConfig{
+		Namespace: "company", Required: true, FirstMemberAdmin: true, MemberCreateWorkspace: true,
+		Organization: appconfig.DirectoryEntityConfig{IDClaim: "org_id", NameClaim: "org_name", AutoCreate: true, AutoMembership: true},
+	}}
+	login := func(subject, dept, session string) error {
+		identity := domain.ExternalIdentity{Subject: subject, Directory: &domain.DirectoryClaims{OrganizationID: dept, OrganizationName: "Dept " + dept}}
+		return s.authApplication().CommitLogin(t.Context(), authapp.LoginInput{Provider: cfg, Identity: identity, SessionToken: session, PersonalOrganization: true})
+	}
+	results := make(chan error, 2)
+	for _, subject := range []string{"alice", "bob"} {
+		go func() { results <- login(subject, "one", "first-"+subject) }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	for _, subject := range []string{"alice", "bob", "carol"} {
+		if err := login(subject, "one", "again-"+subject); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(t.Context(), PartitionIAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org := st.DirectoryMappings[domain.DirectoryKey("company", "organization", "one")].TargetID
+	if org == "" {
+		t.Fatal("no department")
+	}
+	for _, w := range st.Workspaces {
+		if w.Organization == org {
+			t.Fatal("department must start empty")
+		}
+	}
+	var founder string
+	for _, a := range st.Assignments {
+		if a.ScopeKind == "organization" && a.ScopeID == org && a.Role == "organization_super_admin" {
+			if founder != "" {
+				t.Fatal("multiple founders")
+			}
+			founder = a.SubjectID
+		}
+	}
+	if founder == "" || st.Users[founder].Subject == "carol" {
+		t.Fatal("wrong founder")
+	}
+	const owner = "krun_cli_founder"
+	const member = "krun_cli_employee"
+	const other = "krun_cli_other"
+	insertTestSession(t, store, owner, Session{User: founder, CLI: true})
+	var employee, guest domain.User
+	for _, u := range st.Users {
+		if u.Subject == "carol" {
+			guest = u
+		}
+		if (u.Subject == "alice" || u.Subject == "bob") && u.ID != founder {
+			employee = u
+		}
+	}
+	insertTestSession(t, store, member, Session{User: employee.ID, CLI: true})
+	insertTestSession(t, store, other, Session{User: guest.ID, CLI: true})
+	base := "/api/v1/orgs/" + org
+	roles := base + "/role-assignments"
+	mustWorkspaceRequest(t, s, "GET", roles, owner, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", roles, member, "", 403, nil)
+	var team, own domain.Workspace
+	mustWorkspaceRequest(t, s, "POST", base+"/workspaces", owner, `{"name":"Team"}`, 201, &team)
+	mustWorkspaceRequest(t, s, "POST", base+"/workspaces", member, `{"name":"Own"}`, 201, &own)
+	path := base + "/workspaces/" + own.ID
+	mustWorkspaceRequest(t, s, "GET", path+"/members", member, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", path+"/members", owner, "", 403, nil)
+	mustWorkspaceRequest(t, s, "GET", path, owner, "", 404, nil)
+	mustWorkspaceRequest(t, s, "GET", path, other, "", 404, nil)
+	mustWorkspaceRequest(t, s, "GET", base+"/workspaces/"+team.ID, member, "", 404, nil)
+	var list struct{ Items []domain.Workspace }
+	for tok, count := range map[string]int{owner: 1, member: 1, other: 0} {
+		mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces?view=mine", tok, "", 200, &list)
+		if len(list.Items) != count {
+			t.Fatalf("%s got %+v", tok, list)
+		}
+	}
+	// Org administration and account access are two independent grants.
+	var broad domain.Assignment
+	mustWorkspaceRequest(t, s, "POST", roles, owner, fmt.Sprintf(`{"subject_kind":"user","subject_id":%q,"scope_kind":"organization","scope_id":%q,"role_id":"all_workspaces_admin"}`, founder, org), 201, &broad)
+	mustWorkspaceRequest(t, s, "GET", path+"/members", owner, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces?view=mine", owner, "", 200, &list)
+	if len(list.Items) != 2 {
+		t.Fatalf("all workspaces: %+v", list)
+	}
+	mustWorkspaceRequest(t, s, "DELETE", roles+"/"+broad.ID, owner, "", 204, nil)
+	mustWorkspaceRequest(t, s, "GET", path, owner, "", 404, nil)
+	mustWorkspaceRequest(t, s, "GET", base+"/workspaces/"+team.ID, owner, "", 200, nil)
+	grant := fmt.Sprintf(`{"subject_kind":"user","subject_id":%q,"scope_kind":"workspace","scope_id":%q,"role_id":"developer"}`, guest.ID, own.ID)
+	var members struct{ Items []domain.User }
+	mustWorkspaceRequest(t, s, "GET", base+"/members", owner, "", 200, &members)
+	if len(members.Items) != 3 {
+		t.Fatalf("directory members: %d", len(members.Items))
+	}
+	var assignment Assignment
+	mustWorkspaceRequest(t, s, "POST", path+"/role-assignments", member, grant, 201, &assignment)
+	mustWorkspaceRequest(t, s, "GET", path+"/role-assignments", member, "", 200, nil)
+	mustWorkspaceRequest(t, s, "POST", path+"/role-assignments", member, strings.Replace(grant, own.ID, team.ID, 1), 403, nil)
+	mustWorkspaceRequest(t, s, "POST", path+"/role-assignments", member, strings.Replace(grant, "developer", "workspace_admin", 1), 403, nil)
+	mustWorkspaceRequest(t, s, "GET", path+"/role-assignments", other, "", 403, nil)
+	mustWorkspaceRequest(t, s, "DELETE", path+"/role-assignments/"+assignment.ID, member, "", 204, nil)
+	mustWorkspaceRequest(t, s, "GET", path, other, "", 404, nil)
+	mustWorkspaceRequest(t, s, "POST", roles, owner, grant, 201, nil)
+	mustWorkspaceRequest(t, s, "POST", path+"/workers", other, `{"name":"dept-worker"}`, 201, nil)
+	if err := login(employee.Subject, "two", "transfer"); err != nil {
+		t.Fatal(err)
+	}
+	mustWorkspaceRequest(t, s, "GET", path, member, "", 404, nil)
+	if err := login(st.Users[founder].Subject, "two", "moved"); err != nil {
+		t.Fatal(err)
+	}
+	mustWorkspaceRequest(t, s, "GET", path, owner, "", 404, nil)
+}
+
+func TestScopedUserSearch(t *testing.T) {
+	s, store := serverWithFixture(t, func(st *State) {
+		workerFixture(st)
+		for _, id := range []string{"usr-li", "usr-out", "usr-block", "usr-off", "usr-sso"} {
+			u := User{ID: id, Name: "Li Ming", Source: "local", Subject: "private-" + id, ExternalID: "ldap-" + id[4:], Email: id + "@example.com", EmailVerified: id != "usr-out", Status: "active", AuthVersion: 1}
+			if id == "usr-off" {
+				u.Status = "disabled"
+			}
+			st.Users[id] = u
+			if id != "usr-out" && id != "usr-sso" {
+				st.Members[memberKey("org-a", id)] = Member{Organization: "org-a", User: id}
+			}
+		}
+		st.AccessBlocks[domain.DirectoryKey("organization", "org-a", "usr-block")] = domain.AccessBlock{Kind: "organization", TargetID: "org-a", UserID: "usr-block"}
+		st.DirectoryMappings[domain.DirectoryKey("local", "organization", "team")] = domain.DirectoryMapping{Namespace: "local", Kind: "organization", ExternalID: "team", TargetID: "org-a", Active: true, Revision: 1}
+		st.DirectoryGrants[domain.DirectoryKey("local", "organization", "org-a", "usr-sso")] = domain.DirectoryGrant{MappingExternalID: "team", Namespace: "local", Kind: "organization", TargetID: "org-a", UserID: "usr-sso", Role: "department_workspace_creator", Expires: time.Now().Add(time.Hour)}
+		st.WorkspaceMembers[memberKey(workerTestWS, "viewer")] = domain.WorkspaceMember{Workspace: workerTestWS, User: "viewer", Role: "workspace_admin"}
+	})
+	const org = "/api/v1/orgs/org-a"
+	const ws = org + "/workspaces/" + workerTestWS
+	const sys = "/api/v1/system"
+	const admin = "krun_cli_admin"
+	const viewer = "krun_cli_viewer"
+	for _, tc := range []struct {
+		base, token, query string
+		status             int
+		want               string
+	}{
+		{org, admin, "LDAP-L", 200, "usr-li"},
+		{org, admin, "Li+Ming", 200, "usr-li,usr-sso"},
+		{org, admin, "usr-li%40example.com", 200, "usr-li"},
+		{org, admin, "ldap-out", 200, ""},
+		{org, admin, "ldap-ou&invite=true", 200, ""},
+		{org, admin, "ldap-out&invite=true", 200, "usr-out"},
+		{org, admin, "usr-out%40example.com&invite=true", 200, ""},
+		{org, admin, "ldap-block&invite=true", 200, ""},
+		{org, admin, "ldap-off&invite=true", 200, ""},
+		{org, viewer, "ldap-li", 403, ""},
+		{org, viewer, "ldap-li&invite=true", 403, ""},
+		{sys, viewer, "ldap-li", 403, ""},
+		{sys, admin, "ldap-ou", 200, "usr-out"},
+		{ws, viewer, "ldap-sso", 200, "usr-sso"},
+		{ws, viewer, "ldap-out&invite=true", 200, "usr-out"},
+		{ws, viewer, "ldap-out", 200, ""},
+		{org, admin, "%25%25", 200, ""},
+		{org, admin, "a", 422, ""},
+	} {
+		path := tc.base + "/users/search?q=" + tc.query
+		r := request(s, "GET", path, tc.token, "")
+		if r.Code != tc.status {
+			t.Errorf("%s: %d: %s", path, r.Code, r.Body.String())
+			continue
+		}
+		if tc.status != 200 {
+			continue
+		}
+		var out struct{ Items []map[string]string }
+		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, u := range out.Items {
+			if len(u) != 4 || u["source_id"] != "local" || u["external_id"] == "" || u["name"] != "Li Ming" {
+				t.Fatalf("unexpected projection %v", u)
+			}
+			ids = append(ids, u["user_id"])
+		}
+		if strings.Join(ids, ",") != tc.want {
+			t.Errorf("%s got %v want %q", path, ids, tc.want)
+		}
+	}
+	if err := store.Update(t.Context(), PartitionIAM, func(st *State) error {
+		w := st.Workspaces[workerTestWS]
+		w.Admission.RequireOrgMembership = true
+		w.Revision++
+		st.Revision++
+		st.Workspaces[w.ID] = w
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var matches struct{ Items []User }
+	mustWorkspaceRequest(t, s, "GET", ws+"/users/search?q=ldap-out&invite=true", viewer, "", 200, &matches)
+	if len(matches.Items) != 0 {
+		t.Fatal("workspace admission bypassed")
 	}
 }

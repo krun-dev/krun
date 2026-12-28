@@ -20,17 +20,57 @@ func AccessBlocked(st *domain.State, user, org, workspace string) bool {
 	return false
 }
 
-func activeDirectoryGrant(st *domain.State, grant domain.DirectoryGrant, user domain.User) bool {
+func activeDirectoryGrant(grant domain.DirectoryGrant, user domain.User) bool {
 	return grant.UserID == user.ID && time.Now().UTC().Before(grant.Expires)
 }
 
-// DirectoryMember grants name discovery only. It never supplies a workspace role.
+// Membership must be rechecked on every request. An assignment alone cannot
+// preserve department privileges after a move or directory expiry.
+func OrganizationMember(st *domain.State, user domain.User, org string) bool {
+	_, ok := st.Members[domain.MemberKey(org, user.ID)]
+	if ok {
+		return true
+	}
+	if !SourceAllowed(st, user, org) || AccessBlocked(st, user.ID, org, "") {
+		return false
+	}
+	// Legacy "member" rows provided directory discovery only. Do not make
+	// dormant grants effective before a fresh login provisions the new role.
+	for _, g := range st.DirectoryGrants {
+		if g.Role != "member" && DepartmentRole(g, user, org) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	DepartmentMember           = "department_member"
+	DepartmentWorkspaceCreator = "department_workspace_creator"
+)
+
+// These storage values encode the directory's workspace creation policy.
+// Clients see a single membership regardless of how the user joined.
+func DepartmentRole(g domain.DirectoryGrant, user domain.User, org string) string {
+	if g.Kind != "organization" || g.TargetID != org || !activeDirectoryGrant(g, user) {
+		return ""
+	}
+	switch g.Role {
+	case "member", DepartmentMember:
+		return DepartmentMember
+	case DepartmentWorkspaceCreator:
+		return DepartmentWorkspaceCreator
+	}
+	return ""
+}
+
+// Directory membership alone never grants access to existing workspaces.
 func DirectoryMember(st *domain.State, user domain.User, org string) bool {
 	if !SourceAllowed(st, user, org) || AccessBlocked(st, user.ID, org, "") {
 		return false
 	}
 	for _, g := range st.DirectoryGrants {
-		if g.Kind == "organization" && g.TargetID == org && g.Role == "member" && activeDirectoryGrant(st, g, user) {
+		if DepartmentRole(g, user, org) != "" {
 			return true
 		}
 	}
@@ -58,7 +98,7 @@ func WorkspaceUserAllowed(st *domain.State, user domain.User, org, workspace str
 		return true
 	}
 	for _, g := range st.DirectoryGrants {
-		if g.Kind == "organization" && g.TargetID == org && activeDirectoryGrant(st, g, user) {
+		if g.Kind == "organization" && g.TargetID == org && activeDirectoryGrant(g, user) {
 			return true
 		}
 	}

@@ -30,6 +30,8 @@ Organization commands use the profile default unless --org is specified.
 
 const invitationHelp = `Usage: krun org invitations COMMAND [--org ORG]
   create [--role member|viewer] [--max-uses N] [--target-user ID | --target-email EMAIL]
+    Default: join as an organization member. viewer also grants direct resource read.
+    Grant workspace access separately with roles grant --scope-kind workspace.
   list [--limit N] [--cursor CURSOR]
   revoke --id ID
 
@@ -136,7 +138,7 @@ func (c *Client) organizationInvitations(ctx context.Context, args []string) err
 	var maxUses, limit int
 	switch action {
 	case "create":
-		f.StringVar(&role, "role", "member", "Invitation role (member or viewer)")
+		f.StringVar(&role, "role", "member", "member joins only; viewer also reads direct organization resources")
 		f.IntVar(&maxUses, "max-uses", 1, "Maximum number of new members (1–100)")
 		f.StringVar(&targetUser, "target-user", "", "Invite only this local user ID")
 		f.StringVar(&targetEmail, "target-email", "", "Invite only an account with this verified email")

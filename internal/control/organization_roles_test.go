@@ -31,7 +31,7 @@ func grantOrganizationRole(t *testing.T, server *Server, role string) Assignment
 }
 
 func TestOrganizationRoleHTTPBoundaries(t *testing.T) {
-	for _, role := range []string{"org_admin", "member", "viewer"} {
+	for _, role := range []string{"org_admin", "resource_editor", "viewer"} {
 		t.Run(role, func(t *testing.T) {
 			server, _ := testServer(t)
 			grantOrganizationRole(t, server, role)
@@ -87,7 +87,7 @@ func TestRoleCatalogRejectsRemovedRoles(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &catalog); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(catalog.Roles, []string{"system_admin", "org_admin", "member", "viewer"}) {
+	if !slices.Equal(catalog.Roles, []string{"system_admin", "organization_super_admin", "organization_admin", "organization_read", "organization_audit", "all_workspaces_admin", "resource_editor", "viewer"}) {
 		t.Fatalf("unexpected catalog: %d %s", response.Code, response.Body.String())
 	}
 	for _, role := range []string{"developer", "publisher"} {
@@ -140,7 +140,7 @@ func TestLastOrganizationAdministratorCanRevokeAfterHandoff(t *testing.T) {
 	assertBlocked(http.MethodDelete, grantPath, systemAdmin, "")
 	assertBlocked(http.MethodDelete, base+"/members/viewer", self, "")
 	assertBlocked(http.MethodPut, grantPath, self, fmt.Sprintf(`{
-		"subject_kind":"user", "subject_id":"viewer", "role_id":"member",
+		"subject_kind":"user", "subject_id":"viewer", "role_id":"resource_editor",
 		"scope_kind":"organization", "scope_id":"org-a", "expected_revision":%d
 	}`, grant.Revision))
 
@@ -183,7 +183,7 @@ func TestLastOrganizationAdministratorCanRevokeAfterHandoff(t *testing.T) {
 
 func TestRoleChangesRestrictExistingAPIKey(t *testing.T) {
 	server, _ := testServer(t)
-	grant := grantOrganizationRole(t, server, "member")
+	grant := grantOrganizationRole(t, server, "resource_editor")
 	response := request(server, "POST", "/api/v1/orgs/org-a/api-keys", "krun_cli_viewer", `{
 		"name":"resource-access", "expires_in":3600,
 		"policy":{"schema_version":1,"statements":[{
@@ -279,4 +279,119 @@ func TestWorkspaceAdminCanBuildCreateVersionPublishAndRollback(t *testing.T) {
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("member rollback: %d %s", response.Code, response.Body.String())
 	}
+}
+
+func TestWorkspaceProductPolicies(t *testing.T) {
+	s, _, _ := cfTestServer(t)
+	enableWorkerSecrets(s.Config.Workers)
+	const admin = "krun_cli_admin"
+	const user = "krun_cli_viewer"
+	const org = "/api/v1/orgs/org-a"
+	const roles = org + "/role-assignments"
+	var w struct {
+		ID string `json:"workspace_id"`
+	}
+	mustWorkspaceRequest(t, s, "POST", org+"/workspaces", admin, `{"name":"Scoped grants"}`, 201, &w)
+	base := org + "/workspaces/" + w.ID
+	hd := cfPrefix + "/accounts/" + w.ID + "/hyperdrive/configs"
+	grant := func(kind, subject, role string, code int) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"subject_kind":%q,"subject_id":%q,"scope_kind":"workspace","scope_id":%q,"role_id":%q}`, kind, subject, w.ID, role)
+		var item Assignment
+		mustWorkspaceRequest(t, s, "POST", roles, admin, body, code, &item)
+		return item.ID
+	}
+	grantOrganizationRole(t, s, "organization_admin")
+	mustWorkspaceRequest(t, s, "GET", base, user, "", 404, nil)
+	grant("user", "viewer", "org_admin", 422)
+	grant("user", "viewer", "system_admin", 422)
+	dev := grant("user", "viewer", "developer", 201)
+	mustWorkspaceRequest(t, s, "POST", base+"/workers", user, `{"name":"policy-worker"}`, 201, nil)
+	mustWorkspaceRequest(t, s, "GET", hd, user, "", 403, nil)
+	var group struct{ ID string }
+	mustWorkspaceRequest(t, s, "POST", org+"/groups", admin, `{"name":"Database operators"}`, 201, &group)
+	member := org + "/groups/" + group.ID + "/members/viewer"
+	mustWorkspaceRequest(t, s, "PUT", member, admin, "", 200, nil)
+	grant("group", group.ID, "hyperdrive_read", 201)
+	mustWorkspaceRequest(t, s, "GET", hd, user, "", 200, nil)
+	mustWorkspaceRequest(t, s, "POST", hd, user, `{}`, 403, nil)
+	var perms struct{ Actions map[string]bool }
+	mustWorkspaceRequest(t, s, "GET", base+"/permissions", user, "", 200, &perms)
+	if !perms.Actions["worker.create"] || !perms.Actions["hyperdrive.read"] || perms.Actions["hyperdrive.manage"] || perms.Actions["storage.object.read"] {
+		t.Fatalf("unexpected permissions: %+v", perms)
+	}
+	mustWorkspaceRequest(t, s, "DELETE", roles+"/"+dev, admin, "", 204, nil)
+	mustWorkspaceRequest(t, s, "GET", base+"/workers", user, "", 403, nil)
+	mustWorkspaceRequest(t, s, "GET", hd, user, "", 200, nil)
+	var visible struct {
+		Items []struct {
+			ID string `json:"workspace_id"`
+		}
+	}
+	mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces?view=mine", user, "", 200, &visible)
+	found := false
+	for _, item := range visible.Items {
+		if item.ID == w.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("group grant not visible in personal catalog")
+	}
+	mustWorkspaceRequest(t, s, "DELETE", member, admin, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", base, user, "", 404, nil)
+}
+
+func TestZoneRoutesDoNotGrantAccountOrOtherZoneAccess(t *testing.T) {
+	s, _, _ := cfTestServer(t)
+	suffix, _ := addTypedHostnameSuffixes(s.Config.Workers)
+	other := suffix
+	other.ID = "other"
+	other.Domain = "other.test"
+	s.Config.Workers.Domains = append(s.Config.Workers.Domains, other)
+	const admin = "krun_cli_admin"
+	const actor = "krun_cli_viewer"
+	base := "/api/v1/orgs/org-a/workspaces/" + workerTestWS
+	zones := cfPrefix + "/zones?account.id=" + workerTestWS
+	var catalog struct{ Result []struct{ ID, Name string } }
+	mustWorkspaceRequest(t, s, "GET", zones, admin, "", 200, &catalog)
+	ids := map[string]string{}
+	for _, zone := range catalog.Result {
+		ids[zone.Name] = zone.ID
+	}
+	id := ids[suffix.Domain]
+	if id == "" || ids[other.Domain] == "" {
+		t.Fatalf("expected zones: %+v", catalog)
+	}
+	grant := func(role, z string, status int) string {
+		t.Helper()
+		var a Assignment
+		body := fmt.Sprintf(`{"subject_kind":"user","subject_id":"viewer","role_id":%q,"conditions":{"zone_id":%q}}`, role, z)
+		mustWorkspaceRequest(t, s, "POST", base+"/role-assignments", admin, body, status, &a)
+		return a.ID
+	}
+	grant("zone_routes_read", "", 422)
+	grant("zone_routes_edit", "unknown", 422)
+	grant("domains_admin", id, 422)
+	read := grant("zone_routes_read", id, 201)
+	mustWorkspaceRequest(t, s, "GET", zones, actor, "", 200, &catalog)
+	if len(catalog.Result) != 1 || catalog.Result[0].ID != id {
+		t.Fatalf("scoped catalog: %+v", catalog)
+	}
+	zone := cfPrefix + "/zones/" + id
+	routes := zone + "/workers/routes"
+	mustWorkspaceRequest(t, s, "GET", routes, actor, "", 200, nil)
+	mustWorkspaceRequest(t, s, "GET", cfPrefix+"/zones/"+ids[other.Domain]+"/workers/routes", actor, "", 404, nil)
+	mustWorkspaceRequest(t, s, "GET", base+"/domains", actor, "", 403, nil)
+	mustWorkspaceRequest(t, s, "GET", zone+"/rulesets/phases/http_request_origin/entrypoint", actor, "", 403, nil)
+	payload := `{"pattern":"shop.apps.test/api/*","script":"fixture"}`
+	mustWorkspaceRequest(t, s, "POST", routes, actor, payload, 403, nil)
+	write := grant("zone_routes_edit", id, 201)
+	mustWorkspaceRequest(t, s, "POST", base+"/role-assignments", admin, `{"subject_kind":"user","subject_id":"viewer","role_id":"developer"}`, 201, nil)
+	mustWorkspaceRequest(t, s, "POST", routes, actor, payload, 200, nil)
+	mustWorkspaceRequest(t, s, "POST", cfPrefix+"/zones/"+ids[other.Domain]+"/workers/routes", actor, payload, 404, nil)
+	mustWorkspaceRequest(t, s, "DELETE", base+"/role-assignments/"+write, admin, "", 204, nil)
+	mustWorkspaceRequest(t, s, "POST", routes, actor, payload, 403, nil)
+	mustWorkspaceRequest(t, s, "DELETE", base+"/role-assignments/"+read, admin, "", 204, nil)
+	mustWorkspaceRequest(t, s, "GET", routes, actor, "", 404, nil)
 }

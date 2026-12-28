@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/krun-dev/krun/internal/adapters/cfcompat"
 	"github.com/krun-dev/krun/internal/authorization"
+	"github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/iam"
 )
@@ -28,6 +30,9 @@ func (s *Server) workspaceRoutes(m *recordingMux) {
 	actor.HandleFunc("DELETE /api/v1/me/api-keys/{key}", s.protected(true, s.personalKeyRevoke))
 	none.HandleFunc("POST "+collection, s.protected(true, s.workspaceCreate))
 	none.HandleFunc("PATCH "+workspace, s.protected(true, s.workspaceUpdate))
+	none.HandleFunc("GET "+workspace+"/role-assignments", s.protected(true, s.workspacePolicies))
+	none.HandleFunc("POST "+workspace+"/role-assignments", s.protected(true, s.workspacePolicies))
+	none.HandleFunc("DELETE "+workspace+"/role-assignments/{assignment}", s.protected(true, s.workspacePolicies))
 	none.HandleFunc("POST "+workspace+"/invitations", s.protected(true, s.workspaceInvite))
 	none.HandleFunc("POST "+workspace+"/invitations/{invitation}/accept", s.protected(true, s.workspaceAccept))
 	none.HandleFunc("DELETE "+workspace+"/members/{user}", s.protected(true, s.workspaceRemove))
@@ -152,7 +157,7 @@ func (s *Server) workspacePermissions(st *State, p Principal, r *http.Request) (
 	}
 	actions := map[string]bool{}
 	for _, action := range []string{
-		"worker.list", "worker.create", "worker.hostname.read", "model.list",
+		"worker.list", "worker.create", "worker.hostname.read", "worker.hostname.manage", "model.list", "hyperdrive.read", "hyperdrive.manage",
 		"storage.bucket.create", "storage.bucket.update", "storage.object.read", "storage.object.write", "storage.object.delete",
 	} {
 		decision, err := authorization.Authorize(st, p, action, target)
@@ -161,7 +166,28 @@ func (s *Server) workspacePermissions(st *State, p Principal, r *http.Request) (
 		}
 		actions[action] = decision.Allowed
 	}
-	return map[string]any{"workspace_id": target.ID, "actions": actions}, http.StatusOK, nil
+	zones := []map[string]any{}
+	if s.Config.Workers != nil {
+		for _, suffix := range s.Config.Workers.Domains {
+			if !suffix.Allows(config.WorkerDomainApplication) {
+				continue
+			}
+			target.ZoneID = cfcompat.ZoneID(target.ID, suffix.ID)
+			read, err := authorization.Authorize(st, p, "worker.hostname.read", target)
+			if err != nil {
+				return nil, 0, err
+			}
+			if !read.Allowed {
+				continue
+			}
+			edit, err := authorization.Authorize(st, p, "worker.hostname.manage", target)
+			if err != nil {
+				return nil, 0, err
+			}
+			zones = append(zones, map[string]any{"id": target.ZoneID, "name": suffix.Domain, "can_edit": edit.Allowed})
+		}
+	}
+	return map[string]any{"workspace_id": target.ID, "actions": actions, "route_zones": zones}, http.StatusOK, nil
 }
 
 func (s *Server) workspaceCreate(st *State, p Principal, r *http.Request) (any, int, error) {
@@ -179,7 +205,27 @@ func (s *Server) workspaceCreate(st *State, p Principal, r *http.Request) (any, 
 		return nil, 0, err
 	}
 	value, err := s.iam().CreateWorkspace(st, t.ID, in.Name)
-	return value, 201, err
+	if err != nil {
+		return nil, 0, err
+	}
+	// Grant the creator this account only, unless they already manage it
+	// through an explicit all-account, legacy or system policy.
+	target, err := authorization.Resolve(st, "workspace", value.ID, "global")
+	if err != nil {
+		return nil, 0, err
+	}
+	access, err := authorization.Authorize(st, p, "workspace.member.manage", target)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !access.Allowed {
+		_, err = s.iam().WriteAssignment(st, t, "", iam.AssignmentInput{SubjectKind: "user", SubjectID: p.User.ID, ScopeKind: "workspace", ScopeID: value.ID, Role: "workspace_admin"}, false)
+		if err != nil {
+			return nil, 0, err
+		}
+		value = st.Workspaces[value.ID]
+	}
+	return value, 201, nil
 }
 
 func (s *Server) workspaceInvite(st *State, p Principal, r *http.Request) (any, int, error) {

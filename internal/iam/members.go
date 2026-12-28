@@ -5,11 +5,36 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-func (s Service) Members(st *domain.State, t authorization.Target) ([]domain.User, error) {
-	out := []domain.User{}
+type ListedMember struct {
+	domain.User
+	Membership      string `json:"membership"`
+	DirectorySynced bool   `json:"directory_synced,omitempty"`
+	DirectoryOnly   bool   `json:"directory_only,omitempty"`
+}
+
+func (s Service) Members(st *domain.State, t authorization.Target) ([]ListedMember, error) {
+	out := []ListedMember{}
+	seen := map[string]int{}
 	for _, m := range st.Members {
 		if m.Organization == t.ID {
-			out = append(out, st.Users[m.User])
+			seen[m.User] = len(out)
+			out = append(out, ListedMember{User: st.Users[m.User], Membership: "member"})
+		}
+	}
+	for _, g := range st.DirectoryGrants {
+		if g.Kind != "organization" || g.TargetID != t.ID {
+			continue
+		}
+		user := st.Users[g.UserID]
+		role := authorization.DepartmentRole(g, user, t.ID)
+		if user.Status != "active" || role == "" || !authorization.SourceAllowed(st, user, t.ID) || authorization.AccessBlocked(st, user.ID, t.ID, "") {
+			continue
+		}
+		if i, ok := seen[user.ID]; ok {
+			out[i].DirectorySynced = true
+		} else {
+			seen[user.ID] = len(out)
+			out = append(out, ListedMember{User: user, DirectoryOnly: true, Membership: "member", DirectorySynced: true})
 		}
 	}
 	return out, nil

@@ -17,9 +17,13 @@ func (s *Server) apiRoutes(m *recordingMux) {
 	orgWide := m.scoped(scopeOrganizationWide)
 	worker := m.scoped(scopeWorker)
 
+	for _, base := range []string{"/api/v1/system", "/api/v1/orgs/{org}", "/api/v1/orgs/{org}/workspaces/{workspace}"} {
+		actor.HandleFunc("GET "+base+"/users/search", s.protected(true, s.searchUsers))
+	}
+
 	actor.HandleFunc("GET /api/v1/roles", s.protected(false, func(st *State, p Principal, r *http.Request) (any, int, error) {
 		roles, actions, environments := authorization.Catalog()
-		return map[string]any{"roles": roles, "actions": actions, "environments": environments}, 200, nil
+		return map[string]any{"membership": "member", "roles": roles, "organization_roles": authorization.OrganizationPolicies(), "workspace_roles": authorization.WorkspacePolicies(), "actions": actions, "environments": environments}, 200, nil
 	}))
 	none.HandleFunc("POST /api/v1/authz/check", s.protected(false, s.check))
 	m.handleFunc(scopeActorAllOrganizations, "GET /api/v1/orgs", s.protected(false, s.orgList))

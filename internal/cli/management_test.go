@@ -25,6 +25,38 @@ func TestManagementRoutes(t *testing.T) {
 		body   string
 	}{
 		{
+			name: "organization user lookup", args: []string{"users", "search", "--org", "org-a", "--query", "Li Ming"}, method: http.MethodGet, path: "/api/v1/orgs/org-a/users/search?q=Li+Ming",
+		}, {
+			name: "workspace invitation lookup", args: []string{"users", "search", "--org", "org-a", "--workspace", "ws-a", "--query", "li+test@example.com", "--invite"}, method: http.MethodGet, path: "/api/v1/orgs/org-a/workspaces/ws-a/users/search?q=li%2Btest%40example.com&invite=true",
+		}, {
+			name: "system lookup", args: []string{"users", "search", "--system", "--query", "liming"}, method: http.MethodGet, path: "/api/v1/system/users/search?q=liming",
+		}, {
+			name:   "organization and workspace role catalog",
+			args:   []string{"roles", "catalog"},
+			method: http.MethodGet, path: "/api/v1/roles",
+		}, {
+			name:   "single zone routes grant",
+			args:   []string{"workspace", "grant", "--org", "org-a", "--workspace", "ws-a", "--subject", "usr-a", "--role", "zone_routes_read", "--zone-id", "z1"},
+			method: http.MethodPost, path: "/api/v1/orgs/org-a/workspaces/ws-a/role-assignments",
+			body: `{"subject_kind":"user","subject_id":"usr-a","role_id":"zone_routes_read","conditions":{"zone_id":"z1"}}`,
+		}, {
+			name:   "workspace permissions",
+			args:   []string{"workspace", "permissions", "--org", "org-a", "--workspace", "ws-a"},
+			method: http.MethodGet, path: "/api/v1/orgs/org-a/workspaces/ws-a/permissions",
+		}, {
+			name:   "workspace role list",
+			args:   []string{"workspace", "roles", "--org", "org-a", "--workspace", "ws-a"},
+			method: http.MethodGet, path: "/api/v1/orgs/org-a/workspaces/ws-a/role-assignments",
+		}, {
+			name:   "workspace role revoke",
+			args:   []string{"workspace", "revoke", "--org", "org-a", "--workspace", "ws-a", "--id", "role-a"},
+			method: http.MethodDelete, path: "/api/v1/orgs/org-a/workspaces/ws-a/role-assignments/role-a",
+		}, {
+			name:   "workspace product role",
+			args:   []string{"workspace", "grant", "--org", "org-a", "--workspace", "ws-a", "--subject", "usr-a", "--role", "hyperdrive_read"},
+			method: http.MethodPost, path: "/api/v1/orgs/org-a/workspaces/ws-a/role-assignments",
+			body: `{"subject_kind":"user","subject_id":"usr-a","role_id":"hyperdrive_read"}`,
+		}, {
 			name:   "personal organization list",
 			args:   []string{"org", "list", "--mine"},
 			method: http.MethodGet,

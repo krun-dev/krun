@@ -7,6 +7,12 @@
 `krun workspace list` 查看 `workspace_id`，然后设为 `CLOUDFLARE_ACCOUNT_ID`。
 控制台、原生 API 和 Wrangler 共同使用同一个 Worker 身份和版本历史。所有 Worker 操作都需要工作空间。组织级旧 Worker 不能继续读取、上传或发布。使用组织 ID 或短名创建新 Worker（包括 Wrangler 首次上传时隐式创建）会返回 HTTP 403。
 
+## 角色与资源范围
+
+参考 [Cloudflare 权限策略](https://developers.cloudflare.com/fundamentals/manage-members/policies/) 和 [角色范围](https://developers.cloudflare.com/fundamentals/manage-members/roles/)。组织管理成员与授权，Workspace 对应 Account，Workers、R2、Hyperdrive 按工作空间授权。组织管理员可显式委派单个或全部空间权限。`/memberships` 的角色列表按账号范围返回。精确授权以 [krun 角色和权限接口](workspaces.md#工作空间角色) 为准。
+
+[Workers Routes](https://developers.cloudflare.com/api/resources/workers/subresources/routes/methods/list/) 支持按 Zone 读写。`GET /zones` 按可见范围过滤，`/zones/{zone_id}/workers/routes` 及其单条路由接口校验当前 Zone。krun 用工作空间和应用域名后缀构造 Zone ID。只授予路由权限不会开放整个域名管理面。组织同步、自建空间、模型和组织直属资源仍沿用 krun 规则，角色 ID 和 API 覆盖面与 Cloudflare 有差异。
+
 ## Access 的兼容范围
 
 上述入口未实现 Zero Trust 的 `/accounts/{account_id}/access/apps`。因此，`cf zero-trust access applications` 不能管理 Krun 的访问策略。Krun 支持使用 `CF_Authorization`、`cf-access-token` 和 Service Token 请求头传递 Krun 凭据。两套系统的密钥、令牌和管理权限相互独立。
@@ -140,6 +146,9 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 Workspace Token 管理要求 Workspace 管理员 Session。创建请求沿用 `name`、`expires_on` 和
 `policies`。`resources` 使用 `{"com.cloudflare.api.account.<workspace_id>":"*"}`，
 `permission_groups[].id` 使用该 Workspace 的权限组查询结果。权限组 ID 由 krun 签发。
+
+Hyperdrive 配置读取需要 `hyperdrive.read`，写入需要 `hyperdrive.manage`。兼容权限组为 `hyperdrive-read` 和 `hyperdrive-write`。旧策略中仅有 Workers 权限时，按需更新并轮换对应的工作空间 Key。
+
 需要按单个资源、动作或环境授权时，使用[原生 Key API](workspaces.md)。
 要扩大权限或更换有效期，签发新的 Token。原生 API 可以用策略替换接口扩大权限并同时轮换 secret。
 

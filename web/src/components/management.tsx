@@ -1,3 +1,4 @@
+import { UserPicker } from "./user-picker";
 import { errorMessage, t, environmentLabel, roleLabel, resourceLabel } from "@/lib/i18n";
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
@@ -79,10 +80,13 @@ export function useData<T>(path: string, refresh: number) {
   return { data, error, loading };
 }
 export function usePermissionCatalog(enabled = true) {
-  return useData<{ actions: Record<string, string[]>; environments: string[] }>(
-    enabled ? "/api/v1/roles" : "",
-    0,
-  );
+  return useData<{
+    actions: Record<string, string[]>;
+    environments: string[];
+    roles?: string[];
+    organization_roles?: Record<string, string[]>;
+    workspace_roles?: Record<string, string[]>;
+  }>(enabled ? "/api/v1/roles" : "", 0);
 }
 
 export function EnvironmentConditions({
@@ -317,12 +321,27 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
     [user, setUser] = useState(""),
     [group, setGroup] = useState(""),
     [subjectKind, setSubjectKind] = useState("user"),
+    [zoneID, setZoneID] = useState(""),
     [role, setRole] = useState(p.system ? "system_admin" : "viewer"),
     [scopeKind, setScopeKind] = useState(p.system ? "system" : "organization"),
     [scopeID, setScopeID] = useState(""),
     [envs, setEnvs] = useState<string[]>([]);
-  const canLimitEnvironments = section === "roles" && !p.system && role !== "org_admin";
+  const zoneRequired =
+    scopeKind === "workspace" && (role === "zone_routes_read" || role === "zone_routes_edit");
+  const canLimitEnvironments =
+    section === "roles" &&
+    !p.system &&
+    scopeKind !== "workspace" &&
+    (role === "resource_editor" || role === "viewer");
   const catalog = usePermissionCatalog(section === "roles" && !p.system);
+  const productRoles = catalog.data?.workspace_roles ?? {};
+  const availableRoles = p.system
+    ? ["system_admin"]
+    : scopeKind === "workspace"
+      ? Object.keys(productRoles)
+      : scopeKind === "organization"
+        ? (catalog.data?.roles ?? ["viewer"]).filter((r) => r !== "system_admin")
+        : ["viewer", "resource_editor"];
   const environments = catalog.data?.environments ?? [];
   const environmentConditionsReady = !catalog.loading && !catalog.error && environments.length > 0;
   const [membersView, setMembersView] = useState("members");
@@ -372,6 +391,7 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
           scope_id: scopeKind === "organization" || scopeKind === "system" ? p.scope : scopeID,
           conditions: {
             environments: canLimitEnvironments ? envs : [],
+            ...(zoneRequired ? { zone_id: zoneID.trim() } : {}),
           },
         });
       setOpen(false);
@@ -469,7 +489,15 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
             },
             {
               title: t("身份来源"),
-              render: (u) => <Badge variant="outline">{u.source_id}</Badge>,
+              render: (u) => (
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="outline">{u.source_id}</Badge>
+                  {u.membership && <Badge variant="outline">{roleLabel(u.membership)}</Badge>}
+                  {u.directory_synced && !u.directory_only && (
+                    <Badge variant="outline">{t("由部门同步")}</Badge>
+                  )}
+                </div>
+              ),
             },
             {
               title: t("状态"),
@@ -477,17 +505,20 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
             },
             {
               title: t("操作"),
-              render: (u) => (
-                <Confirm
-                  label={t("移除")}
-                  description={t(
-                    "移除成员会同时清理本组织用户组成员关系和直接角色授权。已有 Key 将失去对应权限。",
-                  )}
-                  onConfirm={() =>
-                    run(() => api(p.base + "/members/" + u.user_id, "DELETE"), t("成员已移除。"))
-                  }
-                />
-              ),
+              render: (u) =>
+                u.directory_only ? (
+                  t("由部门同步")
+                ) : (
+                  <Confirm
+                    label={t("移除")}
+                    description={t(
+                      "移除成员会同时清理本组织用户组成员关系和直接角色授权。已有 Key 将失去对应权限。",
+                    )}
+                    onConfirm={() =>
+                      run(() => api(p.base + "/members/" + u.user_id, "DELETE"), t("成员已移除。"))
+                    }
+                  />
+                ),
             },
           ]}
         />
@@ -567,13 +598,14 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
                   </p>
                 )}
                 <div className="flex gap-2">
-                  <Input
-                    aria-label={t("加入 {{v0}} 的用户 ID", { v0: g.name })}
-                    placeholder={t("本地用户 ID")}
+                  <UserPicker
+                    base={p.base}
+                    hideLabel
+                    label={t("加入 {{v0}} 的用户 ID", { v0: g.name })}
                     value={group === g.id ? user : ""}
-                    onChange={(e) => {
+                    onChange={(id) => {
                       setGroup(g.id);
-                      setUser(e.target.value);
+                      setUser(id);
                     }}
                   />
                   <Button
@@ -581,7 +613,11 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
                     disabled={busy || group !== g.id || !user}
                     onClick={() =>
                       run(async () => {
-                        await api(`${p.base}/groups/${g.id}/members/${user}`, "PUT", {});
+                        await api(
+                          `${p.base}/groups/${g.id}/members/${encodeURIComponent(user)}`,
+                          "PUT",
+                          {},
+                        );
                         setUser("");
                       }, t("成员已加入用户组。"))
                     }
@@ -644,6 +680,9 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
               render: (a) => (
                 <div>
                   <p className="text-xs">{resourceLabel(a.scope_kind)}</p>
+                  {a.conditions?.zone_id && (
+                    <p className="break-all font-mono text-xs">Zone ID · {a.conditions.zone_id}</p>
+                  )}
                   {a.scope_kind !== "system" && (
                     <div className="flex items-center gap-1">
                       <div className="grid">
@@ -698,7 +737,10 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
       )}
       <Dialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(value) => {
+          setOpen(value);
+          if (!value) setUser("");
+        }}
       >
         <DialogContent>
           <DialogHeader>
@@ -728,72 +770,129 @@ export function IAMPage({ section, ...p }: Props & { section: "members" | "group
                   <Field label={t("授权主体")}>
                     <SelectField
                       value={subjectKind}
-                      onChange={setSubjectKind}
+                      onChange={(value) => {
+                        setUser("");
+                        setSubjectKind(value);
+                      }}
                     >
                       <option value="user">{t("用户")}</option>
                       <option value="group">{t("用户组")}</option>
                     </SelectField>
                   </Field>
                 )}
-                <Field
-                  label={
-                    section === "roles" && subjectKind === "group"
-                      ? t("用户组 ID")
-                      : t("本地用户 ID")
-                  }
-                  hint={t(
-                    section === "roles" && subjectKind === "group"
-                      ? "在用户组页面点击复制用户组 ID。"
-                      : "请填写用户从组织概览复制的本地用户 ID。",
-                  )}
-                >
-                  <Input
-                    required
+                {section === "roles" && subjectKind === "group" ? (
+                  <Field
+                    label={t("用户组 ID")}
+                    hint={t("在用户组页面点击复制用户组 ID。")}
+                  >
+                    <Input
+                      required
+                      value={user}
+                      onChange={(e) => setUser(e.target.value)}
+                      placeholder="grp-…"
+                    />
+                  </Field>
+                ) : (
+                  <UserPicker
+                    base={p.base}
+                    invite={section === "members"}
+                    label={t("本地用户 ID")}
                     value={user}
-                    onChange={(e) => setUser(e.target.value)}
-                    placeholder={subjectKind === "group" ? "grp-…" : "usr-…"}
+                    onChange={setUser}
                   />
-                </Field>
+                )}
                 {section === "roles" && (
                   <>
-                    <Field label={t("角色")}>
+                    {!p.system && (
+                      <Field label={t("资源范围")}>
+                        <SelectField
+                          value={scopeKind}
+                          onChange={(value) => {
+                            setZoneID("");
+                            setScopeKind(value);
+                            setScopeID("");
+                            setEnvs([]);
+                            setRole(value === "workspace" ? "workers_read" : "viewer");
+                          }}
+                        >
+                          <option value="organization">{t("整个组织")}</option>
+                          {productRoles.workers_read && (
+                            <option value="workspace">{t("指定工作空间")}</option>
+                          )}
+                          <option value="worker">{t("指定Worker")}</option>
+                          <option value="model">{t("指定模型目录条目")}</option>
+                        </SelectField>
+                      </Field>
+                    )}
+                    {!p.system && scopeKind !== "organization" && (
+                      <Field label={scopeKind === "workspace" ? t("工作空间 ID") : t("资源 ID")}>
+                        <Input
+                          required
+                          value={scopeID}
+                          onChange={(e) => {
+                            setZoneID("");
+                            setScopeID(e.target.value);
+                          }}
+                        />
+                      </Field>
+                    )}
+                    <Field
+                      label={t("角色")}
+                      hint={
+                        scopeKind === "workspace"
+                          ? t("同一用户的直接授权、用户组和部门权限会叠加。")
+                          : role === "organization_super_admin"
+                            ? t("管理组织、成员和授权。访问工作空间需要另行授权。")
+                            : role === "all_workspaces_admin"
+                              ? t("管理本组织现有和未来的全部工作空间，不授予组织管理权限。")
+                              : role === "organization_admin"
+                                ? t("仅管理组织设置，不授予工作空间权限。")
+                                : scopeKind === "organization" &&
+                                    (role === "resource_editor" || role === "viewer")
+                                  ? t("组织直属资源可用，工作空间需单独授权。")
+                                  : undefined
+                      }
+                    >
                       <SelectField
+                        ariaLabel={t("角色")}
                         value={role}
                         onChange={setRole}
                       >
-                        {(p.system ? ["system_admin"] : ["org_admin", "member", "viewer"]).map(
-                          (r) => (
-                            <option
-                              key={r}
-                              value={r}
-                            >
-                              {roleLabel(r)}
-                            </option>
-                          ),
-                        )}
+                        {availableRoles.map((r) => (
+                          <option
+                            key={r}
+                            value={r}
+                          >
+                            {roleLabel(r)}
+                          </option>
+                        ))}
                       </SelectField>
                     </Field>
+                    {zoneRequired && (
+                      <Field
+                        label={t("Zone ID")}
+                        hint={t(
+                          "从该工作空间的路由区域列表复制 Zone ID。绑定 Worker 还需要该 Worker 的编辑权限。",
+                        )}
+                      >
+                        <Input
+                          required
+                          pattern="[a-f0-9]{32}"
+                          value={zoneID}
+                          onChange={(event) => setZoneID(event.target.value)}
+                        />
+                      </Field>
+                    )}
+                    {!p.system && (scopeKind === "workspace" || scopeKind === "organization") && (
+                      <p className="max-h-24 overflow-y-auto break-words text-xs text-muted-foreground">
+                        {(scopeKind === "workspace"
+                          ? productRoles[role]
+                          : catalog.data?.organization_roles?.[role]
+                        )?.join(" · ")}
+                      </p>
+                    )}
                     {!p.system && (
                       <>
-                        <Field label={t("资源范围")}>
-                          <SelectField
-                            value={scopeKind}
-                            onChange={setScopeKind}
-                          >
-                            <option value="organization">{t("整个组织")}</option>
-                            <option value="worker">{t("指定Worker")}</option>
-                            <option value="model">{t("指定模型目录条目")}</option>
-                          </SelectField>
-                        </Field>
-                        {scopeKind !== "organization" && (
-                          <Field label={t("资源 ID")}>
-                            <Input
-                              required
-                              value={scopeID}
-                              onChange={(e) => setScopeID(e.target.value)}
-                            />
-                          </Field>
-                        )}
                         {canLimitEnvironments &&
                           (catalog.loading ? (
                             <Loading />
@@ -900,14 +999,16 @@ export function CheckPage({
                   value={kind}
                   onChange={setKind}
                 >
-                  {["system", "organization", "worker", "model", "api_key"].map((k) => (
-                    <option
-                      key={k}
-                      value={k}
-                    >
-                      {resourceLabel(k)}
-                    </option>
-                  ))}
+                  {["system", "organization", "workspace", "worker", "model", "api_key"].map(
+                    (k) => (
+                      <option
+                        key={k}
+                        value={k}
+                      >
+                        {resourceLabel(k)}
+                      </option>
+                    ),
+                  )}
                 </SelectField>
               </Field>
               <Field label={t("资源 ID")}>

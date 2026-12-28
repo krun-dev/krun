@@ -25,8 +25,12 @@ var managementResources = map[string]struct {
 			"list":        {http.MethodGet, "/api/v1/me/workspaces"},
 			"create":      {http.MethodPost, "{scope}/workspaces"},
 			"get":         {http.MethodGet, "{workspace}"},
+			"permissions": {http.MethodGet, "{workspace}/permissions"},
 			"update":      {http.MethodPatch, "{workspace}"},
 			"members":     {http.MethodGet, "{workspace}/members"},
+			"roles":       {http.MethodGet, "{workspace}/role-assignments"},
+			"grant":       {http.MethodPost, "{workspace}/role-assignments"},
+			"revoke":      {http.MethodDelete, "{workspace}/role-assignments/{id}"},
 			"invitations": {http.MethodGet, "{workspace}/invitations"},
 			"invite":      {http.MethodPost, "{workspace}/invitations"},
 			"accept":      {http.MethodPost, "{workspace}/invitations/{id}/accept"},
@@ -34,7 +38,7 @@ var managementResources = map[string]struct {
 			"block":       {http.MethodPut, "{workspace}/access-blocks/{user}"},
 			"unblock":     {http.MethodDelete, "{workspace}/access-blocks/{user}"},
 		},
-		usage: "use workspace list, create, get, update, members, invitations, invite, accept, remove, block or unblock",
+		usage: "use workspace list, create, get, permissions, update, members, roles, grant, revoke, invitations, invite, accept, remove, block or unblock",
 	},
 	"workspace-workers": {
 		operations: map[string]managementRoute{
@@ -94,6 +98,10 @@ var managementResources = map[string]struct {
 		},
 		usage: "use org list or create",
 	},
+	"users": {
+		operations: map[string]managementRoute{"search": {http.MethodGet, "{scope}/users/search"}},
+		usage:      "use users search --query TEXT --org ID [--workspace ID] [--invite] or --system",
+	},
 	"members": {
 		operations: map[string]managementRoute{
 			"list":   {http.MethodGet, "{scope}/members"},
@@ -115,10 +123,11 @@ var managementResources = map[string]struct {
 	},
 	"roles": {
 		operations: map[string]managementRoute{
-			"list":   {http.MethodGet, "{scope}/role-assignments"},
-			"grant":  {http.MethodPost, "{scope}/role-assignments"},
-			"update": {http.MethodPut, "{scope}/role-assignments/{id}"},
-			"revoke": {http.MethodDelete, "{scope}/role-assignments/{id}"},
+			"catalog": {http.MethodGet, "/api/v1/roles"},
+			"list":    {http.MethodGet, "{scope}/role-assignments"},
+			"grant":   {http.MethodPost, "{scope}/role-assignments"},
+			"update":  {http.MethodPut, "{scope}/role-assignments/{id}"},
+			"revoke":  {http.MethodDelete, "{scope}/role-assignments/{id}"},
 		},
 		usage: "unknown roles operation",
 	},
@@ -169,8 +178,18 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	shortName := f.String("short-name", "", "Organization short name")
 	locator := f.String("locator", "", "Resource locator")
 	user := f.String("user", "", "Local user ID")
+	var search string
+	var invite bool
+	if command == "users" {
+		f.StringVar(&search, "query", "", "LDAP account, name, verified email or local ID")
+		f.BoolVar(&invite, "invite", false, "Include exact external account matches when inviting")
+	}
 	group := f.String("group", "", "Group ID")
 	role := f.String("role", "", "Role ID")
+	var zoneID string
+	if command == "workspace" && operation == "grant" || command == "roles" && (operation == "grant" || operation == "update") {
+		f.StringVar(&zoneID, "zone-id", "", "Workspace application zone for a Workers Routes role")
+	}
 	kind := f.String("scope-kind", "organization", "Role scope kind")
 	scopeID := f.String("scope-id", "", "Role scope ID")
 	subjectKind := f.String("subject-kind", "user", "Role subject kind")
@@ -185,6 +204,9 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	}
 	if f.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if zoneID != "" && (*file != "" || *system || command == "roles" && *kind != "workspace" || *role != "zone_routes_read" && *role != "zone_routes_edit") {
+		return errors.New("--zone-id requires a workspace-scoped zone_routes_read or zone_routes_edit role and no --file")
 	}
 	if command == "models" && strings.Contains(*id, "/") {
 		if *system {
@@ -235,6 +257,19 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		"{user}", url.PathEscape(*user),
 		"{group}", url.PathEscape(*group),
 	).Replace(route.path)
+	if command == "users" {
+		search = strings.TrimSpace(search)
+		if len([]rune(search)) < 2 || len(search) > 254 || (*system && (*workspace != "" || invite)) {
+			return errors.New(resource.usage)
+		}
+		if *workspace != "" {
+			path = workspaceBase + "/users/search"
+		}
+		path += "?q=" + url.QueryEscape(search)
+		if invite {
+			path += "&invite=true"
+		}
+	}
 	if directoryOrg != "" && !mine {
 		return errors.New("--directory-org requires --mine")
 	}
@@ -259,6 +294,15 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	switch command + " " + operation {
 	case "workspace create", "workspace-workers create":
 		input = map[string]string{"name": *name}
+	case "workspace grant":
+		if *file == "" && (*subject == "" || *role == "") {
+			return errors.New("--subject and --role are required")
+		}
+		values := map[string]any{"subject_id": *subject, "subject_kind": *subjectKind, "role_id": *role}
+		if zoneID != "" {
+			values["conditions"] = map[string]any{"zone_id": zoneID}
+		}
+		input = values
 	case "workspace invite":
 		input = map[string]string{"user_id": *user, "role": *role}
 	case "workspace update":
@@ -318,6 +362,9 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		}
 		input = map[string]any{"name": *name, "expected_revision": *revision}
 	case "roles grant", "roles update":
+		if *file == "" && !*system && *role == "member" {
+			return errors.New("use members add for membership or --role resource_editor for direct resource access")
+		}
 		if *system {
 			*kind = "system"
 			*scopeID = "system"
@@ -335,6 +382,9 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 			"scope_kind":   *kind,
 			"scope_id":     *scopeID,
 			"conditions":   map[string]any{"environments": environments},
+		}
+		if zoneID != "" {
+			values["conditions"].(map[string]any)["zone_id"] = zoneID
 		}
 		if operation == "update" {
 			values["expected_revision"] = *revision

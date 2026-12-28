@@ -6,12 +6,14 @@ import (
 )
 
 type DirectorySyncConfig struct {
-	Namespace            string                `json:"directory_namespace"`
-	ClaimsSource         string                `json:"claims_source"`
-	Required             bool                  `json:"required"`
-	MembershipTTLSeconds int                   `json:"membership_ttl_seconds"`
-	Organization         DirectoryEntityConfig `json:"organization"`
-	Workspace            DirectoryEntityConfig `json:"workspace"`
+	FirstMemberAdmin      bool                  `json:"first_member_admin,omitempty"`
+	MemberCreateWorkspace bool                  `json:"member_create_workspace,omitempty"`
+	Namespace             string                `json:"directory_namespace"`
+	ClaimsSource          string                `json:"claims_source"`
+	Required              bool                  `json:"required"`
+	MembershipTTLSeconds  int                   `json:"membership_ttl_seconds"`
+	Organization          DirectoryEntityConfig `json:"organization"`
+	Workspace             DirectoryEntityConfig `json:"workspace"`
 }
 
 type DirectoryEntityConfig struct {
@@ -32,6 +34,12 @@ func ValidateDirectorySync(provider string, c *DirectorySyncConfig) error {
 	}
 	if provider != "oidc" || !Slug.MatchString(c.Namespace) || (c.ClaimsSource != "" && c.ClaimsSource != "id_token" && c.ClaimsSource != "userinfo") {
 		return errors.New("organization_sync requires an OIDC provider, a directory namespace and id_token or userinfo claims")
+	}
+	if (c.FirstMemberAdmin || c.MemberCreateWorkspace) && (!c.Organization.AutoMembership || c.Organization.IDClaim == "") {
+		return errors.New("department provisioning requires organization id_claim and auto_membership")
+	}
+	if c.FirstMemberAdmin && !c.Organization.AutoCreate {
+		return errors.New("first_member_admin requires organization auto_create")
 	}
 	if c.MembershipTTLSeconds < 0 || c.MembershipTTLSeconds > 86400 {
 		return errors.New("directory membership_ttl_seconds must be no greater than 86400")
@@ -54,6 +62,9 @@ func ValidateDirectorySync(provider string, c *DirectorySyncConfig) error {
 		if !claimName.MatchString(claim) || c.Organization.NameClaim == "" || c.Organization.IDClaim == "" {
 			return errors.New("organization full_name_claim must be a valid claim and requires id_claim and name_claim")
 		}
+	}
+	if role := c.Organization.DefaultRole; role != "" && role != "member" && role != "department_member" {
+		return errors.New("directory organization role must be member")
 	}
 	if c.Workspace.DefaultRole != "" && c.Workspace.DefaultRole != "viewer" {
 		return errors.New("directory Workspace role must be viewer")

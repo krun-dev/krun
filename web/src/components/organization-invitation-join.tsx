@@ -180,7 +180,11 @@ export function OrganizationInvitationJoin({
                   <dl className="my-6 grid gap-3 border-y py-4 text-sm">
                     <div className="flex justify-between gap-4">
                       <dt className="text-muted-foreground">{t("加入后的角色")}</dt>
-                      <dd>{roleLabel(preview.role_id)}</dd>
+                      <dd>
+                        {preview.role_id === "viewer"
+                          ? t("组织成员（直属资源只读）")
+                          : roleLabel("member")}
+                      </dd>
                     </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-muted-foreground">{t("到期时间")}</dt>
@@ -199,8 +203,8 @@ export function OrganizationInvitationJoin({
                   <>
                     <p className="text-sm text-muted-foreground">
                       {preview.role_id === "member"
-                        ? t("可开发、构建、发布和操作组织资源，不能管理组织权限。")
-                        : t("可查看资源、源码、日志和存储对象，不能修改或发布。")}
+                        ? t("可创建并管理自己的工作空间。访问其他工作空间需单独授权。")
+                        : t("可查看组织直属资源，工作空间需单独授权。")}
                     </p>
                     {preview.targeted ? (
                       <p className="mt-3 text-sm text-muted-foreground">

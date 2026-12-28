@@ -181,6 +181,9 @@ async function readAPIJSON<T>(
   return data as T;
 }
 export type User = {
+  directory_only?: boolean;
+  membership?: "member";
+  directory_synced?: boolean;
   user_id: string;
   name: string;
   email?: string;
@@ -222,7 +225,7 @@ export type Assignment = {
   scope_kind: string;
   scope_id: string;
   scope_name?: string;
-  conditions: { environments?: string[] };
+  conditions: { environments?: string[]; zone_id?: string };
   revision: number;
   revoke_blocked?: boolean;
 };

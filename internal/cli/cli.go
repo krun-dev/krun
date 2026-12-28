@@ -358,7 +358,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		return c.system(ctx, rest)
 	case "org":
 		return c.organization(ctx, rest)
-	case "members", "groups", "roles", "keys", "models", "workspace", "workspace-workers", "personal-keys", "workspace-keys", "workspace-transfers", "directory-mappings":
+	case "users", "members", "groups", "roles", "keys", "models", "workspace", "workspace-workers", "personal-keys", "workspace-keys", "workspace-transfers", "directory-mappings":
 		return c.manage(ctx, command, rest)
 	case "build":
 		return c.build(ctx, rest)
@@ -572,17 +572,32 @@ Account and configuration
 Organizations and access
   krun org --help
   krun org invitations --help
+  krun users search --query TEXT (--org ID [--workspace ID] [--invite] | --system)
+    Find local IDs by LDAP account, name, verified email or ID. Use --invite for exact external accounts.
   krun members list | add | remove --org ID [--user ID]
   krun groups list | create | delete --org ID [--name NAME | --id ID]
   krun groups update --org ID --id ID --name NAME --revision N
   krun groups add-member | remove-member --org ID --group ID --user ID
+  krun roles catalog
+    Membership is separate from roles. Use members add to join an organization.
+    organization_super_admin manages membership and grants, not account resources.
+    all_workspaces_admin covers existing and future workspaces in one organization.
   krun roles list | grant | update | revoke --org ID [options]
     grant: --subject ID --subject-kind user|group --role ROLE
            [--scope-kind worker|model --scope-id ID --environments production]
+           [--scope-kind workspace --scope-id WORKSPACE_ID --role ROLE [--zone-id ZONE_ID]]
+    Workspace grants stack. Roles: workspace_admin (organization delegation only), developer, workers_read, workers_deploy, workers_admin,
+    workers_platform_read, workers_platform_admin, r2_read, r2_admin, hyperdrive_read,
+    hyperdrive_admin, domains_read, domains_admin, access_read, access_admin, models_read, models_admin
     update: same grant options + --id ID --revision N
     revoke: --id ID
     System groups/roles: replace --org ID with --system
-  krun workspace list [--mine] | create | get | update | members | invitations | invite | accept | remove | block | unblock
+  krun workspace list [--mine [--directory-org ORG_ID]]
+    --mine lists accessible workspaces. Directory-only names do not grant access.
+  krun workspace create | get | update | members | invitations | invite | accept | remove | block | unblock
+  krun workspace permissions | roles --org ID --workspace ID
+  krun workspace grant --org ID --workspace ID --subject ID [--subject-kind user|group] --role ROLE [--zone-id ZONE_ID]
+  krun workspace revoke --org ID --workspace ID --id ASSIGNMENT
   krun workspace-workers list | create | get | delete --org ID --workspace ID
   krun models list --org ID --workspace ID
   krun personal-keys list | create | get | update | rotate | revoke

@@ -611,6 +611,8 @@ export default function App() {
       </Suspense>
     );
   const base = system ? "/api/v1/system" : `/api/v1/orgs/${encodeURIComponent(orgReference)}`;
+  const resourceFilter =
+    section === "workspaces" && !workspaceResource ? workspaceAccount : workspaceFilter;
   const workspaceCatalog = managing
     ? "/api/v1/me/workspaces?organization_id=" + encodeURIComponent(scope)
     : "/api/v1/me/workspaces?view=mine";
@@ -747,6 +749,7 @@ export default function App() {
                       </div>
                     )}
                     <button
+                      aria-current={section === n.id && !workspaceResource ? "page" : undefined}
                       onClick={() => {
                         if (n.id === "workspaces" && (workspaceAccount || workspaceResource)) {
                           if (workspaceResource) {
@@ -789,7 +792,7 @@ export default function App() {
                               href={workspaceHref(
                                 orgReference,
                                 id,
-                                workspaceFilter ? { workspace_filter: workspaceFilter } : {},
+                                resourceFilter ? { workspace_filter: resourceFilter } : {},
                               )}
                               aria-current={workspaceResource?.id === id ? "page" : undefined}
                               className={cn(

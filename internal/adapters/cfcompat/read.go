@@ -491,17 +491,31 @@ func (s *Server) cfMemberships(st *domain.State, p authorization.Principal, _ *h
 		if ws, ok := st.Workspaces[account.ID]; ok {
 			orgID = ws.Organization
 		}
-		roles := s.IAM().MembershipRoles(st, p, orgID)
+		// Report account roles only. Organization membership and IAM
+		// privileges are not account policies.
+		roles := []string{}
+		if t, err := authorization.Resolve(st, "workspace", account.ID, ""); err == nil {
+			if d, err := authorization.Authorize(st, p, "workspace.member.manage", t); err == nil && d.Allowed {
+				roles = append(roles, "workspace_admin")
+			}
+		}
 		if m, ok := st.WorkspaceMembers[domain.MemberKey(account.ID, p.User.ID)]; ok {
 			roles = append(roles, m.Role)
-		} else {
-			for _, g := range st.DirectoryGrants {
-				if g.Kind == "workspace" && g.TargetID == account.ID && g.UserID == p.User.ID && time.Now().Before(g.Expires) {
-					roles = append(roles, g.Role)
-					break
+		}
+		if authorization.OrganizationMember(st, p.User, orgID) {
+			for _, a := range st.Assignments {
+				if a.ScopeKind == "workspace" && a.ScopeID == account.ID && authorization.RoleMatches(st, a, p.User) {
+					roles = append(roles, a.Role)
 				}
 			}
 		}
+		for _, g := range st.DirectoryGrants {
+			if g.Kind == "workspace" && g.TargetID == account.ID && g.UserID == p.User.ID && time.Now().Before(g.Expires) {
+				roles = append(roles, g.Role)
+			}
+		}
+		sort.Strings(roles)
+		roles = slices.Compact(roles)
 		memberships = append(memberships, map[string]any{"id": p.User.ID + "/" + account.ID, "status": "accepted", "account": account, "roles": roles})
 	}
 	return memberships, 200, nil

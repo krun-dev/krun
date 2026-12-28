@@ -39,7 +39,7 @@ export const workspaceResourceGroups = [
       {
         id: "hyperdrive",
         label: "Hyperdrive",
-        action: "worker.list",
+        action: "hyperdrive.read",
         create: "创建 Hyperdrive 配置",
         icon: Database,
       },

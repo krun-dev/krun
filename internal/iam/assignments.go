@@ -7,13 +7,24 @@ import (
 )
 
 func validateAssignment(st *domain.State, t authorization.Target, in AssignmentInput) error {
+	if authorization.ZoneRole(in.Role) != (in.Conditions.ZoneID != "") {
+		return domain.Invalid("POLICY_INVALID", "Only zone route roles require a zone_id")
+	}
 	if t.Kind == "system" {
 		if in.Role != "system_admin" || in.ScopeKind != "system" || in.ScopeID != "system" || len(in.Conditions.Environments) > 0 {
 			return domain.Invalid("POLICY_INVALID", "System scope permits only system_admin")
 		}
+	} else if in.ScopeKind == "workspace" {
+		w, ok := st.Workspaces[in.ScopeID]
+		if !ok || w.Organization != t.ID || !authorization.WorkspacePolicyRole(in.Role) || len(in.Conditions.Environments) > 0 {
+			return domain.Invalid("POLICY_INVALID", "Invalid Workspace role or scope")
+		}
 	} else {
 		if !authorization.OrganizationRoleValid(in.Role) {
 			return domain.Invalid("POLICY_INVALID", "Unknown organization role")
+		}
+		if in.Role != "viewer" && in.Role != "resource_editor" && (in.ScopeKind != "organization" || len(in.Conditions.Environments) > 0) {
+			return domain.Invalid("POLICY_INVALID", "Organization roles require the entire organization")
 		}
 		if in.ScopeKind == "organization" {
 			if in.ScopeID != t.ID {
@@ -21,12 +32,9 @@ func validateAssignment(st *domain.State, t authorization.Target, in AssignmentI
 			}
 		} else {
 			res, ok := st.Resources[in.ScopeID]
-			if !ok || res.Organization != t.ID || res.Kind != in.ScopeKind || in.Role == "org_admin" {
+			if !ok || res.Organization != t.ID || res.Kind != in.ScopeKind {
 				return domain.Invalid("POLICY_INVALID", "Invalid resource scope")
 			}
-		}
-		if in.Role == "org_admin" && len(in.Conditions.Environments) > 0 {
-			return domain.Invalid("POLICY_INVALID", "Administrator roles cannot have environment conditions")
 		}
 	}
 	for _, env := range in.Conditions.Environments {
@@ -40,7 +48,7 @@ func validateAssignment(st *domain.State, t authorization.Target, in AssignmentI
 			return domain.Invalid("POLICY_INVALID", "Active user required")
 		}
 		if t.Kind == "organization" {
-			if _, ok := st.Members[domain.MemberKey(t.ID, u.ID)]; !ok {
+			if !authorization.OrganizationMember(st, u, t.ID) {
 				return domain.Invalid("POLICY_INVALID", "Organization membership required")
 			}
 		}
@@ -82,6 +90,7 @@ func (s Service) Assignments(st *domain.State, t authorization.Target) ([]Listed
 			lastAdminIndex = len(out)
 		}
 		item := ListedAssignment{Assignment: assignment}
+		item.Role = authorization.AssignmentRole(item.Role)
 		switch assignment.SubjectKind {
 		case "user":
 			item.SubjectName = st.Users[assignment.SubjectID].Name
@@ -91,6 +100,8 @@ func (s Service) Assignments(st *domain.State, t authorization.Target) ([]Listed
 		switch assignment.ScopeKind {
 		case "organization":
 			item.ScopeName = st.Organizations[assignment.ScopeID].Name
+		case "workspace":
+			item.ScopeName = st.Workspaces[assignment.ScopeID].Name
 		case "worker", "model":
 			item.ScopeName = st.Resources[assignment.ScopeID].Name
 		}
@@ -103,6 +114,13 @@ func (s Service) Assignments(st *domain.State, t authorization.Target) ([]Listed
 }
 
 func (s Service) WriteAssignment(st *domain.State, t authorization.Target, assignmentID string, in AssignmentInput, update bool) (domain.Assignment, error) {
+	// The old administrator ID is an input alias for organization scope only.
+	if in.Role == "org_admin" {
+		in.Role = authorization.OrganizationSuperAdmin
+	}
+	if in.Role == "member" {
+		return domain.Assignment{}, domain.Invalid("POLICY_INVALID", "Use members to add an organization member. Use resource_editor for direct resource access.")
+	}
 	if target, err := authorization.ResolveReference(st, in.ScopeKind, in.ScopeID, "global"); err == nil {
 		in.ScopeID = target.ID
 	}
@@ -111,7 +129,7 @@ func (s Service) WriteAssignment(st *domain.State, t authorization.Target, assig
 	}
 	id := securetoken.NewID("role")
 	rev := 1
-	changesAdmin := t.Kind == "organization" && in.Role == "org_admin"
+	changesAdmin := t.Kind == "organization" && authorization.OrganizationAdministrator(in.Role)
 	if update {
 		id = assignmentID
 		old, ok := st.Assignments[id]
@@ -122,10 +140,14 @@ func (s Service) WriteAssignment(st *domain.State, t authorization.Target, assig
 			return domain.Assignment{}, domain.Conflict("REVISION_CONFLICT", "Assignment changed")
 		}
 		rev = old.Revision + 1
-		changesAdmin = changesAdmin || (t.Kind == "organization" && old.Role == "org_admin")
+		changesAdmin = changesAdmin || (t.Kind == "organization" && authorization.OrganizationAdministrator(old.Role))
 	}
 	hadAdmin := changesAdmin && s.hasOrganizationAdmin(st, t.ID)
 	a := domain.Assignment{ID: id, SubjectKind: in.SubjectKind, SubjectID: in.SubjectID, Role: in.Role, ScopeKind: in.ScopeKind, ScopeID: in.ScopeID, Conditions: in.Conditions, Revision: rev}
+	// Serialize new account grants against ownership transfers.
+	if a.ScopeKind == "workspace" {
+		touchWorkspace(st, a.ScopeID)
+	}
 	st.Assignments[id] = a
 	st.Revision++
 	if changesAdmin {
@@ -144,7 +166,7 @@ func (s Service) DeleteAssignment(st *domain.State, t authorization.Target, id s
 	if !ok || !assignmentScope(st, a, t) {
 		return domain.NotFound()
 	}
-	changesAdmin := t.Kind == "organization" && a.Role == "org_admin"
+	changesAdmin := t.Kind == "organization" && authorization.OrganizationAdministrator(a.Role)
 	hadAdmin := changesAdmin && s.hasOrganizationAdmin(st, t.ID)
 	delete(st.Assignments, a.ID)
 	st.Revision++

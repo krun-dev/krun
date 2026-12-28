@@ -48,8 +48,9 @@ type WorkspaceListing = { workspace: Workspace; items: Item[]; canCreate: boolea
 function canCreateResource(resource: WorkspaceResource, actions: Actions, listing?: Listing) {
   switch (resource.id) {
     case "workers":
-    case "hyperdrive":
       return actions["worker.create"] === true;
+    case "hyperdrive":
+      return actions["hyperdrive.manage"] === true;
     case "buckets":
       return actions["storage.bucket.create"] === true;
     case "domains":
@@ -656,7 +657,7 @@ function ResourceDetail({
         <HyperdrivePage
           base={base}
           resourceID={id}
-          canManage={actions["worker.create"] === true}
+          canManage={actions["hyperdrive.manage"] === true}
           notify={notify}
         />
       ) : (

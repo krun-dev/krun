@@ -53,7 +53,7 @@ Neon 正逐步停用 `neon.new`。如果接口已下线，可在 [Claimable Neon
 ## 使用 Wrangler
 
 按 [Wrangler 部署指南](/docs/guides/cloudflare-workers.html) 配置 krun 的兼容 API 地址、工作空间 ID 和 API Key。
-使用工作空间 Key 时，列出配置需要 `worker.list`，创建、修改和删除配置需要工作空间上的 `worker.create`。创建时若返回 `code 10000`，请检查 [部署策略](/docs/guides/cloudflare-workers.html#创建可部署的-api-key) 的工作空间动作。`hyperdrive.manage` 是内部鉴权动作，直接写入工作空间 Key 策略会返回 `POLICY_INVALID`。如果部署 Key 只负责更新已有 Worker，建议由管理员预先创建配置，部署时只引用配置 ID。
+使用工作空间 Key 时，读取配置需要 `hyperdrive.read`，创建、修改和删除需要 `hyperdrive.manage`。只授予 `worker.list` 或 `worker.create` 的旧 Key 需要更新。若返回 HTTP 403、错误码 `10000`，请检查目标工作空间和这两项权限。
 
 ### 绑定已有配置
 

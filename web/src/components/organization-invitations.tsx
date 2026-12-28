@@ -1,3 +1,4 @@
+import { UserPicker } from "./user-picker";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Link, UserPlus } from "lucide-react";
@@ -115,7 +116,10 @@ export function OrganizationInvitationDialog({ base, notify, reload }: Invitatio
           {created ? (
             <div className="grid gap-4">
               <p className="text-sm">
-                {roleLabel(created.invitation.role_id)} · {t("7 天有效")} ·{" "}
+                {created.invitation.role_id === "viewer"
+                  ? t("组织成员（直属资源只读）")
+                  : roleLabel("member")}{" "}
+                · {t("7 天有效")} ·{" "}
                 {t("最多 {{count}} 人加入", { count: created.invitation.max_uses })}
               </p>
               <Field label={t("邀请链接")}>
@@ -141,38 +145,24 @@ export function OrganizationInvitationDialog({ base, notify, reload }: Invitatio
                 void create();
               }}
             >
-              <fieldset
-                className="grid gap-3"
-                disabled={busy}
-              >
-                <legend className="mb-3 text-sm font-medium">{t("加入后的角色")}</legend>
-                {(["member", "viewer"] as const).map((value) => (
-                  <label
-                    key={value}
-                    className="flex cursor-pointer items-start gap-3 rounded-md border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5"
-                  >
-                    <input
-                      type="radio"
-                      className="mt-1 accent-primary"
-                      name="invitation-role"
-                      value={value}
-                      checked={role === value}
-                      onChange={() => setRole(value)}
-                    />
-                    <span>
-                      <span className="text-sm font-medium">{roleLabel(value)}</span>
-                      <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-                        {value === "member"
-                          ? t("可开发、构建、发布和操作组织资源，不能管理组织权限。")
-                          : t("可查看资源、源码、日志和存储对象，不能修改或发布。")}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </fieldset>
+              <div className="space-y-2 rounded-md border bg-secondary/40 p-3">
+                <p className="text-sm font-medium">{t("组织成员")}</p>
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t("可创建并管理自己的工作空间。访问其他工作空间需单独授权。")}
+                </p>
+              </div>
               <details className="rounded-md border p-3">
                 <summary className="cursor-pointer text-sm font-medium">{t("更多设置")}</summary>
                 <div className="mt-4 grid gap-4">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={role === "viewer"}
+                      onChange={(event) => setRole(event.target.checked ? "viewer" : "member")}
+                    />
+                    {t("额外授予组织直属资源只读权限")}
+                  </label>
                   <Field
                     label={t("最多加入人数")}
                     hint={t("仅统计成功加入的新成员，重复点击和已有成员不占名额。")}
@@ -202,22 +192,27 @@ export function OrganizationInvitationDialog({ base, notify, reload }: Invitatio
                       <option value="user">{t("指定用户 ID")}</option>
                     </SelectField>
                   </Field>
-                  {recipientKind !== "any" ? (
+                  {recipientKind === "user" ? (
+                    <UserPicker
+                      invite
+                      base={base}
+                      label={t("受邀用户 ID")}
+                      disabled={busy}
+                      value={recipient}
+                      onChange={setRecipient}
+                    />
+                  ) : recipientKind === "email" ? (
                     <Field
-                      label={recipientKind === "email" ? t("受邀邮箱") : t("受邀用户 ID")}
-                      hint={
-                        recipientKind === "email"
-                          ? t("仅接受邮箱验证码登录或 OIDC 已验证的邮箱，普通资料邮箱不作为凭据。")
-                          : t("使用平台生成的准确用户 ID，不能填写显示名。")
-                      }
+                      label={t("受邀邮箱")}
+                      hint={t("仅接受邮箱验证码登录或 OIDC 已验证的邮箱，普通资料邮箱不作为凭据。")}
                     >
                       <Input
-                        type={recipientKind === "email" ? "email" : "text"}
+                        type="email"
                         required
                         value={recipient}
-                        maxLength={recipientKind === "email" ? 254 : 128}
+                        maxLength={254}
                         disabled={busy}
-                        placeholder={recipientKind === "email" ? "teammate@example.com" : "usr-…"}
+                        placeholder="teammate@example.com"
                         onChange={(event) => setRecipient(event.target.value)}
                       />
                     </Field>
@@ -338,7 +333,11 @@ export function OrganizationInvitationList({
               {page.items.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell>
-                    <p>{roleLabel(item.role_id)}</p>
+                    <p>
+                      {item.role_id === "viewer"
+                        ? t("组织成员（直属资源只读）")
+                        : roleLabel("member")}
+                    </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {new Date(item.created_at).toLocaleString(locale())}
                     </p>

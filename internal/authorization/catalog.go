@@ -6,6 +6,7 @@ import (
 )
 
 var actions = map[string][]string{
+	"hyperdrive.read": {"organization", "workspace"}, "hyperdrive.manage": {"organization", "workspace"},
 	"workspace.create": {"organization"}, "workspace.read": {"workspace"}, "workspace.update": {"workspace"},
 	"workspace.member.manage": {"workspace"}, "workspace.token.manage": {"workspace"},
 	"storage.bucket.create": {"organization", "workspace"}, "storage.bucket.update": {"organization", "workspace"},
@@ -19,14 +20,34 @@ var actions = map[string][]string{
 	// Model CRUD covers resource catalog metadata. Lifecycle and invocation actions are reserved.
 	"model.list": {"organization", "workspace"}, "model.create": {"organization", "workspace"}, "model.read": {"model"}, "model.update": {"model"}, "model.delete": {"model"}, "model.publish": {"model"}, "model.rollback": {"model"}, "model.version.read": {"model"}, "model.version.create": {"model"}, "model.use": {"model"}, "model.invoke": {"model"}, "build.start": {"worker", "model"}, "log.read": {"worker", "model"}, "source.read": {"worker", "model"}, "binding.attach": {"worker"}, "binding.detach": {"worker"},
 }
+
+// New organization grants never imply workspace access. Historical
+// org_admin assignments keep their original combined scope until replaced.
+const OrganizationSuperAdmin = "organization_super_admin"
+
+func OrganizationAdministrator(role string) bool {
+	return role == OrganizationSuperAdmin || role == "org_admin"
+}
+
+func AssignmentRole(role string) string {
+	if role == "member" {
+		return "resource_editor"
+	}
+	return role
+}
+
 var roleActions = map[string][]string{
+	OrganizationSuperAdmin: {"organization.read", "organization.update", "organization.delete", "member.read", "member.manage", "iam.read", "iam.grant", "iam.revoke", "audit.read", "workspace.create"},
+	"organization_admin":   {"organization.read", "organization.update", "member.read", "iam.read", "audit.read"},
+	"organization_read":    {"organization.read", "member.read", "iam.read"},
+	"organization_audit":   {"organization.read", "audit.read"},
 	"viewer": {
 		"organization.read",
 		"worker.list", "worker.read", "worker.access.read", "worker.version.read",
 		"model.list", "model.read", "model.version.read",
 		"log.read", "source.read", "storage.object.read",
 	},
-	"member": {
+	"resource_editor": {
 		"organization.read",
 		"worker.list", "worker.read", "worker.access.read", "worker.create", "worker.update", "worker.delete",
 		"worker.version.create", "worker.version.read", "worker.publish", "worker.rollback", "worker.invoke",
@@ -54,7 +75,18 @@ func Catalog() (roles []string, registered map[string][]string, reservedEnvironm
 	for action, kinds := range actions {
 		registered[action] = slices.Clone(kinds)
 	}
-	return []string{"system_admin", "org_admin", "member", "viewer"}, registered, slices.Clone(environments)
+	return []string{"system_admin", "organization_super_admin", "organization_admin", "organization_read", "organization_audit", "all_workspaces_admin", "resource_editor", "viewer"}, registered, slices.Clone(environments)
 }
-func OrganizationRoleValid(role string) bool   { return role == "org_admin" || roleActions[role] != nil }
+
+// OrganizationPolicies excludes historical aliases and workspace products.
+func OrganizationPolicies() map[string][]string {
+	policies := map[string][]string{"all_workspaces_admin": workspaceRoleActions("workspace_admin")}
+	for role, list := range roleActions {
+		policies[role] = slices.Clone(list)
+	}
+	return policies
+}
+func OrganizationRoleValid(role string) bool {
+	return role == "all_workspaces_admin" || roleActions[role] != nil
+}
 func ReservedEnvironmentValid(env string) bool { return slices.Contains(environments, env) }

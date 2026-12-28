@@ -53,6 +53,8 @@ const viewer = {
 const admin = {
   ...viewer,
   "worker.create": true,
+  "hyperdrive.read":true,
+  "hyperdrive.manage":true,
   "member.read": true,
   "iam.read": true,
   "audit.read": true,
@@ -740,7 +742,7 @@ test("platform organization search opens managed workspaces on mobile", async ({
   await search.press("ArrowDown");
   await expect(page.getByRole("menuitemradio", { name: "org-a" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "工作空间" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "工作空间", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/view=manage/);
   await expect(page.locator("aside")).toBeHidden();
 });
@@ -1506,7 +1508,13 @@ test("users must create a workspace before they can create resources", async ({ 
   await expect(page.getByRole("link", { name: "管理本组织的工作空间" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "创建 Worker", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "创建工作空间" }).click();
-  await expect(page.getByRole("button", { name: "创建工作空间", exact: true })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "创建工作空间" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "创建工作空间" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await page.reload();
+  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
   expect(requests.some((path) => path.endsWith("/workers"))).toBe(false);
 });
 
@@ -1818,7 +1826,13 @@ test("platform role grants always send system scope rather than the selected org
   });
   await page.goto(origin + "/?view=system&page=roles&workspace=org-a");
   await page.getByRole("button", { name: "授予角色" }).first().click();
-  await page.getByRole("dialog").getByRole("textbox").fill("user-demo");
+  await page.route("**/api/v1/system/users/search?q=demo", (route) =>
+    route.fulfill({ json: { items: [{ user_id: "user-demo", name: "Demo", external_id: "demo", source_id: "SSO" }] } }),
+  );
+  const input = page.getByRole("dialog").getByRole("textbox");
+  await input.fill("demo");
+  await page.getByRole("dialog").getByRole("option", {name: /user-demo/}).click();
+  await expect(input).toHaveValue("user-demo");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect.poll(() => grants.length).toBe(1);
   expect(grants[0]).toMatchObject({
@@ -2000,8 +2014,10 @@ for (const systemAdmin of [true, false]) {
       await route.fulfill({ status: 201, json: team });
     });
     await page.goto(origin + "/?page=workspaces&workspace=org-a");
-    await page.getByRole("textbox", { name: "工作空间名称" }).fill(team.name);
-    await page.getByRole("button", { name: /^创建工作空间/ }).click();
+    await page.getByRole("button", { name: "创建工作空间", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "工作空间名称" }).fill(team.name);
+    await dialog.getByRole("button", { name: /^创建工作空间/ }).click();
     await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("view")).toBe(systemAdmin ? "manage" : null);
     await page.getByRole("link", { name: "返回工作空间列表" }).click();
@@ -2022,4 +2038,207 @@ test("administrator without memberships never falls back to platform organizatio
   await expect(page.getByRole("heading", {name:"你还没有加入任何组织"})).toBeVisible();
   await expect(page.getByText("org-foreign")).toHaveCount(0);
   await expect(page).not.toHaveURL(/org-foreign/);
+});
+
+test("organization invitation explains separate workspace grants", async ({ page }) => {
+  await fixture(page, { actions: { "org-a": { ...admin, "member.manage": true, "iam.grant": true } } });
+  await page.route("**/api/v1/orgs/org-a/members", route => route.fulfill({ json: {items: [
+    { user_id: "usr-example", name: "部门同事", status: "active", source_id: "SSO", membership: "member", directory_synced:true, directory_only: true },
+  ]} }));
+  await page.goto(origin + "/?page=members&workspace=org-a");
+  const identity = page.getByRole("row").filter({hasText:"usr-example"}).getByText("组织成员", { exact: true });
+  await expect(identity).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除", exact: true })).toHaveCount(0);
+  await markPlatform(page, "department-member", [identity, page.getByText("由部门同步", { exact: true })]);
+  await page.getByRole("button", { name: "邀请成员", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const role = dialog.getByText("组织成员", { exact: true });
+  await expect(role).toBeVisible();
+  await markPlatform(page, "organization-invite", [role, dialog.getByText("更多设置"), dialog.getByRole("button", { name: "生成邀请链接" })]);
+});
+
+test("workspace hub distinguishes names, grants and product access", async ({ page }) => {
+  const own = { ...creationWorkspace(), name: "数据看板" };
+  const shared = { ...own, name: "指标归档", workspace_id: "ws-b", manage_members: false };
+  const { requests } = await fixture(page, {
+    actions: { "org-a": { "organization.read": true, "workspace.create": true } },
+    orgs: [{ ...organization("org-a"), name: "数据平台" }],
+    workspaces: [own, shared],
+    directory: { "org-a": [{ name: "业务报表" }] },
+    workspaceActions: { "ws-b": { "storage.object.read": true } },
+  });
+  await page.goto(origin + "/?page=workspaces&workspace=org-a");
+  const nav = page.locator("aside").getByRole("button", { name: "工作空间", exact: true });
+  await expect(nav).toHaveAttribute("aria-current", "page");
+  const search = page.getByRole("searchbox", { name: "搜索工作空间名称或 ID" });
+  await expect(page.getByText("可管理协作者")).toBeVisible();
+  await expect(page.getByText("仅名称可见", { exact: false })).toBeVisible();
+  const create = page.getByRole("button", { name: "创建工作空间", exact: true });
+  await markPlatform(page, "workspace-hub", [nav, search, page.getByText("可管理协作者"), create]);
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  const name = dialog.getByRole("textbox", { name: "工作空间名称" });
+  await name.fill("   ");
+  const save = dialog.getByRole("button", { name: "创建工作空间" });
+  await expect(save).toBeDisabled();
+  await name.fill("订单服务");
+  await expect(save).toBeEnabled();
+  await markPlatform(page, "workspace-create", [dialog.getByText(/在 数据平台 创建工作空间/), name, save]);
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+  await search.fill("报表");
+  await expect(page.getByText("业务报表")).toBeVisible();
+  await expect(page.getByText(shared.name)).toHaveCount(0);
+  await search.fill("WS-B");
+  await expect(page.getByText("业务报表")).toHaveCount(0);
+  expect(requests.some(path => path.includes("/workspaces/ws-"))).toBe(false);
+  await page.getByText(shared.name).click();
+  const resources = page.getByRole("region", { name: "工作空间资源" });
+  await expect(resources.getByRole("link")).toHaveCount(1);
+  await expect(resources.getByRole("link", { name: "对象存储" })).toHaveAttribute("href", /workspace_filter=ws-b/);
+  await expect(page.locator("aside").getByRole("link", { name: "对象存储" })).toHaveAttribute("href", /workspace_filter=ws-b/);
+  await expect(page.getByText("工作空间角色授权")).toHaveCount(0);
+  await resources.getByRole("link").click();
+  await expect(page).toHaveURL(/workspace_resource=buckets/);
+  await expect(page.getByRole("combobox", {name:"按工作空间筛选"})).toHaveValue("ws-b");
+  await nav.click();
+  await expect(search).toBeVisible();
+  await page.getByRole("button", { name: "切换深色主题", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 740 });
+  await expect(page.getByText(own.name)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("workspace administrators delegate independent product roles", async ({ page }) => {
+  const workspace = { ...creationWorkspace(), name: "数据看板", organization_name: "数据平台" };
+  const workspace_roles = {
+    workers_read: ["worker.read"], developer: ["worker.create"], hyperdrive_read: ["hyperdrive.read"],
+    workspace_admin: ["workspace.member.manage"],
+  };
+  await fixture(page, { ...createFixture, workspaces: [workspace], orgs: [{ ...organization("org-a"), name: "数据平台" }],
+    workspaceActions: { "ws-a": { ...admin, "worker.hostname.read": true } }, permissionCatalog: {
+    actions: {}, environments: ["global"], workspace_roles,
+  } });
+  const assignments = [{ assignment_id: "a", subject_name: "项目维护人", subject_id: "usr-owner", role_id: "workspace_admin", revoke_blocked: true }];
+  await page.route("**/workspaces/ws-a/role-assignments", async (route) => {
+    if (route.request().method() === "POST") {
+      const data = route.request().postDataJSON();
+      expect(data).toEqual({ subject_kind: "user", subject_id: "usr-example", role_id: "hyperdrive_read" });
+      assignments.push({ ...data, assignment_id: "b" });
+    }
+    await route.fulfill({ json: {items: assignments} });
+  });
+  await page.goto(origin + "/?page=workspaces&workspace=org-a&account=ws-a");
+  const heading = page.getByText("工作空间角色授权", {exact:true});
+  const products = page.getByRole("region", { name: "工作空间资源" });
+  await expect(products.getByRole("link")).toHaveCount(4);
+  await markPlatform(page, "workspace-detail", [page.getByText(/工作空间 ID ws-a/), products, heading, page.getByText("工作空间协作者", { exact: true })]);
+  await heading.click();
+  const panel = page.locator("details").filter({ has: heading });
+  const select = panel.getByRole("combobox", {name:"角色",exact:true});
+  await expect(select.locator("option")).toHaveCount(3);
+  await select.selectOption("hyperdrive_read");
+  const user = panel.getByRole("textbox");
+  await page.route("**/workspaces/ws-a/users/search?*", async route=>{
+    expect(new URL(route.request().url()).searchParams.get("q")).toBe("lin");
+    await route.fulfill({json:{items:[
+      {user_id:"usr-same-name",name:"林晓",source_id:"SSO",external_id:"linxiao2"},
+      {user_id:"usr-example",name:"林晓",source_id:"SSO",external_id:"linxiao"}
+    ]}});
+  });
+  await user.fill("lin");
+  await expect(panel.getByRole("option",{name:/usr-example/})).toBeVisible();
+  await user.press("ArrowDown");
+  await user.press("ArrowDown");
+  await user.press("Enter");
+  await expect(user).toHaveValue("usr-example");
+  const save = panel.getByRole("button", {name:"授予角色"});
+  await markPlatform(page,"workspace-product-roles",[heading,user,select,save]);
+  await save.click();
+  await expect(panel.getByRole("button",{name:"撤销角色"})).toHaveCount(1);
+  await page.getByRole("button", {name:"切换深色主题",exact:true}).click();
+  await page.setViewportSize({width:390,height:600});
+  await expect(panel.getByText("usr-example")).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test("organization administrators grant a product role at workspace scope", async ({ page }) => {
+  await fixture(page,{...createFixture,permissionCatalog:{actions:{},roles:["organization_super_admin","organization_admin","organization_read","organization_audit","all_workspaces_admin","resource_editor","viewer"],organization_roles:{organization_super_admin:["organization.read","organization.update","organization.delete","member.read","member.manage","iam.read","iam.grant","iam.revoke","audit.read","workspace.create"]},environments:["global","production"],workspace_roles:{workers_read:["worker.read"],r2_read:["storage.object.read"]}}});
+  await page.goto(origin+"/?page=roles&workspace=org-a");
+  await page.getByRole("button",{name:"授予角色",exact:true}).first().click();
+  const form=page.getByRole("dialog");
+  await page.route("**/orgs/org-a/users/search?*", async route=>{
+    const q=new URL(route.request().url()).searchParams.get("q");
+    await route.fulfill({json:{items:q==="lin"?[
+      {user_id:"usr-3472d84fca560b21c9a044df",name:"林晓",source_id:"SSO",external_id:"linxiao"},
+      {user_id:"usr-9804f2dd23174132a88fd403",name:"林晓",source_id:"SSO",external_id:"linxiao2"}
+    ]:[]}});
+  });
+  const lookup=form.getByRole("textbox",{name:"本地用户 ID"});
+  await lookup.fill("no-match");
+  await expect(form.getByText("未找到可选用户，请核对账号和授权范围。")).toBeVisible();
+  await lookup.fill("lin");
+  const candidate=form.getByRole("option",{name:/linxiao2/});
+  await expect(candidate).toBeVisible();
+  await markPlatform(page,"user-search",[lookup,candidate]);
+  await candidate.click();
+  await expect(lookup).toHaveValue("usr-9804f2dd23174132a88fd403");
+  await expect(form.getByRole("listbox")).toHaveCount(0);
+  const identity=form.getByText("林晓 · linxiao2 · SSO",{exact:true});
+  await expect(identity).toBeVisible();
+  await markPlatform(page,"user-selected",[lookup,identity,form.getByRole("button",{name:"保存",exact:true})]);
+  await lookup.fill("usr-example");
+  const role = form.getByRole("combobox",{name:"角色",exact:true});
+  await role.selectOption("organization_super_admin");
+  const notice=form.getByText("管理组织、成员和授权。访问工作空间需要另行授权。");
+  await expect(notice).toBeVisible();
+  await markPlatform(page,"organization-admin-scope",[form.getByRole("combobox",{name:"资源范围"}),role,notice]);
+  await role.selectOption("all_workspaces_admin");
+  await expect(form.getByText("管理本组织现有和未来的全部工作空间，不授予组织管理权限。")).toBeVisible();
+  await form.getByRole("combobox",{name:"资源范围"}).selectOption("workspace");
+  await form.getByRole("textbox",{name:"工作空间 ID"}).fill("ws-a");
+  await form.getByRole("combobox",{name:"角色",exact:true}).selectOption("r2_read");
+  await expect(form.getByRole("checkbox")).toHaveCount(0);
+  const request=page.waitForRequest(r=>r.method()==="POST"&&r.url().endsWith("/role-assignments"));
+  await markPlatform(page,"organization-product-roles",[form.getByRole("combobox",{name:"资源范围"}),form.getByRole("textbox",{name:"工作空间 ID"}),form.getByRole("combobox",{name:"角色",exact:true})]);
+  await form.getByRole("button",{name:"保存"}).click();
+  expect((await request).postDataJSON()).toMatchObject({role_id:"r2_read",scope_kind:"workspace",scope_id:"ws-a",conditions:{environments:[]}});
+});
+
+test("workspace route permissions are limited to the selected zone", async ({ page }) => {
+  const zone = { id: "1234567890abcdef1234567890abcdef", name: "apps.example.com", can_edit: true };
+  const workspace = { ...creationWorkspace(), name: "订单服务", organization_name: "数据平台" };
+  const workspace_roles = { workers_read: ["worker.read"], zone_routes_read: ["worker.hostname.read"], zone_routes_edit: ["worker.hostname.manage"] };
+  const { state } = await fixture(page, { ...createFixture, orgs: [{...organization("org-a"), name:"数据平台"}], workspaces:[workspace],
+    permissionCatalog: {actions:{}, environments:["global"], workspace_roles} });
+  await page.route("**/workspaces/ws-a/permissions",route=>route.fulfill({json:{actions:workspace.manage_members?{...admin,"worker.hostname.read":true}:{},route_zones:[zone]}}));
+  await page.route("**/zones/*/workers/routes",route=>route.fulfill({json:{success:true,result:[{id:"r1",pattern:"shop.apps.example.com/api/*",script:"orders"}]}}));
+  const grants=[];
+  await page.route("**/workspaces/ws-a/role-assignments", async route=>{
+    if(route.request().method()==="POST") grants.push({...route.request().postDataJSON(),assignment_id:"a"});
+    await route.fulfill({json:{items:grants}});
+  });
+  await page.goto(origin+"/?page=workspaces&workspace=org-a&account=ws-a");
+  await page.getByText("工作空间角色授权", {exact:true}).click();
+  const user=page.getByRole("textbox", {name:"用户 ID"});
+  await user.fill("usr-example");
+  const role=page.getByRole("combobox",{name:"角色",exact:true});
+  await role.selectOption("zone_routes_read");
+  const save=page.getByRole("button", {name:"授予角色"});
+  await expect(save).toBeDisabled();
+  const zones=page.getByRole("combobox",{name:"Workers 路由区域"});
+  await zones.selectOption(zone.id);
+  await markPlatform(page,"zone-grant",[user,role,zones,save]);
+  await save.click();
+  await expect(page.getByRole("button",{name:"撤销角色"})).toBeVisible();
+  expect(grants[0]).toMatchObject({role_id:"zone_routes_read",conditions:{zone_id:zone.id}});
+  state.workspaces[0].manage_members=false;
+  zone.can_edit=false;
+  await page.reload();
+  await page.getByText("apps.example.com · 只读").click();
+  const route=page.getByText("shop.apps.example.com/api/* → orders");
+  await expect(route).toBeVisible();
+  await expect(page.getByText("工作空间角色授权")).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"工作空间资源"}).getByRole("link")).toHaveCount(0);
+  await markPlatform(page,"zone-routes",[page.getByText("apps.example.com · 只读"),page.getByText(/Zone ID · /),route]);
 });

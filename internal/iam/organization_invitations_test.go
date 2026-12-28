@@ -67,7 +67,7 @@ func TestOrganizationInvitationRecipientAndExistingMembership(t *testing.T) {
 	p.User.EmailVerified = true
 	p.User.Email = "PERSON@EXAMPLE.COM"
 	result, assignment, err := svc.AcceptOrganizationInvitation(st, in, p, false, time.Now().UTC())
-	if err != nil || result.Status != "joined" || assignment.Role != "member" || assignment.ScopeID != "org" {
+	if err != nil || result.Status != "joined" || assignment.ID != "" || assignment.Role != "" {
 		t.Fatalf("verified recipient: %+v %+v %v", result, assignment, err)
 	}
 	in.TargetEmail = ""
@@ -81,7 +81,7 @@ func TestOrganizationInvitationRecipientAndExistingMembership(t *testing.T) {
 	in.UseCount = in.MaxUses
 	before, _ := json.Marshal(st)
 	result, assignment, err = svc.AcceptOrganizationInvitation(st, in, p, true, time.Now().UTC())
-	if err != nil || result.Status != "already_member" || result.CanEnter || assignment.ID != "" {
+	if err != nil || result.Status != "already_member" || !result.CanEnter || assignment.ID != "" {
 		t.Fatalf("existing unassigned member: %+v %+v %v", result, assignment, err)
 	}
 	after, _ := json.Marshal(st)

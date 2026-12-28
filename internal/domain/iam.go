@@ -43,6 +43,7 @@ type Group struct {
 }
 
 type Conditions struct {
+	ZoneID       string   `json:"zone_id,omitempty"`
 	Environments []string `json:"environments,omitempty"`
 }
 

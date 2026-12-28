@@ -32,19 +32,20 @@ test("catalogs have matching keys and interpolation parameters", () => {
   }
 });
 
-test("organization roles have three clear labels in both languages", async () => {
+test("one organization membership is distinct from resource editor and administration", async () => {
   await setLanguage("zh-CN");
-  assert.deepEqual(["org_admin", "member", "viewer"].map(roleLabel), [
+  assert.deepEqual(["organization_super_admin", "member", "viewer"].map(roleLabel), [
     "组织管理员",
-    "成员",
+    "组织成员",
     "只读",
   ]);
   await setLanguage("en");
-  assert.deepEqual(["org_admin", "member", "viewer"].map(roleLabel), [
+  assert.deepEqual(["organization_super_admin", "member", "viewer"].map(roleLabel), [
     "Organization administrator",
-    "Member",
+    "Organization members",
     "Read only",
   ]);
+  assert.notEqual(roleLabel("member"), roleLabel("resource_editor"));
   assert.equal(roleLabel("system_admin"), "System administrator");
   await setLanguage("zh-CN");
 });

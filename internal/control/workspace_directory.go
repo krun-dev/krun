@@ -100,9 +100,14 @@ func (s *Server) setAccessBlock(st *State, p Principal, r *http.Request) (any, i
 		if authorization.IsAdmin(st, st.Users[user], t.Organization) {
 			return nil, 0, forbidden()
 		}
-		member := st.WorkspaceMembers[domain.MemberKey(t.ID, user)]
-		if t.Kind == "workspace" && member.Role == "workspace_admin" && !authorization.IsAdmin(st, p.User, t.Organization) {
-			return nil, 0, forbidden()
+		if t.Kind == "workspace" && !authorization.IsAdmin(st, p.User, t.Organization) {
+			d, err := authorization.Authorize(st, Principal{User: st.Users[user]}, "workspace.member.manage", t)
+			if err != nil {
+				return nil, 0, err
+			}
+			if d.Allowed {
+				return nil, 0, forbidden()
+			}
 		}
 	}
 	err = s.iam().SetAccessBlock(st, t.Kind, t.ID, user, r.Method == http.MethodPut)

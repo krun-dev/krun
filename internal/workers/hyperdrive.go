@@ -40,7 +40,7 @@ func (s *Service) AuthorizeHyperdrive(st *domain.State, p authorization.Principa
 	if err != nil {
 		return err
 	}
-	action := "worker.list"
+	action := "hyperdrive.read"
 	if write {
 		action = "hyperdrive.manage"
 	}

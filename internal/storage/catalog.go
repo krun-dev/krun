@@ -40,8 +40,8 @@ func buildCatalogQueries() catalogQueries {
 			Where("(subject_kind = 'user' AND subject_id = $1) OR (subject_kind = 'group' AND subject_id IN (?))", groups)
 	}
 	systemAdmin := assignments().ColumnExpr("1").Where("scope_kind = 'system' AND role = 'system_admin'")
-	managed := assignments().Column("scope_id").Where("scope_kind = 'organization' AND role = 'org_admin'").
-		Where("scope_id IN (?)", direct)
+	managed := assignments().Column("scope_id").Where("scope_kind = 'organization' AND role IN ('org_admin','all_workspaces_admin')").
+		Where("(scope_id IN (?) OR scope_id IN (?))", direct, directory("organization").Where("role IN ('department_member','department_workspace_creator')"))
 
 	// Directory membership grants organization read access, not workspace
 	// administration. A guest can also discover a workspace via its own grants.
@@ -54,6 +54,7 @@ func buildCatalogQueries() catalogQueries {
 	workspaces.Where("workspace_id IN (?)", key).
 		WhereOr("workspace_id IN (?)", directory("workspace")).
 		WhereOr("workspace_id IN (?)", memberships).
+		WhereOr("workspace_id IN (?)", assignments().Column("scope_id").Where("scope_kind = 'workspace'")).
 		WhereOr("org_id IN (?)", managed).
 		WhereOr("org_id = $3 AND org_id IN (?)", directory("organization")).
 		WhereOr("EXISTS (?)", systemAdmin)

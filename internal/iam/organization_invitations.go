@@ -126,7 +126,7 @@ func (s Service) AcceptOrganizationInvitation(st *domain.State, in domain.Organi
 	if in.TargetUser != "" && in.TargetUser != p.User.ID || in.TargetEmail != "" && (!p.User.EmailVerified || !strings.EqualFold(strings.TrimSpace(p.User.Email), in.TargetEmail)) {
 		return result, domain.Assignment{}, domain.ForbiddenCode("INVITATION_RECIPIENT_MISMATCH", "Current account is not the invitation recipient")
 	}
-	if _, exists := st.Members[domain.MemberKey(in.Organization, p.User.ID)]; exists {
+	if authorization.OrganizationMember(st, p.User, in.Organization) {
 		result.Status = "already_member"
 		target, _ := authorization.Resolve(st, "organization", in.Organization, "global")
 		decision, err := authorization.Authorize(st, p, "organization.read", target)
@@ -141,6 +141,9 @@ func (s Service) AcceptOrganizationInvitation(st *domain.State, in domain.Organi
 	}
 	result.Status = "joined"
 	result.CanEnter = true
+	if in.Role == "member" {
+		return result, domain.Assignment{}, nil
+	}
 	assignment := domain.Assignment{
 		ID:          securetoken.NewID("role"),
 		SubjectKind: "user",

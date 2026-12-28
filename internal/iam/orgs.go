@@ -63,7 +63,7 @@ func (s Service) CreateOrganization(st *domain.State, p authorization.Principal,
 	st.Organizations[org.ID] = org
 	st.Members[domain.MemberKey(org.ID, p.User.ID)] = domain.Member{Organization: org.ID, User: p.User.ID}
 	roleID := securetoken.NewID("role")
-	st.Assignments[roleID] = domain.Assignment{ID: roleID, SubjectKind: "user", SubjectID: p.User.ID, Role: "org_admin", ScopeKind: "organization", ScopeID: org.ID, Revision: 1}
+	st.Assignments[roleID] = domain.Assignment{ID: roleID, SubjectKind: "user", SubjectID: p.User.ID, Role: authorization.OrganizationSuperAdmin, ScopeKind: "organization", ScopeID: org.ID, Revision: 1}
 	st.Revision++
 	return org, nil
 }
@@ -106,13 +106,13 @@ func (s Service) hasOrganizationAdmin(st *domain.State, org string) bool {
 }
 
 func (s Service) isActiveOrganizationAdminGrant(st *domain.State, org string, assignment domain.Assignment) bool {
-	if assignment.Role != "org_admin" || assignment.ScopeKind != "organization" || assignment.ScopeID != org {
+	if !authorization.OrganizationAdministrator(assignment.Role) || assignment.ScopeKind != "organization" || assignment.ScopeID != org {
 		return false
 	}
 
 	isEligible := func(id string) bool {
 		user := st.Users[id]
-		_, member := st.Members[domain.MemberKey(org, id)]
+		member := authorization.OrganizationMember(st, user, org)
 		return member && user.Status == "active" &&
 			s.sourceEnabled(user.Source) && authorization.SourceAllowed(st, user, org)
 	}
@@ -143,24 +143,4 @@ func (s Service) finishOrganizationAdminChange(st *domain.State, org string, had
 	organization.Revision++
 	st.Organizations[org] = organization
 	return nil
-}
-
-// MembershipRoles reports the current user's own effective assignment names;
-// it does not translate them into Cloudflare roles or grant new permissions.
-func (s Service) MembershipRoles(st *domain.State, p authorization.Principal, org string) []string {
-	names := map[string]bool{}
-	for _, a := range st.Assignments {
-		if !authorization.RoleMatches(st, a, p.User) {
-			continue
-		}
-		if a.ScopeKind == "system" && a.Role == "system_admin" || a.ScopeKind == "organization" && a.ScopeID == org {
-			names[a.Role] = true
-		}
-	}
-	out := []string{}
-	for name := range names {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }

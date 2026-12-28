@@ -12,6 +12,9 @@ import (
 )
 
 func syncDirectory(st *domain.State, user domain.User, c config.DirectorySyncConfig, claims domain.DirectoryClaims, now time.Time) error {
+	// The unique directory mapping and founder grant commit in the same login
+	// transaction. A concurrent loser retries with the existing mapping.
+	_, mapped := st.DirectoryMappings[domain.DirectoryKey(c.Namespace, "organization", claims.OrganizationID)]
 	org, orgManaged, err := directoryEntity(st, c.Namespace, "organization", c.Organization, directoryObject{
 		external: claims.OrganizationID,
 		name:     claims.OrganizationName,
@@ -42,6 +45,14 @@ func syncDirectory(st *domain.State, user domain.User, c config.DirectorySyncCon
 	if !authorization.SourceAllowed(st, user, org) {
 		return domain.Forbidden()
 	}
+	orgRole := authorization.DepartmentMember
+	if c.MemberCreateWorkspace {
+		orgRole = authorization.DepartmentWorkspaceCreator
+	}
+	if c.FirstMemberAdmin && !mapped && orgManaged && c.Organization.AutoCreate && c.Organization.AutoMembership && !authorization.AccessBlocked(st, user.ID, org, "") {
+		roleID := securetoken.NewID("role")
+		st.Assignments[roleID] = domain.Assignment{ID: roleID, SubjectKind: "user", SubjectID: user.ID, Role: authorization.OrganizationSuperAdmin, ScopeKind: "organization", ScopeID: org, Revision: 1}
+	}
 	ttl := c.MembershipTTLSeconds
 	if ttl == 0 {
 		ttl = 3600
@@ -56,10 +67,10 @@ func syncDirectory(st *domain.State, user domain.User, c config.DirectorySyncCon
 		enabled            bool
 		role               string
 	}{
-		{"organization", org, claims.OrganizationID, c.Organization.AutoMembership && orgManaged, "member"},
+		{"organization", org, claims.OrganizationID, c.Organization.AutoMembership && orgManaged, orgRole},
 		{"workspace", workspace, claims.WorkspaceID, c.Workspace.AutoMembership && workspaceManaged, "viewer"},
 	} {
-		if !e.enabled || e.id == "" || authorization.AccessBlocked(st, user.ID, org, workspace) {
+		if !e.enabled || e.id == "" || authorization.AccessBlocked(st, user.ID, org, "") || (e.kind == "workspace" && authorization.AccessBlocked(st, user.ID, org, workspace)) {
 			continue
 		}
 		g := domain.DirectoryGrant{Namespace: c.Namespace, Kind: e.kind, TargetID: e.id, UserID: user.ID, Role: e.role, Expires: now.Add(time.Duration(ttl) * time.Second).UTC().Truncate(time.Microsecond), MappingExternalID: e.external}

@@ -20,7 +20,7 @@ type hostnameZone struct {
 	Suffix  config.WorkerDomain `json:"-"`
 }
 
-func zoneID(org, suffix string) string {
+func ZoneID(org, suffix string) string {
 	return securetoken.Digest(org + "\x00" + suffix)[:32]
 }
 
@@ -52,17 +52,27 @@ func (s *Server) hostnameZones(st *domain.State, p authorization.Principal, r *h
 		if err != nil {
 			return err
 		}
-		if !read.Allowed {
-			return nil
-		}
 		for _, suffix := range s.Config.Workers.Domains {
+			if !read.Allowed {
+				if kind != "workspace" || !suffix.Allows(config.WorkerDomainApplication) {
+					continue
+				}
+				target.ZoneID = ZoneID(id, suffix.ID)
+				scoped, err := authorization.Authorize(st, p, "worker.hostname.read", target)
+				if err != nil {
+					return err
+				}
+				if !scoped.Allowed {
+					continue
+				}
+			}
 			if name != "" && name != suffix.Domain {
 				continue
 			}
 			if !suffix.Allows(config.WorkerDomainCustom) && !suffix.Allows(config.WorkerDomainApplication) && r.PathValue("zone") == "" {
 				continue
 			}
-			out = append(out, hostnameZone{zoneID(id, suffix.ID), suffix.Domain, "active", map[string]string{"id": id, "name": label}, suffix})
+			out = append(out, hostnameZone{ZoneID(id, suffix.ID), suffix.Domain, "active", map[string]string{"id": id, "name": label}, suffix})
 		}
 		return nil
 	}

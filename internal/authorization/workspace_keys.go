@@ -31,7 +31,7 @@ func authorizeWorkspaceKey(st *domain.State, p Principal, cache *requestCache, a
 
 func workspaceTokenAction(action string) bool {
 	switch action {
-	case "workspace.read", "worker.list", "worker.read", "worker.create", "worker.update", "worker.delete",
+	case "workspace.read", "hyperdrive.read", "hyperdrive.manage", "worker.list", "worker.read", "worker.create", "worker.update", "worker.delete",
 		"worker.version.read", "worker.version.create", "worker.publish", "worker.rollback", "worker.access.read", "worker.access.manage",
 		"worker.hostname.read", "worker.hostname.manage",
 		"model.list", "model.read", "model.create", "model.update", "model.delete",
@@ -50,6 +50,9 @@ func ValidateWorkspacePolicy(st *domain.State, p Principal, workspace string, po
 	}
 	for i := range policy.Statements {
 		statement := &policy.Statements[i]
+		if statement.Conditions.ZoneID != "" {
+			return domain.Invalid("POLICY_INVALID", "Zone conditions require a role assignment")
+		}
 		selector := &statement.Resource
 		if workspace != "" {
 			if selector.Workspace != "" && selector.Workspace != workspace {
@@ -133,7 +136,9 @@ func environmentAction(action string) bool {
 }
 
 func workspaceDelegatesAll(st *domain.State, p Principal, w Target) bool {
-	member := st.WorkspaceMembers[domain.MemberKey(w.ID, p.User.ID)]
-	return !AccessBlocked(st, p.User.ID, w.Organization, w.ID) &&
-		(IsAdmin(st, p.User, w.Organization) || member.Role == "workspace_admin")
+	if p.Key != nil {
+		return false
+	}
+	d, err := Authorize(st, p, "workspace.token.manage", w)
+	return err == nil && d.Allowed
 }

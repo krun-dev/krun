@@ -74,7 +74,7 @@ test("create a directed, single-use link in the UI and protect its recipient", a
   await page.goto(`/?page=members&workspace=${organization.id}`);
   await page.getByRole("button", { name: "邀请成员", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("radio", { name: /^成员/ })).toBeChecked();
+  await expect(dialog.getByText("组织成员", {exact:true})).toBeVisible();
   await dialog.getByText("更多设置", { exact: true }).click();
   await expect(dialog.getByRole("spinbutton", { name: /^最多加入人数/ })).toHaveValue("1");
   await dialog.getByRole("combobox", { name: "邀请对象", exact: true }).selectOption("user");
@@ -128,7 +128,11 @@ test("anonymous landing survives login without leaking the token, then joins on 
   const assignments = await api(admin.context, `/api/v1/orgs/${organization.id}/role-assignments`);
   expect(
     assignments.items.filter((item) => item.subject_id === memberID).map((item) => item.role_id),
-  ).toEqual(["member"]);
+  ).toEqual([]);
+  const actions=(await api(member.context, `/api/v1/orgs/${organization.id}/permissions`)).actions;
+  expect(actions["workspace.create"]).toBe(true);
+  expect(actions["storage.object.write"]).toBe(false);
+  expect(actions["member.manage"]).toBe(false);
   await page.getByRole("button", { name: "进入组织", exact: true }).click();
   await expect(page.getByRole("heading", { name: "组织概览", exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`workspace=${organization.short_name}`));

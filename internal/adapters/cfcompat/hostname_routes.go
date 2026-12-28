@@ -59,7 +59,12 @@ type hostnameChanges struct {
 }
 
 func (s *Server) authorizeHostnameChanges(st *domain.State, p authorization.Principal, r *http.Request) (*hostnameChanges, error) {
+	return s.authorizeZoneChanges(st, p, r, "")
+}
+
+func (s *Server) authorizeZoneChanges(st *domain.State, p authorization.Principal, r *http.Request, zone string) (*hostnameChanges, error) {
 	target, err := s.OrgTarget(st, r)
+	target.ZoneID = zone
 	if err != nil {
 		return nil, err
 	}
@@ -137,10 +142,10 @@ func (c *hostnameChanges) save() error {
 
 func (s *Server) routeZone(org, host, id, name string) (hostnameZone, error) {
 	suffix, ok := s.Config.Workers.DomainForHost(strings.ToLower(host))
-	if !ok || (id != "" && id != zoneID(org, suffix.ID)) || (name != "" && !strings.EqualFold(name, suffix.Domain)) {
+	if !ok || (id != "" && id != ZoneID(org, suffix.ID)) || (name != "" && !strings.EqualFold(name, suffix.Domain)) {
 		return hostnameZone{}, domain.Invalid("HOSTNAME_INVALID", "Choose a subdomain in a platform zone")
 	}
-	return hostnameZone{ID: zoneID(org, suffix.ID), Name: suffix.Domain, Suffix: suffix}, nil
+	return hostnameZone{ID: ZoneID(org, suffix.ID), Name: suffix.Domain, Suffix: suffix}, nil
 }
 
 func (c *hostnameChanges) addWorkerRoute(in cfRouteInput, zone hostnameZone) (cfWorkerRoute, error) {
@@ -221,7 +226,7 @@ func (s *Server) cfZoneWorkerRoutes(st *domain.State, p authorization.Principal,
 	// Zone endpoints start with the actor's account list. Re-open just the
 	// selected organization with its Worker identities for authorization.
 	return s.withHostnameTargets(r, p, func(st *domain.State) (any, int, error) {
-		changes, err := s.authorizeHostnameChanges(st, p, r)
+		changes, err := s.authorizeZoneChanges(st, p, r, zone.ID)
 		if err != nil {
 			return nil, 0, err
 		}

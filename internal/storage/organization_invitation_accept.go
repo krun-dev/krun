@@ -8,7 +8,7 @@ import (
 )
 
 // RedeemOrganizationInvitation atomically claims one place and creates the
-// membership, direct role and redemption. False means another link already
+// membership, optional direct role and redemption. False means another link already
 // created this membership; the entire attempted claim is then rolled back.
 func (s *Store) RedeemOrganizationInvitation(ctx context.Context, in domain.OrganizationInvitation, user domain.User, assignment domain.Assignment, audit domain.Audit) (bool, error) {
 	tx, err := s.beginORMTransaction(ctx)
@@ -52,8 +52,10 @@ func (s *Store) RedeemOrganizationInvitation(ctx context.Context, in domain.Orga
 	if err != nil || count == 0 {
 		return false, err
 	}
-	if err := writeAssignments(ctx, tx, map[string]domain.Assignment{}, map[string]domain.Assignment{assignment.ID: assignment}); err != nil {
-		return false, err
+	if assignment.ID != "" {
+		if err := writeAssignments(ctx, tx, map[string]domain.Assignment{}, map[string]domain.Assignment{assignment.ID: assignment}); err != nil {
+			return false, err
+		}
 	}
 	if err := writeInvitationAudit(ctx, tx, audit); err != nil {
 		return false, err

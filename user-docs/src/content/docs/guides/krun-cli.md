@@ -161,7 +161,7 @@ krun org invitations list --org platform --limit 20 --cursor NEXT_CURSOR
 krun org invitations revoke --org platform --id INVITATION_ID
 ```
 
-邀请默认授予 `member` 角色，有效期为 7 天，允许 1 位新成员加入。可以用 `--max-uses` 指定 1 到 100 位新成员，也可用 `--target-user` 指定本地用户 ID。指定用户与已验证邮箱只能二选一。创建响应中用 `.invitation.id` 取撤销用的 ID。完整的 `invite_url` 仅在创建时返回，请只发给受邀者。受邀者在浏览器中打开链接，登录后确认加入。列表返回元数据和 `next_cursor`，可用其中的邀请 ID 撤销链接。
+默认邀请只加入组织，成员可自建工作空间。选填 `--role viewer` 可额外授予组织直属资源只读权限。已有空间需单独授权。链接有效期为 7 天，允许 1 位新成员加入。可以用 `--max-uses` 指定 1 到 100 位新成员，也可用 `--target-user` 指定本地用户 ID。指定用户与已验证邮箱只能二选一。创建响应中用 `.invitation.id` 取撤销用的 ID。完整的 `invite_url` 仅在创建时返回，请只发给受邀者。受邀者在浏览器中打开链接，登录后确认加入。列表返回元数据和 `next_cursor`，可用其中的邀请 ID 撤销链接。
 
 ## 查看组织和资源
 
@@ -176,9 +176,68 @@ krun workspace list
 
 将 `ORGANIZATION_ID` 替换为 `krun org list` 输出中的组织短名或 ID。创建组织可用 `krun org create --name NAME --short-name platform` 指定短名。
 
+### 搜索用户
+
+使用 `krun login` 登录后，按管理范围选择一条命令。依次示范组织内查人、查找工作空间授权对象、按完整账号查找外部协作者，以及系统管理员查询。
+
+```sh
+krun users search --org ORGANIZATION_ID --query lin
+krun users search --org ORGANIZATION_ID --workspace WORKSPACE_ID --query 林晓
+krun users search --org ORGANIZATION_ID --workspace WORKSPACE_ID --query linxiao --invite
+krun users search --system --query linxiao
+```
+
+输入至少两个字符。结果最多 10 条。核对 `name`、`external_id` 和 `source_id`，再将选中结果的 `user_id` 用于 `--user`、`--subject` 或 `--target-user`。为组织添加成员时也可以用 `--org ORGANIZATION_ID --invite`。查组织外同事需完整 LDAP 账号、已验证邮箱或本地 ID。没有本地账号时可先发送组织邀请链接。
+
+### 组织成员与角色
+
+查看角色目录，再将用户加入组织。后两条命令分别授予组织管理权和全部空间管理权，按需选择。组织管理员可以分配权限，全部空间管理员能管理这个组织现有及未来的空间。
+
+```sh
+krun roles catalog
+krun members add --org ORGANIZATION_ID --user USER_ID
+krun roles grant --org ORGANIZATION_ID --subject USER_ID --role organization_super_admin
+krun roles grant --org ORGANIZATION_ID --subject USER_ID --role all_workspaces_admin
+```
+
+`member` 只表示成员身份。旧脚本中的 `roles grant --role member` 若用于添加成员，改用 `members add`。若用于编辑组织直属资源，改用 `--role resource_editor`。
+
+### 工作空间权限与授权
+
+只允许查看指定 Zone 的 Workers 路由时，管理员先在 `route_zones` 中找到目标区域的 `id`，再执行授权。要编辑路由可改用 `zone_routes_edit`，关联脚本还需要目标 Worker 的编辑权限。Zone 角色必须提供 `--zone-id`，不支持环境条件。
+
+```sh
+krun workspace permissions --org ORGANIZATION_ID --workspace WORKSPACE_ID
+krun workspace grant --org ORGANIZATION_ID --workspace WORKSPACE_ID --subject USER_ID --role zone_routes_read --zone-id ZONE_ID
+```
+
+使用 `krun login --endpoint {{KRUN_ORIGIN}}` 登录。以下示例使用组织 ID、工作空间 ID 和本地用户 ID。先运行前两行，在 `items` 中查找空间，或按需创建一个。部门目录中仅有名称的记录不能用于部署。
+
+```sh
+krun org list --mine
+krun workspace list --mine --directory-org ORGANIZATION_ID
+krun workspace create --org ORGANIZATION_ID --name Orders
+krun workspace permissions --org ORGANIZATION_ID --workspace WORKSPACE_ID
+```
+
+`permissions` 显示当前凭据在这个空间的产品操作，例如 `hyperdrive.read`。工作空间管理员可以通过以下命令给组织内用户授予 Hyperdrive 只读权限、列出授权，再按返回的 `assignment_id` 撤销。为组授权时使用 `--subject-kind group --subject GROUP_ID`。授权管理要求登录会话。
+
+```sh
+krun workspace grant --org ORGANIZATION_ID --workspace WORKSPACE_ID --subject-kind user --subject USER_ID --role hyperdrive_read
+krun workspace roles --org ORGANIZATION_ID --workspace WORKSPACE_ID
+krun workspace revoke --org ORGANIZATION_ID --workspace WORKSPACE_ID --id ASSIGNMENT_ID
+```
+
+指定工作空间管理员需要组织管理员执行以下命令。将 `workspace_admin` 换成 `developer` 可单独授予 Workers 开发与构建。需要发布和回滚时再增加 `workers_deploy`。撤销时只删除目标授权，其他来源的权限继续有效。
+
+```sh
+krun roles grant --org ORGANIZATION_ID --scope-kind workspace --scope-id WORKSPACE_ID --subject-kind user --subject USER_ID --role workspace_admin
+krun roles revoke --org ORGANIZATION_ID --id ASSIGNMENT_ID
+```
+
 ### 在工作空间中创建 Worker
 
-从 `krun workspace list` 选择目标组织下的工作空间，将 `workspace_id` 填入下文的 `WORKSPACE_ID`。列表为空时，组织管理员可以运行 `krun workspace create --org ORGANIZATION_ID --name Orders`。其他用户可请管理员邀请自己加入工作空间并授予开发权限。
+从 `krun workspace list` 选择目标组织下的工作空间，将 `workspace_id` 填入下文的 `WORKSPACE_ID`。列表为空时，具备自建权限的组织成员可以运行 `krun workspace create --org ORGANIZATION_ID --name Orders`。其他用户可请管理员邀请自己加入工作空间并授予开发权限。
 
 在控制台进入 **Workers → 创建 Worker**，确认工作空间 ① 后填写名称。名称全局唯一，使用小写字母、数字和连字符，首尾为字母或数字，最多 63 个字符，创建后不可改名。生产默认域名使用该名称。
 

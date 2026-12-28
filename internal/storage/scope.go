@@ -69,6 +69,9 @@ func queueStateRead(ctx context.Context, b *pgx.Batch, table, query string) bool
 }
 
 func scopePredicate(table string, scope ReadScope) string {
+	if scope.OrganizationWide && (table == "krun_directory_grants" || table == "krun_access_blocks") {
+		return `user_id=$1 OR (kind='organization' AND target_id=$2)`
+	}
 	if table == "krun_directory_grants" || table == "krun_access_blocks" {
 		return `user_id=$1`
 	}
@@ -126,7 +129,7 @@ func scopePredicate(table string, scope ReadScope) string {
 	case "krun_group_members":
 		pred = `user_id=$1`
 	case "krun_assignments":
-		pred = `(subject_kind='user' AND subject_id=$1 OR subject_kind='group' AND subject_id IN (SELECT group_id FROM krun_group_members WHERE user_id=$1)) AND (scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_id IN (` + resources + `))`
+		pred = `(subject_kind='user' AND subject_id=$1 OR subject_kind='group' AND subject_id IN (SELECT group_id FROM krun_group_members WHERE user_id=$1)) AND (scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_kind='workspace' AND scope_id=$9 OR scope_id IN (` + resources + `))`
 	case "krun_resources":
 		pred = `resource_id IN (` + resources + `)`
 	case "krun_api_keys":
@@ -173,7 +176,7 @@ func scopePredicate(table string, scope ReadScope) string {
 			if scope.Organization == "" {
 				pred += ` AND scope_kind='system'`
 			} else {
-				pred += ` AND (scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_id IN (SELECT resource_id FROM krun_resources WHERE org_id=$2))`
+				pred += ` AND (scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_kind='workspace' AND scope_id=$9 OR scope_id IN (SELECT resource_id FROM krun_resources WHERE org_id=$2))`
 			}
 		}
 	case "krun_groups":
@@ -205,11 +208,14 @@ func organizationWidePredicate(table string) string {
 	actorResources := `SELECT scope_id FROM krun_assignments WHERE ` + actor + ` AND scope_kind IN ('worker','model')`
 	orgGroups := `SELECT group_id FROM krun_groups WHERE scope_kind='system' OR scope_id=$2`
 	orgResources := `SELECT resource_id FROM krun_resources WHERE org_id=$2`
+	orgSpaces := `SELECT workspace_id FROM krun_workspaces WHERE org_id=$2`
 	switch table {
 	case "krun_users":
-		return `user_id=$1 OR user_id IN (SELECT user_id FROM krun_members WHERE org_id=$2)`
+		return `user_id=$1 OR user_id IN (SELECT user_id FROM krun_members WHERE org_id=$2) OR user_id IN (SELECT user_id FROM krun_directory_grants WHERE kind='organization' AND target_id=$2 AND expires_at>now())`
 	case "krun_organizations":
 		return `org_id=$2 OR org_id IN (` + actorOrgs + `)`
+	case "krun_workspaces":
+		return `org_id=$2`
 	case "krun_members":
 		return `org_id=$2 OR user_id=$1`
 	case "krun_resources":
@@ -221,7 +227,7 @@ func organizationWidePredicate(table string) string {
 	case "krun_group_members":
 		return `group_id IN (` + orgGroups + `) OR user_id=$1`
 	case "krun_assignments":
-		return `(` + actor + `) OR scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_id IN (` + orgResources + `)`
+		return `(` + actor + `) OR scope_kind='system' OR scope_kind='organization' AND scope_id=$2 OR scope_kind='workspace' AND scope_id IN (` + orgSpaces + `) OR scope_id IN (` + orgResources + `)`
 	case "krun_identity_sources", "krun_identity_providers", "krun_meta":
 		return `true`
 	default:

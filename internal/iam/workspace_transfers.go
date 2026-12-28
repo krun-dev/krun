@@ -49,6 +49,12 @@ func TransferBlockers(st *domain.State, w string) []string {
 			break
 		}
 	}
+	for _, a := range st.Assignments {
+		if a.ScopeKind == "workspace" && a.ScopeID == w {
+			blockers = append(blockers, "WORKSPACE_POLICIES_ACTIVE")
+			break
+		}
+	}
 	return blockers
 }
 
@@ -89,7 +95,7 @@ func (s Service) ConfirmWorkspaceTransfer(st *domain.State, user domain.User, id
 			}
 		}
 		if len(TransferBlockers(st, w.ID)) > 0 {
-			return t, domain.Conflict("WORKSPACE_TRANSFER_BLOCKED", "Disable the Workspace's active directory mappings before moving it")
+			return t, domain.Conflict("WORKSPACE_TRANSFER_BLOCKED", "Remove active workspace policies and disable directory mappings before moving it")
 		}
 		w.Organization = t.TargetOrgID
 		w.Revision++

@@ -103,31 +103,56 @@ Worker、模型与桶还返回完整的 `resource_path`。
 
 ### 组织角色
 
-组织提供三个固定角色，`GET /api/v1/roles` 同时返回独立的 `system_admin` 系统角色：
+组织中只有一种成员身份 `member`。管理员添加、接受组织邀请、部门 SSO 同步是加入途径。成员可读取组织信息并自建空间，SSO 目录自建由 `member_create_workspace` 控制。部门目录可提供同部门的空间名称。读取空间内容需要额外授权。用户和用户组的策略叠加，账号状态、来源、访问屏蔽和令牌限制仍逐请求检查。
 
-| 能力 | 组织管理员 `org_admin` | 成员 `member` | 只读 `viewer` |
-| --- | --- | --- | --- |
-| 查看资源、版本、源码与日志 | 是 | 是 | 是 |
-| 创建、修改、删除 Worker 与模型元数据 | 是 | 是 | 否 |
-| Workers 构建、创建版本、发布、回滚和调用 | 是 | 是 | 否 |
-| 创建、启用与停用逻辑桶 | 是 | 是 | 否 |
-| 浏览、下载存储对象 | 是 | 是 | 是 |
-| 上传、覆盖、删除存储对象 | 是 | 是 | 否 |
-| 管理组织设置、成员、用户组和角色授权 | 是 | 否 | 否 |
-| 查看本组织审计 | 是 | 否 | 否 |
-| 管理全平台用户、系统角色及全平台审计 | 否 | 否 | 否 |
+`GET /api/v1/roles` 返回 `membership: "member"`、角色 ID 列表 `roles`、角色对应的动作表 `organization_roles` 和 `workspace_roles`，以及 `actions` 和 `environments`。CLI 使用 `krun roles catalog`。
 
-`member` 同时具有开发与发布权限。组织授权只接受表中的三个角色，非法角色在授予或
-更新时返回 `POLICY_INVALID`；未知角色不产生资源权限，不做启动回填或隐式角色映射。
+| 角色 | 实际范围 |
+| --- | --- |
+| 组织管理员 `organization_super_admin` | 管理组织、用户组、成员、授权和审计。可向自己或他人授予空间权限。 |
+| 组织设置管理员 `organization_admin` | 修改组织设置，查看成员、授权与审计。 |
+| 组织只读 `organization_read` / 组织审计 `organization_audit` | 分别查看组织、成员与授权，或组织与审计。 |
+| 全部工作空间管理员 `all_workspaces_admin` | 管理本组织现有和未来的工作空间，不含组织 IAM。 |
+| 组织直属资源编辑 `resource_editor` / 只读 `viewer` | 编辑或查看组织直属资源。不会继承到工作空间。 |
+| 系统管理员 `system_admin` | 全平台管理。个人清单忽略该全局角色。 |
 
-`system_admin` 在全平台范围管理系统和组织；创建组织只会授予创建者该组织的
-`org_admin`。手动添加成员与角色授权是独立接口；[组织链接邀请](org-invitation-links.md)
-在明确接受时同时建立成员资格和 `member` / `viewer` 角色。
-每个成员都可以管理自己的 API Key，实际访问始终取当前角色与 Key 策略的交集。
+加入组织用 `POST /api/v1/orgs/{org}/members`，提交 `{"user_id":"usr-example"}`。授予组织管理权用 `POST /api/v1/orgs/{org}/role-assignments`，例如
 
-上表为整个组织、全部环境授权。`member` / `viewer` 也可限定到指定 Worker 或模型及环境；
-`org_admin` 必须是整组织范围且不能附加环境条件。成员关系、账号状态、身份来源约束、
-Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun models` 只读写通用资源目录中的模型元数据。模型执行相关动作仍是预留目录，不代表存在执行接口。
+```json
+{"subject_kind":"user","subject_id":"usr-example","scope_kind":"organization","scope_id":"org-example","role_id":"organization_super_admin"}
+```
+
+![① 组织范围，② 管理员角色，③ 权限说明](../user-docs/public/images/organization-admin-scope.png)
+
+升级后，历史 `member` 授权按 `resource_editor` 读取和执行。授权接口再写 `member` 返回 422 `POLICY_INVALID`。已有 `org_admin` 保留组织及全部空间的原有权限。新建或更新时传 `org_admin` 会规范为 `organization_super_admin`。需要保留跨空间管理时先单独授予 `all_workspaces_admin`，组织直属资源也需按需授权。
+
+组织管理员通过 `POST /api/v1/orgs/{org}/role-assignments` 指定 `scope_kind: workspace` 和工作空间 ID。账号范围角色适用于整个工作空间，不能附加环境条件。超范围的角色、错误的组织归属或不支持的环境条件返回 HTTP 422 `POLICY_INVALID`，请检查角色目录和资源归属。用户或用户组的工作空间授权依赖有效组织成员资格。工作空间邀请独立记录，适用于外部协作。产品角色与使用方法见[工作空间权限](workspaces.md#工作空间角色)。
+
+### 搜索本地用户
+
+登录会话可按权限调用以下 GET 接口。搜索只读取已登录过平台的本地账号。SSO 使用登录时同步的 `external_id`，例如由 `preferred_username` 提供的 LDAP 账号。不会实时查询 LDAP、创建账号或修改授权。
+
+| 路径（前缀 `/api/v1`） | 所需权限 | 可搜索范围 |
+| --- | --- | --- |
+| `/orgs/{org}/users/search` | 普通查询需要 `iam.grant`，邀请查询需要 `member.manage` | 当前组织的有效成员 |
+| `/orgs/{org}/workspaces/{workspace}/users/search` | `workspace.member.manage` | 工作空间所属组织内可授权的成员 |
+| `/system/users/search` | `system.user.read` | 启用来源下的活跃账号，不支持邀请参数 |
+
+必填参数 `q` 去掉首尾空白后至少 2 个字符，最多 254 字节。账号和姓名支持不区分大小写的部分匹配，本地 ID 支持前缀，已验证邮箱须完整匹配。默认最多返回 10 条，优先精确结果。来源限制和访问屏蔽同时生效。组织添加成员、定向邀请和工作空间邀请使用 `invite=true`，可用完整账号、已验证邮箱或本地 ID 查询组织外用户。要求组织成员资格的空间不会返回外部账号。
+
+```http
+GET /api/v1/orgs/org-a/users/search?q=lin
+```
+
+```json
+{"items":[{"user_id":"usr-example","name":"林晓","source_id":"SSO","external_id":"linxiao"}]}
+```
+
+`external_id` 缺失时省略。选择准确账号，将 `user_id` 填入原接口的 `user_id`、`target_user_id` 或 `subject_id`。重名时应核对登录来源和 ID，不要自动取第一项。CLI 使用 `krun users search --org org-a --query lin`。
+
+![① 输入账号，② 选择候选人](../user-docs/public/images/user-search.png)
+
+![① 本地 ID，② 身份信息，③ 保存授权](../user-docs/public/images/user-selected.png)
 
 ### 接口目录
 
@@ -150,7 +175,7 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | GET /system/inventory/{workers,buckets,api-keys} | S | `system.inventory.read`，跨组织查看元数据，含组织归属。支持 `q`、`limit`（默认 100，最大 200）、`after`（取自 `next_after`）；API Key 支持 `status=all\|active\|expired\|revoked`。不返回凭据或哈希，组织详情及对象操作沿用组织授权。 |
 | PATCH /system/users/:user | S | system.user.update；仅 active/disabled，增加 auth_version；最后管理员保护 |
 | POST /system/invitations | S | system.user.update；准确 source_id/subject |
-| GET /orgs/:org/members | S K | member.read |
+| GET /orgs/:org/members | S K | member.read。成员按用户去重。统一返回 membership=member。有效目录身份附带 directory_synced=true，取代旧 department_role。仅来自目录时返回 directory_only=true，需通过目录维护成员资格 |
 | POST /orgs/:org/members | S | member.manage；准确本地 user_id |
 | DELETE /orgs/:org/members/:user | S | member.manage；移除成员、组成员关系及本组织直接角色 |
 | GET /orgs/:org/invitation-links | S | member.read；游标分页，不返回凭证 |
@@ -167,6 +192,9 @@ Key 范围和撤权检查逐请求生效。`/orgs/:org/models` 和 CLI `krun mod
 | GET /orgs/:org/api-keys、/system/api-keys | S K | 逐 Key apiKey.read 后过滤 |
 | GET/PATCH/DELETE /api-keys/:key | GET/DELETE S K，PATCH S | 读取、策略更新、撤销；更新验证选择器、动作兼容性与 Owner 状态，运行时取权限交集 |
 | GET /orgs/:org/workers | S K | 无工作空间的 Worker 不可见。直接 POST 创建返回 403 WORKSPACE_REQUIRED |
+| GET /orgs/:org/workspaces/:workspace/permissions | S K | workspace.read，返回工作空间产品操作及其允许状态 |
+| GET/POST /orgs/:org/workspaces/:workspace/role-assignments | S | workspace.member.manage，列出本空间授权或增加产品角色 |
+| DELETE /orgs/:org/workspaces/:workspace/role-assignments/:assignment | S | workspace.member.manage，撤销本空间产品角色。管理角色需经组织级接口操作 |
 | GET/POST /orgs/:org/workspaces/:workspace/workers | S K | 列出或创建该工作空间的 Worker |
 | GET/PATCH /orgs/:org/workspaces/:workspace/workers/:resource | S K | read/update，路径组织与实际归属一致 |
 | DELETE /cloudflare/client/v4/accounts/:account/workers/workers/:id | S K | worker.delete，校验账户及工作区归属 |

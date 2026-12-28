@@ -1,3 +1,4 @@
+import { UserPicker } from "./user-picker";
 import { useState } from "react";
 import { api, type List, type Decision } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
@@ -279,6 +280,7 @@ export function PlatformDialog({
 }
 
 export function Diagnose() {
+  const [user, setUser] = useState(() => new URLSearchParams(location.search).get("user_id") || "");
   useTranslation();
   const [kind, setKind] = useState("organization");
   const [busy, setBusy] = useState(false);
@@ -316,13 +318,16 @@ export function Diagnose() {
           className="grid gap-4"
           disabled={busy}
         >
-          <Field label={t("用户 ID")}>
-            <Input
-              name="user_id"
-              required
-              defaultValue={new URLSearchParams(location.search).get("user_id") || ""}
-            />
-          </Field>
+          <UserPicker
+            base={base}
+            label={t("用户 ID")}
+            name="user_id"
+            value={user}
+            onChange={(id) => {
+              setUser(id);
+              setResult(undefined);
+            }}
+          />
           <Field label={t("资源类型")}>
             <select
               className="rounded-md border bg-background p-2"

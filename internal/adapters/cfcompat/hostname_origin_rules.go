@@ -107,6 +107,14 @@ func (s *Server) cfOriginRuleset(st *domain.State, p authorization.Principal, r 
 	if err != nil {
 		return nil, 0, err
 	}
+	// Workers Routes permissions do not cover Origin Rules, even in the same zone.
+	target, err := s.OrgTarget(st, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = s.Require(st, p, r, "worker.hostname.read", target); err != nil {
+		return nil, 0, err
+	}
 	org := accountID(r)
 	items, err := s.Store.ManagedHostnames(r.Context(), org)
 	if err != nil {

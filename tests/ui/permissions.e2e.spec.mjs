@@ -65,7 +65,8 @@ test("ordinary users create their own organization without gaining system or cro
   expect(organization).toBeTruthy();
   const permissions = await api(member.context, orgPath() + "/permissions");
   expect(permissions.actions["iam.read"]).toBe(true);
-  expect(permissions.actions["storage.object.read"]).toBe(true);
+  expect(permissions.actions["storage.object.read"]).toBe(false);
+  expect(permissions.actions["workspace.create"]).toBe(true);
   expect(permissions.actions["audit.read"]).toBe(true);
   await api(member.context, orgPath() + "/audit");
   await expect(
@@ -170,9 +171,9 @@ test("viewer permissions drive navigation and cannot be bypassed through URLs or
   );
 });
 
-test("the role picker offers three roles and a member can work without organization management", async () => {
+test("the role picker separates organization and workspace roles and a member can work without organization management", async () => {
   const roles = await api(admin.context, "/api/v1/roles");
-  expect(roles.roles).toEqual(["system_admin", "org_admin", "member", "viewer"]);
+  expect(roles.roles).toEqual(["system_admin", "organization_super_admin", "organization_admin", "organization_read", "organization_audit", "all_workspaces_admin", "resource_editor", "viewer"]);
   const ownerPage = member.page;
   await ownerPage.goto(`/?page=roles&workspace=${organization.id}`);
   await ownerPage.getByRole("button", { name: "授予角色", exact: true }).click();
@@ -180,15 +181,23 @@ test("the role picker offers three roles and a member can work without organizat
   const roleSelect = dialog.getByRole("combobox", { name: "角色", exact: true });
   await expect(roleSelect.locator("option")).toHaveText([
     "组织管理员",
-    "成员",
+    "组织设置管理员",
+    "组织只读",
+    "组织审计",
+    "全部工作空间管理员",
+    "组织直属资源编辑",
     "只读",
   ]);
-  await dialog.getByRole("textbox", { name: /本地用户 ID/ }).fill(viewerID);
-  await roleSelect.selectOption("member");
+  const lookup = dialog.getByRole("textbox", { name: /本地用户 ID/ });
+  const person = (await api(viewer.context, "/api/auth/me")).user;
+  await lookup.fill(person.name);
+  await dialog.getByRole("option", { name: new RegExp(viewerID) }).click();
+  await expect(lookup).toHaveValue(viewerID);
+  await roleSelect.selectOption("resource_editor");
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const grants = await api(member.context, orgPath() + "/role-assignments");
-  const grant = grants.items.find((item) => item.subject_id === viewerID && item.role_id === "member");
+  const grant = grants.items.find((item) => item.subject_id === viewerID && item.role_id === "resource_editor");
   expect(grant).toBeTruthy();
   const permissions = await api(viewer.context, orgPath() + "/permissions");
   expect(permissions.actions["worker.create"]).toBeUndefined();
@@ -217,7 +226,7 @@ test("the role picker offers three roles and a member can work without organizat
   await viewer.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(viewer.page.getByRole("button", { name: "创建桶", exact: true })).toHaveCount(0);
   await api(viewer.context, scope + "/workers", "POST", { name: "write-after-revoke" }, 403);
-  for (const role of ["developer", "publisher"]) {
+  for (const role of ["developer", "publisher", "member"]) {
     await api(member.context, orgPath() + "/role-assignments", "POST", {
       subject_kind: "user", subject_id: viewerID, role_id: role,
       scope_kind: "organization", scope_id: organization.id, conditions: {},

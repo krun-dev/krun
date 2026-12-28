@@ -175,8 +175,11 @@ providers:
     #   directory_namespace: company
     #   claims_source: id_token
     #   required: false
+    #   first_member_admin: false # 仅授予首次创建部门的登录用户，要求组织自动创建并自动加入。
+    #   member_create_workspace: false # 允许部门成员自建并管理自己的工作空间。
     #   membership_ttl_seconds: 3600
     #   organization:
+    #     default_role: member
     #     id_claim: department_id
     #     name_claim: department_name
     #     full_name_claim: department_path # 可选，悬停显示全名。省略或与 name_claim 相同时显示同一名称。

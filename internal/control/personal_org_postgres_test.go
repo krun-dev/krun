@@ -70,12 +70,12 @@ func TestPersonalOrganizationOnLogin(t *testing.T) {
 	}
 	hasAdmin := false
 	for _, a := range st.Assignments {
-		if a.SubjectKind == "user" && a.SubjectID == firstUser.ID && a.ScopeKind == "organization" && a.ScopeID == firstOrg.ID && a.Role == "org_admin" {
+		if a.SubjectKind == "user" && a.SubjectID == firstUser.ID && a.ScopeKind == "organization" && a.ScopeID == firstOrg.ID && a.Role == "organization_super_admin" {
 			hasAdmin = true
 		}
 	}
 	if !hasAdmin {
-		t.Fatalf("user %s missing org_admin assignment on personal org %s", firstUser.ID, firstOrg.ID)
+		t.Fatalf("user %s missing organization_super_admin assignment on personal org %s", firstUser.ID, firstOrg.ID)
 	}
 
 	// Second login for existing user does not create a duplicate org.

@@ -76,7 +76,7 @@ func init() {
 		roleActionsClause[role] = actionSetClause(list)
 	}
 	workspaceRoleActionsClause = make(map[string]string, 3)
-	for _, role := range []string{"viewer", "developer", "workspace_admin"} {
+	for _, role := range append([]string{"viewer"}, workspacePolicyRoles...) {
 		workspaceRoleActionsClause[role] = actionSetClause(workspaceRoleActions(role))
 	}
 }
@@ -112,7 +112,7 @@ type Principal struct {
 	cache           *requestCache
 	personalCatalog bool
 }
-type Target struct{ Kind, ID, Organization, Workspace, Owner, Environment string }
+type Target struct{ Kind, ID, Organization, Workspace, Owner, Environment, ZoneID string }
 type Decision struct {
 	Allowed     bool   `json:"allowed"`
 	UserAllowed bool   `json:"user_allowed"`
@@ -157,6 +157,9 @@ func ScopeOrganization(st *domain.State, a domain.Assignment) string {
 	if a.ScopeKind == "organization" {
 		return a.ScopeID
 	}
+	if a.ScopeKind == "workspace" {
+		return st.Workspaces[a.ScopeID].Organization
+	}
 	return st.Resources[a.ScopeID].Organization
 }
 func IsAdmin(st *domain.State, u domain.User, org string) bool {
@@ -170,8 +173,8 @@ func IsAdmin(st *domain.State, u domain.User, org string) bool {
 		if a.Role == "system_admin" && a.ScopeKind == "system" {
 			return true
 		}
-		if org != "" && a.Role == "org_admin" && a.ScopeKind == "organization" && a.ScopeID == org {
-			if _, ok := st.Members[domain.MemberKey(org, u.ID)]; ok {
+		if org != "" && OrganizationAdministrator(a.Role) && a.ScopeKind == "organization" && a.ScopeID == org {
+			if OrganizationMember(st, u, org) && !AccessBlocked(st, u.ID, org, "") {
 				return true
 			}
 		}
@@ -216,8 +219,58 @@ func ForPersonalCatalog(st *domain.State, p Principal) Principal {
 func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.PolicySet, error) {
 	ps := cedar.NewPolicySet()
 	principal := "principal == User::" + strconv.Quote(u.ID)
+	// Membership is independent of product roles. Directory grants carry
+	// the provider's explicit self-service setting and expiry below.
+	for _, m := range st.Members {
+		if m.User != u.ID || !SourceAllowed(st, u, m.Organization) {
+			continue
+		}
+		if err := addPermitPolicy(ps, "membership-"+m.Organization, principal, actionSetClause([]string{"organization.read", "workspace.create"}), "resource == "+uid("organization", m.Organization), ""); err != nil {
+			return nil, err
+		}
+	}
+	grantWorkspace := func(policy, id, role string) error {
+		w, ok := st.Workspaces[id]
+		if !ok || !SourceAllowed(st, u, w.Organization) {
+			return nil
+		}
+		condition := fmt.Sprintf("context.workspace == %q && resource.organization == %q", id, w.Organization)
+		// Build, source and log actions also exist for models.
+		if WorkspacePolicyRole(role) && role != "workspace_admin" && role != "models_admin" && role != "models_read" {
+			condition += ` && resource.kind != "model"`
+		}
+		return addPermitPolicy(ps, policy, principal, workspaceRoleActionsClause[role], "resource", condition)
+	}
 	for _, a := range st.Assignments {
 		if !RoleMatches(st, a, u) {
+			continue
+		}
+		// Never interpret a malformed zone condition as a workspace-wide grant.
+		if ZoneRole(a.Role) != (a.Conditions.ZoneID != "") {
+			continue
+		}
+		if a.ScopeKind == "workspace" {
+			org := ScopeOrganization(st, a)
+			if !OrganizationMember(st, u, org) {
+				continue
+			}
+			if WorkspacePolicyRole(a.Role) && len(a.Conditions.Environments) == 0 {
+				if ZoneRole(a.Role) {
+					if _, ok := st.Workspaces[a.ScopeID]; !ok || !SourceAllowed(st, u, org) {
+						continue
+					}
+					// Allow account discovery, but never pass an account-wide
+					// hostname check without a matching, server-resolved zone.
+					condition := fmt.Sprintf("context.workspace == %q && resource.organization == %q && (action == Action::\"workspace.read\" || context.zone == %q)", a.ScopeID, org, a.Conditions.ZoneID)
+					if err := addPermitPolicy(ps, a.ID, principal, workspaceRoleActionsClause[a.Role], "resource", condition); err != nil {
+						return nil, err
+					}
+					continue
+				}
+				if err := grantWorkspace(a.ID, a.ScopeID, a.Role); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
 		resource := "resource"
@@ -234,7 +287,16 @@ func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.
 			actionClause = "action"
 		} else {
 			org = ScopeOrganization(st, a)
-			if _, ok := st.Members[domain.MemberKey(org, u.ID)]; !ok || !SourceAllowed(st, u, org) {
+			if !OrganizationMember(st, u, org) || !SourceAllowed(st, u, org) {
+				continue
+			}
+			if a.ScopeKind == "organization" && a.Role == "all_workspaces_admin" {
+				if len(a.Conditions.Environments) == 0 {
+					condition := fmt.Sprintf("context.workspace != \"\" && resource.organization == %q", org)
+					if err := addPermitPolicy(ps, a.ID, principal, workspaceRoleActionsClause["workspace_admin"], "resource", condition); err != nil {
+						return nil, err
+					}
+				}
 				continue
 			}
 			if a.ScopeKind == "organization" {
@@ -242,7 +304,7 @@ func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.
 				if a.Role == "org_admin" {
 					actionClause = orgAdminActionsClause
 				} else {
-					actionClause = roleActionsClause[a.Role]
+					actionClause = roleActionsClause[AssignmentRole(a.Role)]
 				}
 			} else {
 				resource = "resource == " + uid(a.ScopeKind, a.ScopeID)
@@ -257,7 +319,7 @@ func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.
 						list = append(list, action)
 					}
 				} else {
-					list = roleActions[a.Role]
+					list = roleActions[AssignmentRole(a.Role)]
 				}
 			}
 		}
@@ -265,7 +327,7 @@ func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.
 			condition = stringSet(a.Conditions.Environments) + ".contains(context.environment)"
 		}
 		// Existing organization roles govern the organization and its original
-		// resources. Only administrators inherit access to distinct Workspaces.
+		// resources. Only legacy org_admin grants include all workspaces.
 		if a.Role != "system_admin" && a.Role != "org_admin" {
 			if condition == "" {
 				condition = `context.workspace == ""`
@@ -300,41 +362,31 @@ func compileUser(st *domain.State, u domain.User, personalCatalog bool) (*cedar.
 			}
 		}
 	}
-	var members map[string]domain.WorkspaceMember
-	if len(st.WorkspaceMembers) > 0 || len(st.DirectoryGrants) > 0 {
-		members = make(map[string]domain.WorkspaceMember, len(st.WorkspaceMembers))
-		for key, member := range st.WorkspaceMembers {
-			if member.User == u.ID {
-				members[key] = member
+	// Membership, directory and user/group policies are additive. Access blocks
+	// and credential restrictions are still enforced independently by Authorize.
+	for _, member := range st.WorkspaceMembers {
+		if member.User == u.ID {
+			if err := grantWorkspace("workspace-"+member.Workspace, member.Workspace, member.Role); err != nil {
+				return nil, err
 			}
 		}
-		for _, grant := range st.DirectoryGrants {
-			if !activeDirectoryGrant(st, grant, u) {
-				continue
-			}
-			if grant.Kind == "organization" {
-				body := fmt.Sprintf(`permit (%s, action == Action::"organization.read", resource == %s);`, principal, uid("organization", grant.TargetID))
-				if err := addPolicy(ps, "directory-"+grant.Namespace+"-"+grant.TargetID, body); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			key := domain.MemberKey(grant.TargetID, u.ID)
-			if _, ok := members[key]; !ok {
-				members[key] = domain.WorkspaceMember{Workspace: grant.TargetID, User: u.ID, Role: grant.Role}
-			}
+	}
+	for _, grant := range st.DirectoryGrants {
+		if !activeDirectoryGrant(grant, u) {
+			continue
 		}
-		for _, member := range members {
-			workspace, ok := st.Workspaces[member.Workspace]
-			if !ok || !SourceAllowed(st, u, workspace.Organization) {
-				continue
+		policy := "directory-" + grant.Namespace + "-" + grant.TargetID
+		if grant.Kind == "organization" {
+			clause := `action == Action::"organization.read"`
+			if grant.Role == DepartmentWorkspaceCreator {
+				clause = actionSetClause([]string{"organization.read", "workspace.create"})
 			}
-			clause := workspaceRoleActionsClause[member.Role]
-			if clause == "" {
-				continue
+			body := fmt.Sprintf(`permit (%s, %s, resource == %s);`, principal, clause, uid("organization", grant.TargetID))
+			if err := addPolicy(ps, policy, body); err != nil {
+				return nil, err
 			}
-			cond := fmt.Sprintf("context.workspace == %q", member.Workspace)
-			if err := addPermitPolicy(ps, "workspace-"+member.Workspace, principal, clause, "resource", cond); err != nil {
+		} else if grant.Kind == "workspace" && (grant.Role == "viewer" || grant.Role == "developer") {
+			if err := grantWorkspace(policy, grant.TargetID, grant.Role); err != nil {
 				return nil, err
 			}
 		}
@@ -389,6 +441,9 @@ func statementActions(s domain.Statement) []string {
 func compileKey(k domain.APIKey) (*cedar.PolicySet, error) {
 	ps := cedar.NewPolicySet()
 	for i, s := range k.Policy.Statements {
+		if s.Conditions.ZoneID != "" {
+			return nil, domain.Invalid("POLICY_INVALID", "Zone conditions require a role assignment")
+		}
 		effect := "permit"
 		if s.Effect == "deny" {
 			effect = "forbid"
@@ -473,6 +528,7 @@ func buildEvalInputs(t Target) (cedar.EntityMap, cedar.Record) {
 	evalCtx := cedar.NewRecord(cedar.RecordMap{
 		"environment": cedar.String(t.Environment),
 		"workspace":   cedar.String(t.Workspace),
+		"zone":        cedar.String(t.ZoneID),
 	})
 	return entities, evalCtx
 }
@@ -511,11 +567,6 @@ func Authorize(st *domain.State, p Principal, action string, t Target) (Decision
 	if (t.Kind == "worker" && t.Workspace == "") ||
 		(action == "worker.create" && (t.Kind != "workspace" || t.Workspace == "")) {
 		return Decision{Revision: st.Revision, Reason: "WORKSPACE_REQUIRED"}, nil
-	}
-	// Hyperdrive has historically shared the worker.create grant. Keep its
-	// OAuth scopes and existing policies without allowing organization Workers.
-	if action == "hyperdrive.manage" {
-		action = "worker.create"
 	}
 	cache := p.cache
 	if cache != nil && (cache.state != st || cache.revision != st.Revision) {

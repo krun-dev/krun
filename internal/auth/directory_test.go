@@ -78,3 +78,24 @@ func TestDirectoryOrganizationFullNameFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestExistingDepartmentNeverPromotesNextLogin(t *testing.T) {
+	st := domain.NewState()
+	cfg := config.DirectorySyncConfig{Namespace: "company", Organization: config.DirectoryEntityConfig{IDClaim: "org_id", AutoCreate: true, AutoMembership: true}}
+	claims := domain.DirectoryClaims{OrganizationID: "one", OrganizationName: "Team"}
+	for _, name := range []string{"first", "next"} {
+		user := domain.User{ID: name, Source: "sso"}
+		if err := syncDirectory(st, user, cfg, claims, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		cfg.FirstMemberAdmin = true
+	}
+	if len(st.Assignments) > 0 || len(st.Workspaces) > 0 {
+		t.Fatal("existing department received an admin or workspace")
+	}
+	for _, grant := range st.DirectoryGrants {
+		if grant.Role != "department_member" {
+			t.Fatalf("ambiguous department role: %s", grant.Role)
+		}
+	}
+}

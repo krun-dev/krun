@@ -205,11 +205,11 @@ func TestPostgresOrganizationInvitationQuotaConcurrency(t *testing.T) {
 			}
 		}
 		for _, role := range st.Assignments {
-			if role.ScopeID == "org-b" && role.Role == "member" {
+			if role.ScopeID == "org-b" && strings.HasPrefix(role.SubjectID, "recipient-") {
 				roles++
 			}
 		}
-		if members != 5 || roles != 5 {
+		if members != 5 || roles != 0 {
 			t.Errorf("partial invitation writes: members=%d roles=%d", members, roles)
 		}
 		return nil

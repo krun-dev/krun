@@ -41,6 +41,8 @@ func queueInvitationRead(ctx context.Context, batch *pgx.Batch, table, query str
 		predicate = `user_id=ANY($2::text[])`
 	case "krun_organizations":
 		predicate = `org_id=$1`
+	case "krun_directory_grants", "krun_access_blocks":
+		predicate = `kind='organization' AND target_id=$1 AND user_id=ANY($2::text[])`
 	case "krun_members":
 		predicate = `org_id=$1 AND user_id=ANY($2::text[])`
 	case "krun_groups":

@@ -87,7 +87,7 @@ var platformReports = map[string]string{
 	"people": `SELECT u.user_id AS id,u.name,u.email,u.status,u.source,coalesce(nullif(u.external_id,''),u.subject) AS external_id,
  (SELECT string_agg(o.name,', ' ORDER BY o.name) FROM krun_members m JOIN krun_organizations o USING(org_id) WHERE m.user_id=u.user_id) AS organizations,
  (SELECT string_agg(w.name||' · '||m.role,', ' ORDER BY w.name) FROM krun_workspace_members m JOIN krun_workspaces w USING(workspace_id) WHERE m.user_id=u.user_id) AS workspaces,
- (SELECT string_agg(a.role||' @ '||a.scope_id,', ' ORDER BY a.scope_id) FROM krun_assignments a WHERE
+ (SELECT string_agg((CASE WHEN a.role='member' THEN 'resource_editor' ELSE a.role END)||' @ '||a.scope_id,', ' ORDER BY a.scope_id) FROM krun_assignments a WHERE
  (a.subject_kind='user' AND a.subject_id=u.user_id) OR (a.subject_kind='group' AND a.subject_id IN (SELECT group_id FROM krun_group_members WHERE user_id=u.user_id))) AS roles,
  (SELECT count(*) FROM krun_api_keys k WHERE k.owner_user_id=u.user_id AND NOT revoked AND (expires_at IS NULL OR expires_at>now())) AS keys
  FROM krun_users u`,

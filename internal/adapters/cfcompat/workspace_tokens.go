@@ -28,6 +28,8 @@ var accountPermissionGroups = []accountPermissionGroup{
 	{"workers-admin", "Workers Admin", []string{"worker.create", "worker.list"}, "workspace"},
 	{"worker-routes-read", "Workers Routes Read", []string{"worker.hostname.read"}, "workspace"},
 	{"worker-routes-write", "Workers Routes Write", []string{"worker.hostname.read", "worker.hostname.manage"}, "workspace"},
+	{"hyperdrive-read", "Hyperdrive Read", []string{"workspace.read", "hyperdrive.read"}, "workspace"},
+	{"hyperdrive-write", "Hyperdrive Edit", []string{"workspace.read", "hyperdrive.read", "hyperdrive.manage"}, "workspace"},
 	{"r2-read", "Workers R2 Storage Read", []string{"workspace.read", "storage.object.read"}, "workspace"},
 	{"r2-write", "Workers R2 Storage Write", []string{"workspace.read", "storage.bucket.create", "storage.bucket.update", "storage.object.read", "storage.object.write", "storage.object.delete"}, "workspace"},
 }

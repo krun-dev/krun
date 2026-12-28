@@ -103,7 +103,7 @@ func (s Service) SetGroupMember(st *domain.State, t authorization.Target, id, us
 		return domain.Group{}, domain.Invalid("INVALID_REQUEST", "Active user required")
 	}
 	if t.Kind == "organization" {
-		if _, ok := st.Members[domain.MemberKey(t.ID, user)]; !ok {
+		if add && !authorization.OrganizationMember(st, u, t.ID) {
 			return domain.Group{}, domain.Invalid("INVALID_REQUEST", "Organization membership required")
 		}
 	}

@@ -22,7 +22,9 @@ export function EmptyWorkspace({
       action={
         canCreateWorkspace ? (
           <Button asChild>
-            <a href={workspaceHref(organizationReference)}>{t("创建工作空间")}</a>
+            <a href={workspaceHref(organizationReference, undefined, { create_workspace: "1" })}>
+              {t("创建工作空间")}
+            </a>
           </Button>
         ) : undefined
       }

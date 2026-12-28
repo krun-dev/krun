@@ -8,9 +8,9 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
-func TestThreeOrganizationRoles(t *testing.T) {
+func TestOrganizationCatalogAndHistoricalGrants(t *testing.T) {
 	roles, _, _ := Catalog()
-	if !slices.Equal(roles, []string{"system_admin", "org_admin", "member", "viewer"}) {
+	if !slices.Equal(roles, []string{"system_admin", "organization_super_admin", "organization_admin", "organization_read", "organization_audit", "all_workspaces_admin", "resource_editor", "viewer"}) {
 		t.Fatalf("unexpected role catalog: %v", roles)
 	}
 	for _, role := range []string{"developer", "publisher", "system_admin", "unknown", ""} {
@@ -41,7 +41,7 @@ func TestThreeOrganizationRoles(t *testing.T) {
 		{"storage.object.delete", "organization", "org-a", "org_admin member"},
 		{"worker.list", "organization", "org-a", "org_admin member viewer"},
 		{"worker.create", "organization", "org-a", ""},
-		{"hyperdrive.manage", "organization", "org-a", "org_admin member"},
+		{"hyperdrive.manage", "organization", "org-a", "org_admin"},
 		{"worker.read", "worker", "svc-a", ""},
 		{"worker.update", "worker", "svc-a", ""},
 		{"worker.delete", "worker", "svc-a", ""},
@@ -160,5 +160,90 @@ func TestMemberScopeAndKeyRestrictions(t *testing.T) {
 	decision, err := Authorize(st, Principal{User: user}, "model.publish", target)
 	if err != nil || decision.Allowed {
 		t.Fatalf("removed member retained access: %+v %v", decision, err)
+	}
+}
+
+func TestWorkspaceProductBoundaries(t *testing.T) {
+	st, _, u := fixture()
+	for _, id := range []string{"a", "b"} {
+		st.Workspaces[id] = domain.Workspace{ID: id, Organization: "org-a"}
+		st.Resources["svc-"+id] = Resource{ID: "svc-" + id, Kind: "worker", Organization: "org-a", Workspace: id}
+	}
+	checks := []struct {
+		role, kind, action string
+		allowed            bool
+	}{
+		{"developer", "worker", "build.start", true}, {"developer", "worker", "worker.publish", false}, {"developer", "worker", "worker.delete", false},
+		{"developer", "workspace", "hyperdrive.manage", false}, {"developer", "workspace", "storage.object.read", false},
+		{"workers_deploy", "worker", "worker.publish", true}, {"workers_deploy", "worker", "worker.update", false},
+		{"workers_admin", "workspace", "storage.object.read", false}, {"workers_platform_admin", "workspace", "storage.object.write", true},
+		{"workers_platform_admin", "workspace", "workspace.member.manage", false}, {"workers_platform_admin", "workspace", "workspace.token.manage", false},
+		{"r2_admin", "workspace", "storage.object.write", true}, {"r2_admin", "workspace", "worker.create", false},
+		{"hyperdrive_admin", "workspace", "hyperdrive.manage", true}, {"hyperdrive_admin", "workspace", "worker.list", false},
+		{"access_admin", "worker", "worker.access.manage", true}, {"domains_admin", "workspace", "worker.hostname.manage", true},
+	}
+	for _, tc := range checks {
+		st.Assignments["test"] = Assignment{ID: "test", SubjectKind: "user", SubjectID: u.ID, ScopeKind: "workspace", ScopeID: "a", Role: tc.role}
+		for _, id := range []string{"a", "b"} {
+			ref := id
+			if tc.kind == "worker" {
+				ref = "svc-" + id
+			}
+			target, err := Resolve(st, tc.kind, ref, "production")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := Authorize(st, Principal{User: u}, tc.action, target)
+			if err != nil || d.Allowed != (id == "a" && tc.allowed) {
+				t.Errorf("%s %s %s: %+v %v", tc.role, id, tc.action, d, err)
+			}
+		}
+	}
+}
+
+func TestOrganizationAccountScopeSeparation(t *testing.T) {
+	for _, tc := range []struct {
+		role                   string
+		iam, resource, account bool
+	}{
+		{"", false, false, false},
+		{OrganizationSuperAdmin, true, false, false},
+		{"all_workspaces_admin", false, false, true},
+		{"org_admin", true, true, true},
+		{"resource_editor", false, true, false},
+		{"member", false, true, false},
+	} {
+		t.Run("role="+tc.role, func(t *testing.T) {
+			st, _, user := fixture()
+			a := st.Assignments["viewer"]
+			delete(st.Assignments, "viewer")
+			if tc.role != "" {
+				a.Role = tc.role
+				st.Assignments[a.ID] = a
+			}
+			for _, id := range []string{"a", "b"} {
+				st.Workspaces["ws-"+id] = domain.Workspace{ID: "ws-" + id, Organization: "org-" + id}
+			}
+			p := ForReadSnapshot(st, Principal{User: user})
+			for _, c := range []struct {
+				action, kind, id string
+				want             bool
+			}{
+				{"workspace.create", "organization", "org-a", true},
+				{"iam.grant", "organization", "org-a", tc.iam},
+				{"storage.object.write", "organization", "org-a", tc.resource},
+				{"workspace.member.manage", "workspace", "ws-a", tc.account},
+				{"workspace.member.manage", "workspace", "ws-b", false},
+			} {
+				target, err := Resolve(st, c.kind, c.id, "production")
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := Authorize(st, p, c.action, target)
+				if err != nil || d.Allowed != c.want {
+					t.Errorf("%s on %s = %v, want %v: %v", c.action, c.id, d.Allowed, c.want, err)
+				}
+			}
+		})
 	}
 }
