@@ -402,7 +402,7 @@ export default function App() {
     setPermissions((current) => (current?.organization_id === permissionOrg.id ? current : null));
     const controller = new AbortController();
     api<OrganizationPermissions>(
-      `/api/v1/orgs/${encodeURIComponent(permissionOrg.short_name || permissionOrg.id)}/permissions`,
+      `/api/v1/orgs/${encodeURIComponent(permissionOrg.short_name || permissionOrg.id)}/permissions${system || managing ? "" : "?view=mine"}`,
       "GET",
       undefined,
       controller.signal,
@@ -425,6 +425,7 @@ export default function App() {
     permissionOrg?.id,
     permissionOrg?.short_name,
     system,
+    managing,
     refresh,
     oauthLogin,
   ]);
@@ -468,9 +469,6 @@ export default function App() {
       setSaving(false);
     }
   }
-  // Creation is allowed for system admins always, and for everyone else only
-  // when the server enables self-service organizations.
-  const canCreateOrg = Boolean(me?.system_admin) || orgSelfService;
   function selectWorkspaceFilter(workspaceID: string) {
     const url = new URL(location.href);
     url.searchParams.delete("account");
@@ -618,14 +616,12 @@ export default function App() {
     : "/api/v1/me/workspaces?view=mine";
   const noOrganization = (
     <NoOrganization
-      canCreate={canCreateOrg && !managing}
+      canCreate={orgSelfService && !managing}
       onCreate={() => setOrgDialog(true)}
       userId={me.user.user_id}
     />
   );
-  const canCreateWorkspace =
-    Boolean(org) && (Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true);
-  const canEnterManagement = Boolean(me.system_admin && org && !system && !managing);
+  const canCreateWorkspace = Boolean(org) && permissions?.actions["workspace.create"] === true;
   const resourceBase = inventoryOrg
     ? `/api/v1/orgs/${encodeURIComponent(inventoryOrg.short_name || inventoryOrg.id)}`
     : base;
@@ -654,7 +650,9 @@ export default function App() {
           <Logo />
         </div>
         <div className="mt-6">
-          <p className="px-2 text-xs font-medium text-muted-foreground">{t("组织管理范围")}</p>
+          <p className="px-2 text-xs font-medium text-muted-foreground">
+            {t(system || managing ? "组织管理范围" : "当前组织")}
+          </p>
           <OrganizationSwitcher
             searchable={system}
             organizations={orgs}
@@ -1014,7 +1012,6 @@ export default function App() {
             <Loading />
           ) : section === "workspaces" && workspaceResource ? (
             <WorkspaceResourcesPage
-              canEnterManagement={canEnterManagement}
               workspaceCatalog={workspaceCatalog}
               key={`${org?.id || ""}:${workspaceResource.id}`}
               noOrganization={noOrganization}
@@ -1029,7 +1026,7 @@ export default function App() {
             />
           ) : section === "workspaces" ? (
             <WorkspacesPage
-              canEnterManagement={canEnterManagement}
+              managing={managing}
               workspaceCatalog={
                 !managing && org
                   ? workspaceCatalog + "&directory_org=" + encodeURIComponent(org.id)
@@ -1054,6 +1051,7 @@ export default function App() {
               section={section as AdminSection}
               orgs={orgs}
               onSelect={selectOrganization}
+              onCreateOrganization={() => setOrgDialog(true)}
               refresh={refresh}
               reload={reload}
               notify={notify}
@@ -1063,7 +1061,7 @@ export default function App() {
               <PageHeader
                 title={t("组织概览")}
                 action={
-                  canCreateOrg && !managing ? (
+                  orgSelfService && !managing ? (
                     <Button onClick={() => setOrgDialog(true)}>
                       <Plus size={16} />
                       {t("创建组织")}
@@ -1109,11 +1107,7 @@ export default function App() {
                     ) : (
                       <Empty
                         title={t("尚未加入组织")}
-                        description={
-                          me.system_admin
-                            ? undefined
-                            : t("把本地用户 ID 提供给管理员，申请加入组织。")
-                        }
+                        description={t("把本地用户 ID 提供给管理员，申请加入组织。")}
                       />
                     )}
                   </CardContent>
@@ -1125,9 +1119,7 @@ export default function App() {
                   <CardContent className="grid gap-3 pt-5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium">{me.user.name}</span>
-                      <Badge variant="outline">
-                        {me.system_admin ? t("系统管理员") : t("平台用户")}
-                      </Badge>
+                      <Badge variant="outline">{managing ? t("系统管理员") : t("平台用户")}</Badge>
                     </div>
                     <div className="mt-1 rounded-lg bg-secondary/70 p-4">
                       <p className="text-xs text-muted-foreground">{t("你的本地用户 ID")}</p>

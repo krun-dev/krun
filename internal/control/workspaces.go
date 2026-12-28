@@ -126,14 +126,14 @@ func (s *Server) workspaceList(st *State, p Principal, r *http.Request) (any, in
 		if err != nil {
 			continue
 		}
-		d, err := authorization.Authorize(st, p, "workspace.member.manage", t)
+		d, err := authorization.Authorize(st, catalog, "workspace.member.manage", t)
 		if err != nil {
 			return nil, 0, err
 		}
-		out = append(out, summary{Workspace: w, OrganizationName: st.Organizations[w.Organization].Name, ManageMembers: d.Allowed && p.Key == nil})
+		out = append(out, summary{Workspace: w, OrganizationName: st.Organizations[w.Organization].Name, ManageMembers: d.Allowed && catalog.Key == nil})
 	}
 	if org := query.Get("directory_org"); org != "" && query.Get("view") == "mine" && (organization == "" || organization == org) {
-		directory, err := s.iam().DirectoryWorkspaces(st, p, org, values)
+		directory, err := s.iam().DirectoryWorkspaces(st, catalog, org, values)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -151,6 +151,9 @@ func (s *Server) workspaceDetail(st *State, p Principal, r *http.Request) (any, 
 }
 
 func (s *Server) workspacePermissions(st *State, p Principal, r *http.Request) (any, int, error) {
+	if r.URL.Query().Get("view") == "mine" {
+		p = authorization.ForPersonalCatalog(st, p)
+	}
 	target, err := s.requireWorkspace(st, p, r, "workspace.read")
 	if err != nil {
 		return nil, 0, err
@@ -195,8 +198,13 @@ func (s *Server) workspaceCreate(st *State, p Principal, r *http.Request) (any, 
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := s.require(st, p, r, "workspace.create", t); err != nil {
+	decision, err := Authorize(st, p, "workspace.create", t)
+	if err != nil {
 		return nil, 0, err
+	}
+	if !decision.Allowed {
+		s.audit(st, p, r, "workspace.create", t.ID, false)
+		return nil, 0, forbidden()
 	}
 	var in struct {
 		Name string `json:"name"`
@@ -208,6 +216,8 @@ func (s *Server) workspaceCreate(st *State, p Principal, r *http.Request) (any, 
 	if err != nil {
 		return nil, 0, err
 	}
+	// Record the new workspace ID as well as its owning organization.
+	s.audit(st, p, r, "workspace.create", value.ID, true)
 	// A platform operator may also be a self-service member. Check both
 	// capabilities without system grants so their new space appears in
 	// the personal catalog, but platform-only creation grants no ownership.

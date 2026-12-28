@@ -162,11 +162,9 @@ func (s Service) UpdateWorkspace(st *domain.State, id string, expected int, name
 	return w, nil
 }
 
-// DirectoryWorkspace is separate from the list of usable accounts. Only a
-// caller with independent read access can follow a management link.
+// Directory entries only disclose names, even to platform administrators.
 type DirectoryWorkspace struct {
-	Name         string `json:"name"`
-	ManagementID string `json:"management_id,omitempty"`
+	Name string `json:"name"`
 }
 
 func (s Service) DirectoryWorkspaces(st *domain.State, p authorization.Principal, org string, visible []domain.Workspace) ([]DirectoryWorkspace, error) {
@@ -182,24 +180,9 @@ func (s Service) DirectoryWorkspaces(st *domain.State, p authorization.Principal
 		if w.Organization != org || known[w.ID] || authorization.AccessBlocked(st, p.User.ID, org, w.ID) {
 			continue
 		}
-		row := DirectoryWorkspace{Name: w.Name}
-		target, err := authorization.Resolve(st, "workspace", w.ID, "global")
-		if err != nil {
-			continue
-		}
-		d, err := authorization.Authorize(st, p, "workspace.read", target)
-		if err != nil {
-			return nil, err
-		}
-		if d.Allowed {
-			row.ManagementID = w.ID
-		}
-		result = append(result, row)
+		result = append(result, DirectoryWorkspace{Name: w.Name})
 	}
 	slices.SortFunc(result, func(a, b DirectoryWorkspace) int {
-		if a.Name == b.Name {
-			return strings.Compare(a.ManagementID, b.ManagementID)
-		}
 		return strings.Compare(a.Name, b.Name)
 	})
 	return result, nil

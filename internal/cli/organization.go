@@ -16,7 +16,7 @@ const organizationHelp = `Usage: krun org COMMAND
   list [--mine]                         List accessible organizations; --mine excludes system administrator grants
   create --name NAME [--short-name ORG]  Create an organization
   get [--org ORG]                       Show organization settings
-  permissions [--org ORG]               Show your effective global organization permissions
+  permissions [--org ORG] [--mine]      Show effective permissions; --mine excludes system administrator grants
   update [--org ORG] [--revision N]
          [--name NAME] [--allowed-source SOURCE ... | --clear-allowed-sources]
   block [--org ORG] --user USER         Block a user from accessing the organization
@@ -49,6 +49,10 @@ func (c *Client) organization(ctx context.Context, args []string) error {
 		return c.manage(ctx, "org", args)
 	case "get", "permissions":
 		f := flags("org "+action, c.Err)
+		var mine bool
+		if action == "permissions" {
+			f.BoolVar(&mine, "mine", false, "Exclude system administrator grants")
+		}
 		org := c.orgFlag(f)
 		if err := parseFlags(f, rest); err != nil {
 			return err
@@ -59,6 +63,9 @@ func (c *Client) organization(ctx context.Context, args []string) error {
 		}
 		if action == "permissions" {
 			path += "/permissions"
+			if mine {
+				path += "?view=mine"
+			}
 		}
 		return c.call(ctx, http.MethodGet, path, nil)
 	case "update":

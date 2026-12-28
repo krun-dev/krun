@@ -7,6 +7,7 @@ import { errorMessage, locale, t } from "@/lib/i18n";
 import {
   creationMicros,
   workspaceBase,
+  workspacePermissionsPath,
   workspaceHref,
   type Workspace,
   type WorkspaceResource,
@@ -23,7 +24,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, Loading, PageHeader, SelectField } from "./common";
-import { EmptyWorkspace, WorkspaceManagementNotice } from "./empty-workspace";
+import { EmptyWorkspace } from "./empty-workspace";
 import { BucketsPage } from "./buckets";
 import HyperdrivePage from "./hyperdrive";
 import { DataTable, ErrorState, useData } from "./management";
@@ -71,7 +72,7 @@ async function listResources(
 ): Promise<WorkspaceListing> {
   const base = workspaceBase(workspace);
   const { actions } = await api<{ actions: Actions }>(
-    base + "/permissions",
+    workspacePermissionsPath(base),
     "GET",
     undefined,
     signal,
@@ -100,7 +101,6 @@ async function listResources(
 }
 
 export default function WorkspaceResourcesPage({
-  canEnterManagement,
   workspaceCatalog,
   noOrganization,
   resource,
@@ -112,7 +112,6 @@ export default function WorkspaceResourcesPage({
   notify,
   refresh,
 }: {
-  canEnterManagement: boolean;
   workspaceCatalog: string;
   noOrganization: ReactNode;
   resource: WorkspaceResource;
@@ -216,14 +215,6 @@ export default function WorkspaceResourcesPage({
     );
   }
 
-  if (!workspaces.length && canEnterManagement) {
-    return (
-      <>
-        <PageHeader title={t(resource.label)} />
-        <WorkspaceManagementNotice organizationReference={organizationReference} />
-      </>
-    );
-  }
   return (
     <ResourceList
       resource={resource}
@@ -567,7 +558,7 @@ function ResourceDetail({
   domainCatalogHref: string;
 }) {
   const base = workspaceBase(workspace);
-  const permissions = useData<{ actions: Actions }>(base + "/permissions", refresh);
+  const permissions = useData<{ actions: Actions }>(workspacePermissionsPath(base), refresh);
   const domainCatalog = useData<Listing>(
     creating && resource.id === "domains" && permissions.data?.actions[resource.action]
       ? base + "/domains"

@@ -595,7 +595,8 @@ Organizations and access
   krun workspace list [--mine [--directory-org ORG_ID]]
     --mine lists accessible workspaces. Directory-only names do not grant access.
   krun workspace create | get | update | members | invitations | invite | accept | remove | block | unblock
-  krun workspace permissions | roles --org ID --workspace ID
+  krun workspace permissions --org ID --workspace ID [--mine]
+  krun workspace roles --org ID --workspace ID
   krun workspace grant --org ID --workspace ID --subject ID [--subject-kind user|group] --role ROLE [--zone-id ZONE_ID]
   krun workspace revoke --org ID --workspace ID --id ASSIGNMENT
   krun workspace-workers list | create | get | delete --org ID --workspace ID

@@ -40,6 +40,14 @@ func TestManagementRoutes(t *testing.T) {
 			method: http.MethodPost, path: "/api/v1/orgs/org-a/workspaces/ws-a/role-assignments",
 			body: `{"subject_kind":"user","subject_id":"usr-a","role_id":"zone_routes_read","conditions":{"zone_id":"z1"}}`,
 		}, {
+			name:   "personal organization permissions",
+			args:   []string{"org", "permissions", "--org", "org-a", "--mine"},
+			method: http.MethodGet, path: "/api/v1/orgs/org-a/permissions?view=mine",
+		}, {
+			name:   "personal workspace permissions",
+			args:   []string{"workspace", "permissions", "--org", "org-a", "--workspace", "ws-a", "--mine"},
+			method: http.MethodGet, path: "/api/v1/orgs/org-a/workspaces/ws-a/permissions?view=mine",
+		}, {
 			name:   "workspace permissions",
 			args:   []string{"workspace", "permissions", "--org", "org-a", "--workspace", "ws-a"},
 			method: http.MethodGet, path: "/api/v1/orgs/org-a/workspaces/ws-a/permissions",

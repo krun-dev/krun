@@ -13,23 +13,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OrganizationName, organizationTitle } from "./organization-name";
-import { WorkspaceManagementNotice } from "./empty-workspace";
 import { Field, Loading, PageHeader, SelectField } from "@/components/common";
 import { Confirm, useData, usePermissionCatalog } from "./management";
 import { api, type List, type Assignment, type Organization } from "@/lib/api";
 import { errorMessage, roleLabel, t } from "@/lib/i18n";
 import {
   workspaceBase,
+  workspacePermissionsPath,
   workspaceHref,
   workspaceResources,
   type Workspace,
 } from "@/lib/workspace-resources";
 
-type DirectoryEntry = { name: string; management_id?: string };
+type DirectoryEntry = { name: string };
 type WorkspaceCatalog = List<Workspace> & { directory?: DirectoryEntry[] };
 
 export default function WorkspacesPage({
-  canEnterManagement,
+  managing,
   workspaceCatalog,
   noOrganization,
   organization,
@@ -38,7 +38,7 @@ export default function WorkspacesPage({
   account,
   canCreate,
 }: {
-  canEnterManagement: boolean;
+  managing: boolean;
   workspaceCatalog: string;
   noOrganization: ReactNode;
   organization?: Organization;
@@ -82,11 +82,10 @@ export default function WorkspacesPage({
       ? `/api/v1/orgs/${encodeURIComponent(organizationID)}/workspaces`
       : "";
   const root = workspace ? workspaceBase(workspace) : "";
-  const openWorkspace = (id: string, manage = false) => {
+  const openWorkspace = (id: string) => {
     location.assign(
       workspaceHref(organizationReference, undefined, {
         account: id,
-        ...(manage ? { view: "manage" } : {}),
       }),
     );
   };
@@ -183,9 +182,6 @@ export default function WorkspacesPage({
           workspace={workspace}
           organizationReference={organizationReference}
         />
-      )}
-      {catalogLoaded && !workspace && !error && !invitation && canEnterManagement && (
-        <WorkspaceManagementNotice organizationReference={organizationReference} />
       )}
       {error && (
         <p
@@ -293,26 +289,9 @@ export default function WorkspacesPage({
                     className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
                   >
                     <span className="min-w-0 break-words font-medium">{entry.name}</span>
-                    {entry.management_id && canEnterManagement ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        asChild
-                      >
-                        <a
-                          href={workspaceHref(organizationReference, undefined, {
-                            view: "manage",
-                            account: entry.management_id,
-                          })}
-                        >
-                          {t("在平台管理中打开")}
-                        </a>
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        {t("仅名称可见，请联系工作空间管理员邀请你加入。")}
-                      </span>
-                    )}
+                    <span className="text-xs text-muted-foreground">
+                      {t("仅名称可见，请联系工作空间管理员邀请你加入。")}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -360,7 +339,7 @@ export default function WorkspacesPage({
                 setSaving(true);
                 try {
                   const created = await api<Workspace>(creationPath, "POST", { name: name.trim() });
-                  openWorkspace(created.workspace_id, canEnterManagement);
+                  openWorkspace(created.workspace_id);
                 } catch (cause) {
                   setCreateError(errorMessage(cause));
                   setSaving(false);
@@ -375,7 +354,7 @@ export default function WorkspacesPage({
                   required
                 />
               </Field>
-              {!canEnterManagement && (
+              {!managing && (
                 <p className="text-sm text-muted-foreground">
                   {t("创建后你可以管理这个工作空间，并为同事分配产品权限。")}
                 </p>
@@ -397,9 +376,7 @@ export default function WorkspacesPage({
                 >
                   {t("取消")}
                 </Button>
-                <Button disabled={saving || !name.trim()}>
-                  {canEnterManagement ? t("创建工作空间并在平台管理中打开") : t("创建工作空间")}
-                </Button>
+                <Button disabled={saving || !name.trim()}>{t("创建工作空间")}</Button>
               </div>
             </form>
           </DialogContent>
@@ -573,7 +550,7 @@ function WorkspaceProducts({
   organizationReference: string;
 }) {
   const permissions = useData<{ actions: Record<string, boolean>; route_zones?: RouteZone[] }>(
-    workspaceBase(workspace) + "/permissions",
+    workspacePermissionsPath(workspaceBase(workspace)),
     0,
   );
   const zones = permissions.data?.route_zones ?? [];

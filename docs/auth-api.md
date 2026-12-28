@@ -167,7 +167,7 @@ GET /api/v1/orgs/org-a/users/search?q=lin
 | GET /orgs | S K | 默认列出当前凭据可读的组织。加 `?view=mine` 时忽略系统管理员角色，只列出仍可读的组织，对应 `krun org list --mine` |
 | POST /orgs | S | 开启 organization_self_service 时所有已登录用户可创建组织，否则仅系统管理员；创建者获得该组织的组织管理员 |
 | GET /orgs/:org | S K | organization.read |
-| GET /orgs/:org/permissions | S K | 当前主体在该组织 global 环境下的实际权限，返回 organization_id/actions/revision；要求 organization.read，无权或不存在统一 404 |
+| GET /orgs/:org/permissions | S K | 加 `?view=mine` 排除平台授权，对应 `krun org permissions --org ORG --mine`。当前主体在该组织 global 环境下的实际权限，返回 organization_id/actions/revision；要求 organization.read，无权或不存在统一 404 |
 | PATCH /orgs/:org | S | organization.update；name、allowed_sources |
 | GET /system/reports/{report} | S | system.inventory.read。overview、info、providers、search、people、spaces、transfers、domains、hyperdrive、activity、instances、cleanup、risks、usage。info 和 providers 另需 system.config.read。 |
 | PUT /system/limits/{organization} | S | system.configure。提交 workers、buckets、active_builds、artifact_bytes、revision，0 表示不限制，首次写入 revision 为 0。 |
@@ -194,7 +194,7 @@ GET /api/v1/orgs/org-a/users/search?q=lin
 | GET /orgs/:org/api-keys、/system/api-keys | S K | 逐 Key apiKey.read 后过滤 |
 | GET/PATCH/DELETE /api-keys/:key | GET/DELETE S K，PATCH S | 读取、策略更新、撤销；更新验证选择器、动作兼容性与 Owner 状态，运行时取权限交集 |
 | GET /orgs/:org/workers | S K | 无工作空间的 Worker 不可见。直接 POST 创建返回 403 WORKSPACE_REQUIRED |
-| GET /orgs/:org/workspaces/:workspace/permissions | S K | workspace.read，返回工作空间产品操作及其允许状态 |
+| GET /orgs/:org/workspaces/:workspace/permissions | S K | workspace.read，返回工作空间产品操作及其允许状态。普通视图使用 `?view=mine`，对应 `krun workspace permissions --org ORG --workspace WS --mine` |
 | GET/POST /orgs/:org/workspaces/:workspace/role-assignments | S | workspace.member.manage，列出本空间授权或增加产品角色 |
 | DELETE /orgs/:org/workspaces/:workspace/role-assignments/:assignment | S | workspace.member.manage，撤销本空间产品角色。管理角色需经组织级接口操作 |
 | GET/POST /orgs/:org/workspaces/:workspace/workers | S K | 列出或创建该工作空间的 Worker |

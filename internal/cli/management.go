@@ -167,8 +167,8 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	if command == "workspace" && operation == "list" {
 		f.StringVar(&directoryOrg, "directory-org", "", "Include additional workspace names for this directory organization ID with --mine")
 	}
-	if operation == "list" && (command == "org" || command == "workspace") {
-		f.BoolVar(&mine, "mine", false, "List access independent of the system administrator role")
+	if (operation == "list" && (command == "org" || command == "workspace")) || (command == "workspace" && operation == "permissions") {
+		f.BoolVar(&mine, "mine", false, "Show access independent of the system administrator role")
 	}
 	org := c.orgFlag(f)
 	workspace := f.String("workspace", "", "Workspace ID")

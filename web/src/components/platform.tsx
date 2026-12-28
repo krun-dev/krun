@@ -188,6 +188,9 @@ function Report(props: PlatformProps & { title: string }) {
         description={hint ? t(hint) : undefined}
         action={
           <div className="flex flex-wrap gap-2">
+            {section === "orgs" && (
+              <Button onClick={props.onCreateOrganization}>{t("创建组织")}</Button>
+            )}
             {statuses[section] && (
               <select
                 className="rounded-md border bg-background px-3 text-sm"

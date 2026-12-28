@@ -12,10 +12,10 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 
 | 方法与路径 | 输入与结果 |
 | --- | --- |
-| POST /api/v1/orgs/{org}/workspaces | Session。需要 workspace.create。输入 name，成功返回 201 和 workspace_id。按成员自建权限创建时，若无全空间授权则在同一事务中取得 workspace_admin。兼任系统管理员的成员也能在普通视图看到自建空间。仅凭系统权限代建不新增个人授权 |
-| GET /api/v1/me/workspaces | 默认返回当前凭据可读的工作空间。加 `?view=mine` 时忽略系统管理员角色，对应 `krun workspace list --mine`。可用 `organization_id` 限定组织 ID，仍需满足访问权限。登录会话在 `view=mine` 时可附加 `directory_org=ORG_ID` 查询当前同步部门的其他工作空间名称，单独返回在 `directory` 中。仅原本具备读取权限的管理员获得 `management_id`。不向 API Key 提供名称目录 |
+| POST /api/v1/orgs/{org}/workspaces | Session。需要 workspace.create。输入 name，成功返回 201 和 workspace_id。按成员自建权限创建时，若无全空间授权则在同一事务中取得 workspace_admin。兼任系统管理员的成员也能在普通视图看到自建空间。仅凭系统权限代建不新增个人授权。创建成功的 `workspace.create` 审计记录包含操作者、所属组织和新空间 ID |
+| GET /api/v1/me/workspaces | 默认返回当前凭据可读的工作空间。加 `?view=mine` 时忽略系统管理员角色，对应 `krun workspace list --mine`。可用 `organization_id` 限定组织 ID，仍需满足访问权限。登录会话在 `view=mine` 时可附加 `directory_org=ORG_ID` 查询当前同步部门的其他工作空间名称，单独返回在 `directory` 中。目录只返回名称，平台管理员也不例外。`manage_members` 同样按当前视图计算。不向 API Key 提供名称目录 |
 | GET /api/v1/orgs/{org}/workspaces/{workspace} | 返回有权读取的 Workspace |
-| GET /api/v1/orgs/{org}/workspaces/{workspace}/permissions | 需要 workspace.read。返回 workspace_id 和当前凭据的产品动作布尔表 actions，以及有权读取的 route_zones（id、name、can_edit）。控制台据此显示产品入口和路由区域 |
+| GET /api/v1/orgs/{org}/workspaces/{workspace}/permissions | 需要 workspace.read。返回 workspace_id 和当前凭据的产品动作布尔表 actions，以及有权读取的 route_zones（id、name、can_edit）。控制台据此显示产品入口和路由区域。加 `?view=mine` 排除系统授权，对应 `krun workspace permissions --org ORG --workspace WS --mine` |
 | GET /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments | 管理员 Session。返回当前空间的显式授权，按主体类型、主体 ID、角色和授权 ID 排序。workspace_admin 标记 revoke_blocked，需在组织级撤销 |
 | POST /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments | 管理员 Session。写入用户或用户组的产品角色，201 返回 assignment_id 等字段 |
 | DELETE /api/v1/orgs/{org}/workspaces/{workspace}/role-assignments/{assignment} | 管理员 Session。成功返回 204。其他空间的授权 ID 返回 404，撤销 workspace_admin 返回 403 |

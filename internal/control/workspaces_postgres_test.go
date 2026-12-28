@@ -161,6 +161,42 @@ func TestPersonalCatalogSeparatesSystemAndMemberAccess(t *testing.T) {
 
 	const orgs = "/api/v1/orgs"
 	const spaces = "/api/v1/me/workspaces"
+	const guest = "/api/v1/orgs/org-b/workspaces/ws-guest/permissions"
+	for _, tc := range []struct {
+		query  string
+		manage bool
+	}{
+		{"?view=mine", false}, {"", true},
+	} {
+		var list struct {
+			Items []struct {
+				ID     string `json:"workspace_id"`
+				Manage bool   `json:"manage_members"`
+			} `json:"items"`
+		}
+		mustWorkspaceRequest(t, s, "GET", spaces+tc.query, "krun_cli_admin", "", 200, &list)
+		found := false
+		for _, w := range list.Items {
+			if w.ID == "ws-guest" {
+				found = true
+				if w.Manage != tc.manage {
+					t.Fatalf("%s: guest manage = %v", tc.query, w.Manage)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing guest workspace")
+		}
+		var result struct {
+			Actions map[string]bool `json:"actions"`
+		}
+		mustWorkspaceRequest(t, s, "GET", guest+tc.query, "krun_cli_admin", "", 200, &result)
+		if !result.Actions["worker.list"] || result.Actions["worker.create"] != tc.manage {
+			t.Fatalf("unexpected guest permissions %s: %v", tc.query, result.Actions)
+		}
+	}
+	mustWorkspaceRequest(t, s, "GET", orgs+"/org-b/permissions?view=mine", "krun_cli_admin", "", 404, nil)
+	mustWorkspaceRequest(t, s, "GET", orgs+"/org-b/permissions", "krun_cli_admin", "", 200, nil)
 	for _, tc := range []struct {
 		path string
 		user string
@@ -263,7 +299,7 @@ func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
 	for _, tc := range []struct{ user, query, want string }{
 		{"viewer", "", "null"},
 		{"viewer", "&directory_org=org-b", `[{"name":"portal"}]`},
-		{"admin", "&directory_org=org-b", `[{"management_id":"` + workerTestWS + `","name":"portal"}]`},
+		{"admin", "&directory_org=org-b", `[{"name":"portal"}]`},
 		{"viewer", "&directory_org=outside", "[]"},
 		{"admin", "&directory_org=outside", "[]"},
 		{"viewer", "&directory_org=expired", "[]"},
@@ -305,6 +341,10 @@ func TestCreatorPersonalAccessIgnoresPlatformPrivileges(t *testing.T) {
 		var w domain.Workspace
 		base := "/api/v1/orgs/" + org + "/workspaces"
 		mustWorkspaceRequest(t, s, "POST", base, token, `{"name":"Created"}`, 201, &w)
+		page := getAuditPage(t, s, "/api/v1/orgs/"+org+"/audit?action=workspace.create", token)
+		if len(page.Items) != 1 || page.Items[0].Actor != "admin" || page.Items[0].Resource != w.ID || !page.Items[0].Allowed {
+			t.Fatalf("missing workspace creator audit for %s: %+v", w.ID, page.Items)
+		}
 		var list struct{ Items []domain.Workspace }
 		mustWorkspaceRequest(t, s, "GET", "/api/v1/me/workspaces?view=mine&organization_id="+org, token, "", 200, &list)
 		if org == "org-a" && (len(list.Items) != 1 || list.Items[0].ID != w.ID) || org == "org-b" && len(list.Items) != 0 {

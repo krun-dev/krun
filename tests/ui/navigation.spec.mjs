@@ -403,7 +403,7 @@ test("management pages show names and keep IDs available for CLI and forms", asy
     orgs: [{ ...organization("org-a"), name: "平台工程", short_name: "platform" }],
     actions: { "org-a": admin },
   });
-  await page.route("**/api/v1/orgs/platform/permissions", (route) =>
+  await page.route("**/api/v1/orgs/platform/permissions?view=mine", (route) =>
     route.fulfill({ json: { organization_id: "org-a", actions: admin, revision: 1 } }),
   );
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -785,7 +785,7 @@ test("focus revalidation preserves unsaved forms when permissions are unchanged"
   await chooseCreationWorkspace(page, "创建 Worker");
   const input = page.getByRole("dialog").getByRole("textbox", { name: /Worker 名称/ });
   await input.fill("unsaved-worker");
-  const refreshed = page.waitForResponse((response) => response.url().endsWith("/permissions"));
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/permissions"));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await refreshed;
   await expect(input).toHaveValue("unsaved-worker");
@@ -1953,58 +1953,44 @@ test("department members see names without resource links or permission requests
   await expect(directory).toHaveCount(0);
 });
 
-test("a platform admin in the department can open an existing workspace from its name listing", async ({ page }) => {
-  const team = creationWorkspace();
-  await fixture(page, {
-    systemAdmin: true, workspaces: [team], personalWorkspaces: [],
-    directory: { "org-a": [{ name: team.name, management_id: team.workspace_id }] },
-  });
-  await page.goto(origin + "/?page=workspaces&workspace=org-a");
-  await expect(page.getByText(team.name)).toBeVisible();
-  await page.getByRole("link", { name: "在平台管理中打开", exact: true }).click();
-  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
-  await expect(page).toHaveURL(/view=manage/);
-});
-
-test("admins can find existing workspaces outside their personal catalog without changing membership", async ({ page }) => {
+test("platform admin sees department names without management shortcuts or implicit access", async ({ page }) => {
   const org = { ...organization("org-a"), name: "数据平台", short_name: "analytics" };
   const team = { ...creationWorkspace(), name: "数据分析", organization_name: org.name };
   await fixture(page, {
-    systemAdmin: true,
-    orgs: [org],
-    workspaces: [team],
-    personalWorkspaces: [],
-  });
-  const catalogs = [];
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (url.pathname === "/api/v1/me/workspaces") catalogs.push(Object.fromEntries(url.searchParams));
+    systemAdmin: true, selfService: false, orgs: [org], workspaces: [team], personalWorkspaces: [],
+    // Old servers returned a management ID. It must not become an admin link.
+    directory: { "org-a": [{ name: team.name, management_id: team.workspace_id }] },
   });
   const list = origin + "/?page=workspaces&workspace=org-a";
-  const manage = page.getByRole("link", { name: "管理本组织的工作空间" });
-  await page.goto(list + "&return_inventory=workers&return_workspace=org-a");
-  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
-  await expect(page.getByText(team.name)).toHaveCount(0);
-  await expect(manage).toBeVisible();
-  await markPlatform(page, "platform-workspace-scope", [page.getByText("暂无可访问的工作空间"), manage]);
-  expect(catalogs.length).toBeGreaterThan(0);
-  expect(catalogs.every((query) => query.view === "mine")).toBe(true);
-  await manage.click();
-  await expect(page.getByText(team.name)).toBeVisible();
-  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
-    page: "workspaces", workspace: "analytics", view: "manage",
+  const permissions = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/permissions")) permissions.push(url.searchParams.get("view"));
   });
-  expect(catalogs.at(-1)).toEqual({ organization_id: org.id });
-  await expect(manage).toHaveCount(0);
-  await page.getByRole("link", { name: "返回我的组织" }).click();
-  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
-  await expect(page.getByText(team.name)).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 600 });
-  await page.goto(list + "&workspace_resource=workers");
-  await expect(manage).toBeVisible();
-  await expect(page.getByText("创建资源前，请先创建工作空间。")).toHaveCount(0);
-  await manage.click();
+  await page.goto(list);
+  const directory = page.getByRole("region", {name: "部门工作空间"});
+  await expect(directory.getByText(team.name)).toBeVisible();
+  await expect(directory.getByText(/仅名称可见/)).toBeVisible();
+  await expect(directory.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("main").getByText(/平台管理/)).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"创建工作空间"})).toHaveCount(0);
+  const toggle = page.getByRole("button",{name:"平台管理",exact:true});
+  await markPlatform(page, "platform-workspace-scope", [directory.getByText(team.name), toggle]);
+  expect(permissions).toContain("mine");
+  await toggle.click();
+  await page.locator("aside").getByRole("button",{name:"组织目录"}).click();
+  await expect(page.getByRole("button",{name:"创建组织",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"切换组织: 数据平台"}).click();
+  await page.getByRole("menuitemradio").click();
+  await expect(page).toHaveURL(/view=manage/);
   await expect(page.getByText(team.name)).toBeVisible();
+  expect(permissions.at(-1)).toBe(null);
+  await page.getByRole("link", { name: "返回我的组织" }).click();
+  await expect(directory.getByText(/仅名称可见/)).toBeVisible();
+  await page.setViewportSize({width:390,height:600});
+  await page.goto(list + "&workspace_resource=workers");
+  await expect(page.getByText("请联系组织管理员创建工作空间并授予访问权限。")).toBeVisible();
+  await expect(page.getByRole("main").getByText(/平台管理/)).toHaveCount(0);
 });
 
 for (const systemAdmin of [true, false]) {
@@ -2020,7 +2006,7 @@ for (const systemAdmin of [true, false]) {
       expect(route.request().method()).toBe("POST");
       expect(route.request().postDataJSON()).toEqual({ name: team.name });
       state.workspaces.push(team);
-      if (!systemAdmin) state.personalWorkspaces.push(team);
+      state.personalWorkspaces.push(team);
       await route.fulfill({ status: 201, json: team });
     });
     await page.goto(origin + "/?page=workspaces&workspace=org-a");
@@ -2029,7 +2015,7 @@ for (const systemAdmin of [true, false]) {
     await dialog.getByRole("textbox", { name: "工作空间名称" }).fill(team.name);
     await dialog.getByRole("button", { name: /^创建工作空间/ }).click();
     await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
-    expect(new URL(page.url()).searchParams.get("view")).toBe(systemAdmin ? "manage" : null);
+    expect(new URL(page.url()).searchParams.get("view")).toBeNull();
     await page.getByRole("link", { name: "返回工作空间列表" }).click();
     await expect(page.getByText(team.name)).toBeVisible();
   });
@@ -2221,7 +2207,7 @@ test("workspace route permissions are limited to the selected zone", async ({ pa
   const workspace_roles = { workers_read: ["worker.read"], zone_routes_read: ["worker.hostname.read"], zone_routes_edit: ["worker.hostname.manage"] };
   const { state } = await fixture(page, { ...createFixture, orgs: [{...organization("org-a"), name:"数据平台"}], workspaces:[workspace],
     permissionCatalog: {actions:{}, environments:["global"], workspace_roles} });
-  await page.route("**/workspaces/ws-a/permissions",route=>route.fulfill({json:{actions:workspace.manage_members?{...admin,"worker.hostname.read":true}:{},route_zones:[zone]}}));
+  await page.route("**/workspaces/ws-a/permissions?view=mine",route=>route.fulfill({json:{actions:workspace.manage_members?{...admin,"worker.hostname.read":true}:{},route_zones:[zone]}}));
   await page.route("**/zones/*/workers/routes",route=>route.fulfill({json:{success:true,result:[{id:"r1",pattern:"shop.apps.example.com/api/*",script:"orders"}]}}));
   const grants=[];
   await page.route("**/workspaces/ws-a/role-assignments", async route=>{

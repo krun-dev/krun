@@ -6,6 +6,7 @@ export type PlatformProps = {
   section: AdminSection;
   orgs: Organization[];
   onSelect: (org: string) => void;
+  onCreateOrganization: () => void;
   refresh: number;
   reload: () => void;
   notify: (message: string) => void;

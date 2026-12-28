@@ -77,6 +77,13 @@ export function workspaceBase(workspace: Workspace) {
   return `/api/v1/orgs/${encodeURIComponent(workspace.organization_id)}/workspaces/${encodeURIComponent(workspace.workspace_id)}`;
 }
 
+export function workspacePermissionsPath(base: string) {
+  const view = new URLSearchParams(location.search).get("view");
+  return (
+    base + (view === "manage" || view === "system" ? "/permissions" : "/permissions?view=mine")
+  );
+}
+
 export function readWorkspaceFilter(params: URLSearchParams) {
   const filter = params.get("workspace_filter");
   if (filter !== null) return filter;

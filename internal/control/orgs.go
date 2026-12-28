@@ -53,6 +53,9 @@ func (s *Server) orgDetail(st *State, p Principal, r *http.Request) (any, int, e
 // orgPermissions projects the caller's effective organization permissions for
 // navigation. Each operation still authorizes against fresh state on the server.
 func (s *Server) orgPermissions(st *State, p Principal, r *http.Request) (any, int, error) {
+	if r.URL.Query().Get("view") == "mine" {
+		p = authorization.ForPersonalCatalog(st, p)
+	}
 	target, err := s.orgTarget(st, r)
 	if err != nil {
 		return nil, 0, err
