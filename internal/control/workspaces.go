@@ -127,6 +127,13 @@ func (s *Server) workspaceList(st *State, p Principal, r *http.Request) (any, in
 		}
 		out = append(out, summary{Workspace: w, OrganizationName: st.Organizations[w.Organization].Name, ManageMembers: d.Allowed && p.Key == nil})
 	}
+	if org := query.Get("directory_org"); org != "" && query.Get("view") == "mine" && (organization == "" || organization == org) {
+		directory, err := s.iam().DirectoryWorkspaces(st, p, org, values)
+		if err != nil {
+			return nil, 0, err
+		}
+		return map[string]any{"items": out, "directory": directory}, http.StatusOK, nil
+	}
 	return items(out)
 }
 

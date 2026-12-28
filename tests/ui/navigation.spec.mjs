@@ -99,7 +99,10 @@ async function fixture(page, options = {}) {
     } else if (path === "/api/v1/me/workspaces") {
       const org = searchParams.get("organization_id");
       const items = personal ? state.personalWorkspaces ?? state.workspaces : state.workspaces;
-      data = { items: (items || []).filter((item) => !org || item.organization_id === org) };
+      data = {
+        items: (items || []).filter((item) => !org || item.organization_id === org),
+        directory: personal ? state.directory?.[searchParams.get("directory_org")] : undefined,
+      };
     } else if (/^\/api\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/permissions$/.test(path)) {
       const workspace_id = path.split("/").at(-2);
       data = { workspace_id, actions: state.workspaceActions?.[workspace_id] || { "worker.list": true, "model.list": true } };
@@ -1901,6 +1904,39 @@ test("personal and managed catalogs stay separate when searching and switching o
   await expect(trigger).toBeVisible();
   await expect(page.getByText(project.name)).toBeVisible();
   await expect(page.getByText(external.name)).toHaveCount(0);
+});
+
+test("department members see names without resource links or permission requests", async ({ page }) => {
+  const { requests } = await fixture(page, {
+    orgs: [{ ...organization("org-a"), name: "数据平台" }, organization("org-b")],
+    directory: { "org-a": [{ name: "业务报表" }] },
+  });
+  await page.goto(origin + "/?page=workspaces&workspace=org-a");
+  const directory = page.getByRole("region", { name: "部门工作空间" });
+  await expect(directory.getByText("业务报表")).toBeVisible();
+  await expect(directory.getByText(/仅名称可见/)).toBeVisible();
+  await expect(directory.locator("a,button")).toHaveCount(0);
+  await expect(page.getByText("暂无可访问的工作空间")).toHaveCount(0);
+  await markPlatform(page, "department-workspaces", [directory.getByText("业务报表"), directory.getByText(/仅名称可见/)]);
+  await page.locator("aside").getByRole("link", { name: "Workers", exact: true }).click();
+  await expect(page.getByText("请联系组织管理员创建工作空间并授予访问权限。")).toBeVisible();
+  expect(requests.some((path) => path.includes("/workspaces/"))).toBe(false);
+  await page.goto(origin + "/?page=workspaces&workspace=org-b");
+  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
+  await expect(directory).toHaveCount(0);
+});
+
+test("a platform admin in the department can open an existing workspace from its name listing", async ({ page }) => {
+  const team = creationWorkspace();
+  await fixture(page, {
+    systemAdmin: true, workspaces: [team], personalWorkspaces: [],
+    directory: { "org-a": [{ name: team.name, management_id: team.workspace_id }] },
+  });
+  await page.goto(origin + "/?page=workspaces&workspace=org-a");
+  await expect(page.getByText(team.name)).toBeVisible();
+  await page.getByRole("link", { name: "在平台管理中打开", exact: true }).click();
+  await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+  await expect(page).toHaveURL(/view=manage/);
 });
 
 test("admins can find existing workspaces outside their personal catalog without changing membership", async ({ page }) => {

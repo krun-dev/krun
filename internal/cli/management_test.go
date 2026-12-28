@@ -37,6 +37,12 @@ func TestManagementRoutes(t *testing.T) {
 			path:   "/api/v1/me/workspaces?view=mine",
 		},
 		{
+			name:   "directory workspace names",
+			args:   []string{"workspace", "list", "--mine", "--directory-org", "org-a"},
+			method: http.MethodGet,
+			path:   "/api/v1/me/workspaces?view=mine&directory_org=org-a",
+		},
+		{
 			name:   "organization create",
 			args:   []string{"org", "create", "--name", "Team", "--short-name", "team"},
 			method: http.MethodPost,

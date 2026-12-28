@@ -13,7 +13,7 @@ Organization 管理下属 Workspace。Organization 和 Workspace 使用稳定 ID
 | 方法与路径 | 输入与结果 |
 | --- | --- |
 | POST /api/v1/orgs/{org}/workspaces | Session。输入 name，返回 workspace_id |
-| GET /api/v1/me/workspaces | 默认返回当前凭据可读的工作空间。加 `?view=mine` 时忽略系统管理员角色，对应 `krun workspace list --mine`。可用 `organization_id` 限定组织 ID，仍需满足访问权限 |
+| GET /api/v1/me/workspaces | 默认返回当前凭据可读的工作空间。加 `?view=mine` 时忽略系统管理员角色，对应 `krun workspace list --mine`。可用 `organization_id` 限定组织 ID，仍需满足访问权限。登录会话在 `view=mine` 时可附加 `directory_org=ORG_ID` 查询当前同步部门的其他工作空间名称，单独返回在 `directory` 中。仅原本具备读取权限的管理员获得 `management_id`。不向 API Key 提供名称目录 |
 | GET /api/v1/orgs/{org}/workspaces/{workspace} | 返回有权读取的 Workspace |
 | PATCH /api/v1/orgs/{org}/workspaces/{workspace} | 输入 expected_revision、name 或 admission 更新名称或准入策略 |
 | POST /api/v1/orgs/{org}/workspaces/{workspace}/invitations | 管理员 Session。输入 user_id、role，返回邀请 ID，七天内有效 |

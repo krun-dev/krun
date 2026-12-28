@@ -24,6 +24,19 @@ func activeDirectoryGrant(st *domain.State, grant domain.DirectoryGrant, user do
 	return grant.UserID == user.ID && time.Now().UTC().Before(grant.Expires)
 }
 
+// DirectoryMember grants name discovery only. It never supplies a workspace role.
+func DirectoryMember(st *domain.State, user domain.User, org string) bool {
+	if !SourceAllowed(st, user, org) || AccessBlocked(st, user.ID, org, "") {
+		return false
+	}
+	for _, g := range st.DirectoryGrants {
+		if g.Kind == "organization" && g.TargetID == org && g.Role == "member" && activeDirectoryGrant(st, g, user) {
+			return true
+		}
+	}
+	return false
+}
+
 func WorkspaceAdmission(st *domain.State, org, workspace string) domain.Admission {
 	a := st.Organizations[org].Admission
 	b := st.Workspaces[workspace].Admission

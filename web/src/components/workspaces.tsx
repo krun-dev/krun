@@ -10,6 +10,9 @@ import { api, type List, type Organization } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
 import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-resources";
 
+type DirectoryEntry = { name: string; management_id?: string };
+type WorkspaceCatalog = List<Workspace> & { directory?: DirectoryEntry[] };
+
 export default function WorkspacesPage({
   canEnterManagement,
   workspaceCatalog,
@@ -30,7 +33,8 @@ export default function WorkspacesPage({
   canCreate: boolean;
 }) {
   useTranslation();
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [catalog, setCatalog] = useState<WorkspaceCatalog>({ items: [] });
+  const { items: workspaces, directory = [] } = catalog;
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [name, setName] = useState("");
   const [recipient, setRecipient] = useState("");
@@ -65,9 +69,9 @@ export default function WorkspacesPage({
 
   useEffect(() => {
     const controller = new AbortController();
-    void api<List<Workspace>>(workspaceCatalog, "GET", undefined, controller.signal)
+    void api<WorkspaceCatalog>(workspaceCatalog, "GET", undefined, controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted) setWorkspaces(result.items);
+        if (!controller.signal.aborted) setCatalog(result);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setError(errorMessage(cause));
@@ -174,11 +178,51 @@ export default function WorkspacesPage({
           }
         >
           <div className="min-w-0 space-y-5">
-            <WorkspaceList
-              entries={currentOrganization}
-              organization={organization}
-              onSelect={openWorkspace}
-            />
+            {(currentOrganization.length > 0 || !directory.length) && (
+              <WorkspaceList
+                entries={currentOrganization}
+                organization={organization}
+                onSelect={openWorkspace}
+              />
+            )}
+            {!!directory.length && (
+              <section
+                className="space-y-2"
+                aria-label={t("部门工作空间")}
+              >
+                <h2 className="text-sm font-medium">{t("部门工作空间")}</h2>
+                <ul className="divide-y rounded-md border bg-card">
+                  {directory.map((entry, index) => (
+                    <li
+                      key={index}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
+                    >
+                      <span className="min-w-0 break-words font-medium">{entry.name}</span>
+                      {entry.management_id && canEnterManagement ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          asChild
+                        >
+                          <a
+                            href={workspaceHref(organizationReference, undefined, {
+                              view: "manage",
+                              account: entry.management_id,
+                            })}
+                          >
+                            {t("在平台管理中打开")}
+                          </a>
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          {t("仅名称可见，请联系工作空间管理员邀请你加入。")}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {!!otherWorkspaces.length && (
               <section
                 aria-label={t("其他可访问的工作空间")}

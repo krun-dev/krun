@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
@@ -175,4 +176,27 @@ func TestOrganizationNameRejectsInvalidText(t *testing.T) {
 	for _, name := range []string{"", " \t\n", "team\x00name", "\xff"} {
 		wantCode(t, iam.ValidateOrganizationName(name), "INVALID_REQUEST")
 	}
+}
+
+func TestDirectoryWorkspaceNamesRequireAnAllowedMemberSession(t *testing.T) {
+	svc, st, user := fixture()
+	st.Workspaces["w"] = domain.Workspace{ID: "w", Name: "Reports", Organization: "a"}
+	st.DirectoryGrants["grant"] = domain.DirectoryGrant{Kind: "organization", TargetID: "a", UserID: user.ID, Role: "member", Expires: time.Now().Add(time.Hour)}
+	p := authorization.Principal{Kind: "session", User: user}
+	check := func(want int) {
+		t.Helper()
+		rows, err := svc.DirectoryWorkspaces(st, p, "a", nil)
+		if err != nil || len(rows) != want {
+			t.Fatalf("got %v (%v), want %d entries", rows, err, want)
+		}
+	}
+	check(1)
+	p.Key = &domain.APIKey{}
+	check(0)
+	p.Key = nil
+	st.Organizations["a"] = domain.Organization{ID: "a", Sources: []string{"other"}}
+	check(0)
+	st.Organizations["a"] = domain.Organization{ID: "a"}
+	st.AccessBlocks[domain.DirectoryKey("organization", "a", user.ID)] = domain.AccessBlock{Kind: "organization", TargetID: "a", UserID: user.ID}
+	check(0)
 }

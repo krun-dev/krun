@@ -1027,7 +1027,11 @@ export default function App() {
           ) : section === "workspaces" ? (
             <WorkspacesPage
               canEnterManagement={canEnterManagement}
-              workspaceCatalog={workspaceCatalog}
+              workspaceCatalog={
+                !managing && org
+                  ? workspaceCatalog + "&directory_org=" + encodeURIComponent(org.id)
+                  : workspaceCatalog
+              }
               key={org?.id || ""}
               noOrganization={noOrganization}
               organization={org}

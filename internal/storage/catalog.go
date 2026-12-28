@@ -8,7 +8,7 @@ import (
 )
 
 // Compile the fixed projections and discovery queries once. Only pgx binds
-// request values ($1 user, $2 key) and executes them in the state batch.
+// request values ($1 user, $2 key, $3 requested directory organization) and executes them in the state batch.
 var catalogSQL = buildCatalogQueries()
 
 type catalogQueries struct {
@@ -55,6 +55,7 @@ func buildCatalogQueries() catalogQueries {
 		WhereOr("workspace_id IN (?)", directory("workspace")).
 		WhereOr("workspace_id IN (?)", memberships).
 		WhereOr("org_id IN (?)", managed).
+		WhereOr("org_id = $3 AND org_id IN (?)", directory("organization")).
 		WhereOr("EXISTS (?)", systemAdmin)
 	queries.userWorkspaces = workspaces.Clone().Column(workspaceColumns...).String()
 	queries.workspaceParents = organizations.WhereOr("org_id IN (?)", workspaces.Column("org_id")).String()
@@ -64,9 +65,9 @@ func buildCatalogQueries() catalogQueries {
 func (q catalogQueries) queue(batch *pgx.Batch, scope ReadScope, table string) bool {
 	switch {
 	case scope.WorkspaceDiscovery && table == "krun_workspaces":
-		batch.Queue(q.userWorkspaces, scope.User, scope.Key)
+		batch.Queue(q.userWorkspaces, scope.User, scope.Key, scope.DirectoryOrg)
 	case scope.WorkspaceDiscovery && table == "krun_organizations":
-		batch.Queue(q.workspaceParents, scope.User, scope.Key)
+		batch.Queue(q.workspaceParents, scope.User, scope.Key, scope.DirectoryOrg)
 	case scope.AllOrganizations && table == "krun_organizations":
 		batch.Queue(q.userOrganizations, scope.User)
 	default:

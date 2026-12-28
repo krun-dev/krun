@@ -222,3 +222,63 @@ func TestOrganizationListDirectoryMembership(t *testing.T) {
 		})
 	}
 }
+
+func TestDepartmentDirectoryOnlyDisclosesAdditionalNames(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		for _, org := range []string{"org-b", "expired", "outside"} {
+			st.Organizations[org] = Organization{ID: org, Name: org}
+			st.DirectoryMappings[domain.DirectoryKey("sso", "organization", org)] = domain.DirectoryMapping{
+				Namespace: "sso", Kind: "organization", ExternalID: org, TargetID: org, Active: true, Revision: 1,
+			}
+			if org == "outside" {
+				continue
+			}
+			expires := time.Now().Add(time.Hour)
+			if org == "expired" {
+				expires = time.Now().Add(-time.Hour)
+			}
+			for _, user := range []string{"viewer", "admin"} {
+				st.DirectoryGrants[domain.DirectoryKey("sso", "organization", org, user)] = domain.DirectoryGrant{
+					Namespace: "sso", Kind: "organization", MappingExternalID: org, TargetID: org, UserID: user, Role: "member", Expires: expires,
+				}
+			}
+		}
+		for name, org := range map[string]string{"portal": "org-b", "shared": "org-b", "hidden": "org-b", "old": "expired", "foreign": "outside"} {
+			id := "ws-" + name
+			st.Workspaces[id] = domain.Workspace{ID: id, Name: name, Organization: org, Revision: 1, OwnershipRevision: 1}
+		}
+		for _, user := range []string{"viewer", "admin"} {
+			st.WorkspaceMembers[memberKey("ws-shared", user)] = domain.WorkspaceMember{Workspace: "ws-shared", User: user, Role: "viewer"}
+			st.AccessBlocks[domain.DirectoryKey("workspace", "ws-hidden", user)] = domain.AccessBlock{Kind: "workspace", TargetID: "ws-hidden", UserID: user}
+		}
+	})
+	const mine = "/api/v1/me/workspaces?view=mine"
+	for _, tc := range []struct{ user, query, want string }{
+		{"viewer", "", "null"},
+		{"viewer", "&directory_org=org-b", `[{"name":"portal"}]`},
+		{"admin", "&directory_org=org-b", `[{"management_id":"ws-portal","name":"portal"}]`},
+		{"viewer", "&directory_org=outside", "[]"},
+		{"admin", "&directory_org=outside", "[]"},
+		{"viewer", "&directory_org=expired", "[]"},
+	} {
+		t.Run(tc.user+tc.query, func(t *testing.T) {
+			var result struct {
+				Items     []domain.Workspace
+				Directory []map[string]any
+			}
+			mustWorkspaceRequest(t, s, http.MethodGet, mine+tc.query, "krun_cli_"+tc.user, "", 200, &result)
+			if len(result.Items) != 1 || result.Items[0].ID != "ws-shared" {
+				t.Fatalf("changed readable accounts: %+v", result.Items)
+			}
+			raw, err := json.Marshal(result.Directory)
+			if err != nil || string(raw) != tc.want {
+				t.Fatalf("directory = %s, want %s, err = %v", raw, tc.want, err)
+			}
+		})
+	}
+	const path = "/api/v1/orgs/org-b/workspaces/ws-portal"
+	mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_viewer", "", 404, nil)
+	mustWorkspaceRequest(t, s, http.MethodGet, path+"/permissions", "krun_cli_viewer", "", 404, nil)
+	mustWorkspaceRequest(t, s, http.MethodGet, path+"/workers", "krun_cli_viewer", "", 403, nil)
+	mustWorkspaceRequest(t, s, http.MethodGet, path, "krun_cli_admin", "", 200, nil)
+}

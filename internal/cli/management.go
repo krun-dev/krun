@@ -154,6 +154,10 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 	}
 	f := flags(command, c.Err)
 	var mine bool
+	var directoryOrg string
+	if command == "workspace" && operation == "list" {
+		f.StringVar(&directoryOrg, "directory-org", "", "Include additional workspace names for this directory organization ID with --mine")
+	}
 	if operation == "list" && (command == "org" || command == "workspace") {
 		f.BoolVar(&mine, "mine", false, "List access independent of the system administrator role")
 	}
@@ -231,11 +235,17 @@ func (c *Client) manage(ctx context.Context, command string, args []string) erro
 		"{user}", url.PathEscape(*user),
 		"{group}", url.PathEscape(*group),
 	).Replace(route.path)
+	if directoryOrg != "" && !mine {
+		return errors.New("--directory-org requires --mine")
+	}
 	if mine {
 		if *system {
 			return errors.New("--mine and --system cannot be combined")
 		}
 		path += "?view=mine"
+		if directoryOrg != "" {
+			path += "&directory_org=" + url.QueryEscape(directoryOrg)
+		}
 	}
 	if strings.Contains(route.path, "{account}") {
 		// CF addresses a workspace directly. Keep the CLI's parent organization check.

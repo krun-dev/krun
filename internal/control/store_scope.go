@@ -45,6 +45,9 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 	case scopeWorkspaceDiscovery:
 		scope.ActorOnly = true
 		scope.WorkspaceDiscovery = true
+		if c.hasSession && r.URL.Query().Get("view") == "mine" {
+			scope.DirectoryOrg = r.URL.Query().Get("directory_org")
+		}
 		scope.Summary = true
 	case scopeWorkspaceDirectory:
 		scope.WorkspaceDirectory = true

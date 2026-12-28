@@ -11,15 +11,15 @@ import (
 // A scope is a query boundary, never an authorization decision. Handlers still
 // authorize every result against the actor's current grants.
 type ReadScope struct {
-	User, Key, Organization, Worker, Kind, After string
-	Search, Workspace                            string
-	NewestFirst                                  *CreationCursor
-	WorkspaceDiscovery                           bool
-	WorkspaceDirectory                           bool
-	Limit                                        int
-	Summary                                      bool
-	ActorOnly, AllOrganizations                  bool
-	OrganizationWide                             bool
+	User, Key, Organization, Worker, Kind, After                 string
+	Search, Workspace, DirectoryOrg                              string
+	NewestFirst                                                  *CreationCursor
+	WorkspaceDiscovery                                           bool
+	WorkspaceDirectory                                           bool
+	Limit                                                        int
+	Summary                                                      bool
+	ActorOnly, AllOrganizations                                  bool
+	OrganizationWide                                             bool
 	WorkerActivityOnly, WorkerSiteBarOnly, WorkerHostnameTargets bool
 }
 

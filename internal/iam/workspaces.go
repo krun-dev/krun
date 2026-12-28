@@ -161,3 +161,46 @@ func (s Service) UpdateWorkspace(st *domain.State, id string, expected int, name
 	st.Revision++
 	return w, nil
 }
+
+// DirectoryWorkspace is separate from the list of usable accounts. Only a
+// caller with independent read access can follow a management link.
+type DirectoryWorkspace struct {
+	Name         string `json:"name"`
+	ManagementID string `json:"management_id,omitempty"`
+}
+
+func (s Service) DirectoryWorkspaces(st *domain.State, p authorization.Principal, org string, visible []domain.Workspace) ([]DirectoryWorkspace, error) {
+	result := []DirectoryWorkspace{}
+	if (p.Kind != "session" && p.Kind != "cli_session") || p.Key != nil || !authorization.DirectoryMember(st, p.User, org) {
+		return result, nil
+	}
+	known := make(map[string]bool, len(visible))
+	for _, w := range visible {
+		known[w.ID] = true
+	}
+	for _, w := range st.Workspaces {
+		if w.Organization != org || known[w.ID] || authorization.AccessBlocked(st, p.User.ID, org, w.ID) {
+			continue
+		}
+		row := DirectoryWorkspace{Name: w.Name}
+		target, err := authorization.Resolve(st, "workspace", w.ID, "global")
+		if err != nil {
+			continue
+		}
+		d, err := authorization.Authorize(st, p, "workspace.read", target)
+		if err != nil {
+			return nil, err
+		}
+		if d.Allowed {
+			row.ManagementID = w.ID
+		}
+		result = append(result, row)
+	}
+	slices.SortFunc(result, func(a, b DirectoryWorkspace) int {
+		if a.Name == b.Name {
+			return strings.Compare(a.ManagementID, b.ManagementID)
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return result, nil
+}
