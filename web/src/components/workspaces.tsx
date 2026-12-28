@@ -4,12 +4,14 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OrganizationName, organizationTitle } from "./organization-name";
+import { WorkspaceManagementNotice } from "./empty-workspace";
 import { Field, Loading, PageHeader } from "@/components/common";
 import { api, type List, type Organization } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
 import { workspaceBase, workspaceHref, type Workspace } from "@/lib/workspace-resources";
 
 export default function WorkspacesPage({
+  canEnterManagement,
   workspaceCatalog,
   noOrganization,
   organization,
@@ -18,6 +20,7 @@ export default function WorkspacesPage({
   account,
   canCreate,
 }: {
+  canEnterManagement: boolean;
   workspaceCatalog: string;
   noOrganization: ReactNode;
   organization?: Organization;
@@ -41,8 +44,13 @@ export default function WorkspacesPage({
       ? `/api/v1/orgs/${encodeURIComponent(organizationID)}/workspaces`
       : "";
   const root = workspace ? workspaceBase(workspace) : "";
-  const openWorkspace = (id: string) => {
-    location.assign(workspaceHref(organizationReference, undefined, { account: id }));
+  const openWorkspace = (id: string, manage = false) => {
+    location.assign(
+      workspaceHref(organizationReference, undefined, {
+        account: id,
+        ...(manage ? { view: "manage" } : {}),
+      }),
+    );
   };
   const currentOrganization = organizationID
     ? workspaces.filter((entry) => entry.organization_id === organizationID)
@@ -120,6 +128,9 @@ export default function WorkspacesPage({
           }
         />
       )}
+      {catalogLoaded && !workspace && !error && !invitation && canEnterManagement && (
+        <WorkspaceManagementNotice organizationReference={organizationReference} />
+      )}
       {error && (
         <p
           role="alert"
@@ -188,7 +199,7 @@ export default function WorkspacesPage({
                 event.preventDefault();
                 void run(async () => {
                   const created = await api<Workspace>(creationPath, "POST", { name });
-                  openWorkspace(created.workspace_id);
+                  openWorkspace(created.workspace_id, canEnterManagement);
                 });
               }}
             >
@@ -207,7 +218,9 @@ export default function WorkspacesPage({
                   required
                 />
               </Field>
-              <Button disabled={busy}>{t("创建工作空间")}</Button>
+              <Button disabled={busy}>
+                {canEnterManagement ? t("创建工作空间并在平台管理中打开") : t("创建工作空间")}
+              </Button>
             </form>
           )}
         </div>

@@ -29,3 +29,27 @@ export function EmptyWorkspace({
     />
   );
 }
+
+export function WorkspaceManagementNotice({
+  organizationReference,
+}: {
+  organizationReference: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-secondary/60 px-4 py-2 text-sm">
+      <span>
+        {t("普通视图按成员和协作权限列出工作空间。进入平台管理可查看本组织的全部工作空间。")}
+      </span>
+      <Button
+        asChild
+        size="sm"
+        variant="outline"
+      >
+        <a href={workspaceHref(organizationReference, undefined, { view: "manage" })}>
+          {t("管理本组织的工作空间")}
+        </a>
+      </Button>
+    </div>
+  );
+}

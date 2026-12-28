@@ -1500,6 +1500,7 @@ test("users must create a workspace before they can create resources", async ({ 
   const { requests } = await fixture(page, { actions: { "org-a": { ...admin, "workspace.create": true } } });
   await page.goto(origin + "/?workspace=org-a&page=workspaces&workspace_resource=workers");
   await expect(page.getByText("创建资源前，请先创建工作空间。")).toBeVisible();
+  await expect(page.getByRole("link", { name: "管理本组织的工作空间" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "创建 Worker", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "创建工作空间" }).click();
   await expect(page.getByRole("button", { name: "创建工作空间", exact: true })).toBeVisible();
@@ -1901,6 +1902,73 @@ test("personal and managed catalogs stay separate when searching and switching o
   await expect(page.getByText(project.name)).toBeVisible();
   await expect(page.getByText(external.name)).toHaveCount(0);
 });
+
+test("admins can find existing workspaces outside their personal catalog without changing membership", async ({ page }) => {
+  const org = { ...organization("org-a"), name: "数据平台", short_name: "analytics" };
+  const team = { ...creationWorkspace(), name: "数据分析", organization_name: org.name };
+  await fixture(page, {
+    systemAdmin: true,
+    orgs: [org],
+    workspaces: [team],
+    personalWorkspaces: [],
+  });
+  const catalogs = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/me/workspaces") catalogs.push(Object.fromEntries(url.searchParams));
+  });
+  const list = origin + "/?page=workspaces&workspace=org-a";
+  const manage = page.getByRole("link", { name: "管理本组织的工作空间" });
+  await page.goto(list + "&return_inventory=workers&return_workspace=org-a");
+  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
+  await expect(page.getByText(team.name)).toHaveCount(0);
+  await expect(manage).toBeVisible();
+  await markPlatform(page, "platform-workspace-scope", [page.getByText("暂无可访问的工作空间"), manage]);
+  expect(catalogs.length).toBeGreaterThan(0);
+  expect(catalogs.every((query) => query.view === "mine")).toBe(true);
+  await manage.click();
+  await expect(page.getByText(team.name)).toBeVisible();
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+    page: "workspaces", workspace: "analytics", view: "manage",
+  });
+  expect(catalogs.at(-1)).toEqual({ organization_id: org.id });
+  await expect(manage).toHaveCount(0);
+  await page.getByRole("link", { name: "返回我的组织" }).click();
+  await expect(page.getByText("暂无可访问的工作空间")).toBeVisible();
+  await expect(page.getByText(team.name)).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto(list + "&workspace_resource=workers");
+  await expect(manage).toBeVisible();
+  await expect(page.getByText("创建资源前，请先创建工作空间。")).toHaveCount(0);
+  await manage.click();
+  await expect(page.getByText(team.name)).toBeVisible();
+});
+
+for (const systemAdmin of [true, false]) {
+  test(`workspace creation opens the correct catalog for ${systemAdmin ? "platform" : "organization"} admins`, async ({ page }) => {
+    const team = creationWorkspace();
+    const { state } = await fixture(page, {
+      systemAdmin,
+      actions: { "org-a": { ...admin, "workspace.create": true } },
+      workspaces: [],
+      personalWorkspaces: [],
+    });
+    await page.route("**/api/v1/orgs/org-a/workspaces", async (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().postDataJSON()).toEqual({ name: team.name });
+      state.workspaces.push(team);
+      if (!systemAdmin) state.personalWorkspaces.push(team);
+      await route.fulfill({ status: 201, json: team });
+    });
+    await page.goto(origin + "/?page=workspaces&workspace=org-a");
+    await page.getByRole("textbox", { name: "工作空间名称" }).fill(team.name);
+    await page.getByRole("button", { name: /^创建工作空间/ }).click();
+    await expect(page.getByRole("heading", { name: team.name })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("view")).toBe(systemAdmin ? "manage" : null);
+    await page.getByRole("link", { name: "返回工作空间列表" }).click();
+    await expect(page.getByText(team.name)).toBeVisible();
+  });
+}
 
 test("administrator without memberships never falls back to platform organizations", async ({ page }) => {
   await fixture(page, {

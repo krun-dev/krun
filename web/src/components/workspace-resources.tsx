@@ -23,7 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, Loading, PageHeader, SelectField } from "./common";
-import { EmptyWorkspace } from "./empty-workspace";
+import { EmptyWorkspace, WorkspaceManagementNotice } from "./empty-workspace";
 import { BucketsPage } from "./buckets";
 import HyperdrivePage from "./hyperdrive";
 import { DataTable, ErrorState, useData } from "./management";
@@ -99,6 +99,7 @@ async function listResources(
 }
 
 export default function WorkspaceResourcesPage({
+  canEnterManagement,
   workspaceCatalog,
   noOrganization,
   resource,
@@ -110,6 +111,7 @@ export default function WorkspaceResourcesPage({
   notify,
   refresh,
 }: {
+  canEnterManagement: boolean;
   workspaceCatalog: string;
   noOrganization: ReactNode;
   resource: WorkspaceResource;
@@ -213,6 +215,14 @@ export default function WorkspaceResourcesPage({
     );
   }
 
+  if (!workspaces.length && canEnterManagement) {
+    return (
+      <>
+        <PageHeader title={t(resource.label)} />
+        <WorkspaceManagementNotice organizationReference={organizationReference} />
+      </>
+    );
+  }
   return (
     <ResourceList
       resource={resource}

@@ -623,6 +623,7 @@ export default function App() {
   );
   const canCreateWorkspace =
     Boolean(org) && (Boolean(me.system_admin) || permissions?.actions["workspace.create"] === true);
+  const canEnterManagement = Boolean(me.system_admin && org && !system && !managing);
   const resourceBase = inventoryOrg
     ? `/api/v1/orgs/${encodeURIComponent(inventoryOrg.short_name || inventoryOrg.id)}`
     : base;
@@ -1010,6 +1011,7 @@ export default function App() {
             <Loading />
           ) : section === "workspaces" && workspaceResource ? (
             <WorkspaceResourcesPage
+              canEnterManagement={canEnterManagement}
               workspaceCatalog={workspaceCatalog}
               key={`${org?.id || ""}:${workspaceResource.id}`}
               noOrganization={noOrganization}
@@ -1024,6 +1026,7 @@ export default function App() {
             />
           ) : section === "workspaces" ? (
             <WorkspacesPage
+              canEnterManagement={canEnterManagement}
               workspaceCatalog={workspaceCatalog}
               key={org?.id || ""}
               noOrganization={noOrganization}
