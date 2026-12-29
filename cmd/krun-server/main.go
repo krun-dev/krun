@@ -38,6 +38,7 @@ func run() (result error) {
 	source := flags.String("source", "", localize.Text(lang, "Identity source"))
 	subject := flags.String("subject", "", localize.Text(lang, "Stable external subject"))
 	var poolID string
+	var configOnly bool
 	var roleFlag string
 	var onlineOnly bool
 	if command == "migrate" {
@@ -45,6 +46,7 @@ func run() (result error) {
 	}
 	if command == "render-runtime-pool" {
 		flags.StringVar(&poolID, "pool", "", localize.Text(lang, "Runtime pool ID"))
+		flags.BoolVar(&configOnly, "config-only", false, localize.Text(lang, "Output only runtime.capnp instead of Kubernetes manifests"))
 	}
 	if command == "serve" {
 		flags.StringVar(&roleFlag, "role", string(control.RoleAll), localize.Text(lang, "Server role: all, api or runtime"))
@@ -63,6 +65,14 @@ func run() (result error) {
 		return e
 	}
 	if command == "render-runtime-pool" {
+		if configOnly {
+			text, err := runtimebundle.RenderPoolConfig(c, poolID)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(os.Stdout, text)
+			return err
+		}
 		manifests, err := runtimebundle.RenderPoolManifests(c, poolID)
 		if err != nil {
 			return err

@@ -139,7 +139,42 @@ func TestRenderPoolManifests(t *testing.T) {
 	if serviceSpec["clusterIP"] != "None" || len(serviceSpec["ports"].([]any)) != 3 {
 		t.Fatalf("unexpected joint serving and peer Service: %v", serviceSpec)
 	}
+}
 
+func TestRenderPoolConfigWithoutDeployment(t *testing.T) {
+	cfg := config.Config{
+		InternalListen: "0.0.0.0:8081",
+		Workers: &config.WorkersConfig{
+			Namespace:     "krun",
+			RuntimeAPIURL: "https://krun-test.example.com",
+			RuntimePools: []config.WorkerRuntimePool{{
+				ID:             "internal-a",
+				RuntimeService: "runtime-internal",
+				Access:         []string{"private"},
+			}},
+			Domains: []config.WorkerDomain{{
+				ID:           "internal",
+				Types:        []config.WorkerDomainType{config.WorkerDomainDefault},
+				Domain:       "workers.example.com",
+				StaticDomain: "static.workers.example.com",
+				Access:       "private",
+				Gateway:      "internal",
+			}},
+		},
+	}
+	text, err := RenderPoolConfig(cfg, "internal-a")
+	if err != nil {
+		t.Fatalf("RenderPoolConfig without Deployment failed: %v", err)
+	}
+	for _, want := range []string{
+		`"pool":"internal-a"`,
+		`"control_url":"https://krun-test.example.com/api/internal/workers/config/watch"`,
+		`forwardedProtoHeader = "x-forwarded-proto"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendered config missing %q", want)
+		}
+	}
 }
 
 func parsePoolManifests(t *testing.T, manifests string) []map[string]any {

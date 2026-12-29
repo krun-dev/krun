@@ -19,6 +19,42 @@ var (
 	ErrPoolDeploymentNotConfigured = errors.New("Runtime pool deployment is not configured")
 )
 
+// RenderPoolConfig renders only the serving runtime.capnp for a pool.
+// Unlike RenderPoolManifests, it does not require pool.Deployment to be set,
+// so environments using custom Deployment overlays can share the same template.
+func RenderPoolConfig(c config.Config, poolID string) (string, error) {
+	if c.Workers == nil {
+		return "", ErrPoolNotFound
+	}
+	pool, ok := c.Workers.RuntimePool(poolID)
+	if !ok {
+		return "", ErrPoolNotFound
+	}
+	namespace := c.Workers.Namespace
+	controlAddress := ""
+	var storageEgressCIDRs []string
+	if pool.Deployment != nil {
+		controlAddress = pool.Deployment.ControlAddress
+		storageEgressCIDRs = pool.Deployment.StorageEgressCIDRs
+	}
+	if controlAddress == "" {
+		_, port, err := net.SplitHostPort(c.InternalListen)
+		if err != nil {
+			return "", errors.New("runtime pool requires an internal listener port")
+		}
+		controlAddress = net.JoinHostPort("krun-control-internal."+namespace+".svc", port)
+	}
+	networks := append([]string{"public"}, storageEgressCIDRs...)
+	text, err := Render(c.Workers, pool, controlAddress, networks, false)
+	if err != nil {
+		return "", fmt.Errorf("render runtime configuration: %w", err)
+	}
+	if len(text) > 1<<20 {
+		return "", errors.New("runtime.capnp exceeds the Kubernetes ConfigMap size limit")
+	}
+	return text, nil
+}
+
 // RenderPoolManifests renders a serving pool from loaded server configuration.
 func RenderPoolManifests(c config.Config, poolID string) (domain.RuntimePoolManifests, error) {
 	if c.Workers == nil {
@@ -33,21 +69,9 @@ func RenderPoolManifests(c config.Config, poolID string) (domain.RuntimePoolMani
 	}
 
 	namespace, name := c.Workers.Namespace, pool.RuntimeService
-	controlAddress := pool.Deployment.ControlAddress
-	if controlAddress == "" {
-		_, port, err := net.SplitHostPort(c.InternalListen)
-		if err != nil {
-			return domain.RuntimePoolManifests{}, errors.New("runtime pool requires an internal listener port")
-		}
-		controlAddress = net.JoinHostPort("krun-control-internal."+namespace+".svc", port)
-	}
-	networks := append([]string{"public"}, pool.Deployment.StorageEgressCIDRs...)
-	text, err := Render(c.Workers, pool, controlAddress, networks, false)
+	text, err := RenderPoolConfig(c, poolID)
 	if err != nil {
-		return domain.RuntimePoolManifests{}, fmt.Errorf("render runtime configuration: %w", err)
-	}
-	if len(text) > 1<<20 {
-		return domain.RuntimePoolManifests{}, errors.New("runtime.capnp exceeds the Kubernetes ConfigMap size limit")
+		return domain.RuntimePoolManifests{}, err
 	}
 
 	hash := sha256.Sum256([]byte(text))
