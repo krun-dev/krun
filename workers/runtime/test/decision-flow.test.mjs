@@ -1655,47 +1655,30 @@ await check("service receiver requires management auth and checks fixed target s
   });
 });
 
-await check("Private restores external URL scheme from gateway x-forwarded-proto", async () => {
+await check("Private strips forwarded and aligns x-forwarded-proto with request.url", async () => {
   const mod = await freshEntry();
   const env = makeEnv(null, [], version.id, {
     async workerResponse(request) {
-      const url = new URL(request.url);
       return Response.json({
         url: request.url,
-        matchesUrl: request.headers.get("origin") === url.origin,
         forwardedProto: request.headers.get("x-forwarded-proto"),
         forwarded: request.headers.get("forwarded"),
-        body: await request.text(),
       });
     },
   });
   const handler = new mod.Private(env, {});
 
-  for (const [rawURL, headers, expected] of [
-    [
-      "http://w-test.workers.test/api/tokens?s=1",
-      { origin: "https://w-test.workers.test", "x-forwarded-proto": "https", forwarded: "proto=http" },
-      { url: "https://w-test.workers.test/api/tokens?s=1", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
-    ],
-    [
-      "http://w-test.workers.test:443/check",
-      { origin: "https://w-test.workers.test" },
-      { url: "https://w-test.workers.test/check", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
-    ],
-    [
-      "http://w-test.workers.test:8443/check",
-      { origin: "https://w-test.workers.test:8443", "x-forwarded-proto": "https" },
-      { url: "https://w-test.workers.test:8443/check", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
-    ],
-    [
-      "http://w-test.workers.test/plain",
-      { origin: "http://w-test.workers.test", "x-forwarded-proto": "http", forwarded: "proto=https" },
-      { url: "http://w-test.workers.test/plain", matchesUrl: true, forwardedProto: "http", forwarded: null, body: "{}" },
-    ],
+  for (const [rawURL, headers, expectedProto] of [
+    ["https://w-test.workers.test/api/tokens?s=1", { "x-forwarded-proto": "http", forwarded: "proto=http" }, "https"],
+    ["http://w-test.workers.test/plain", { "x-forwarded-proto": "https", forwarded: "proto=https" }, "http"],
   ]) {
     const res = await handler.fetch(new Request(rawURL, { method: "POST", headers, body: "{}" }));
     assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), expected);
+    assert.deepEqual(await res.json(), {
+      url: rawURL,
+      forwardedProto: expectedProto,
+      forwarded: null,
+    });
   }
 });
 

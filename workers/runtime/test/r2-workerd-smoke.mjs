@@ -747,7 +747,7 @@ const objectBindings = sharedValidator
   : `(name="OBJECT_STORES",text=${JSON.stringify(JSON.stringify({ primary: { binding: "OBJECT_STORE_0" } }))}),(name="OBJECT_STORE_0",service="objects")`;
 const privateSocket = sharedValidator
   ? ""
-  : `,(name="private",address="127.0.0.1:${port}",http=(),service=(name="entry",entrypoint="Private"))`;
+  : `,(name="private",address="127.0.0.1:${port}",http=(forwardedProtoHeader="x-forwarded-proto"),service=(name="entry",entrypoint="Private"))`;
 const executionBindings = supervisor
   ? ',(name="POOL_SLOT",text="krun-unassigned-slot"),(name="POOL_COORDINATOR",service="pool-coordinator")'
   : ',(name="POOL_COORDINATOR",service="platform")';
@@ -1258,19 +1258,17 @@ try {
       }
       for (const [method, proto, expectedScheme, expectedTLS] of [
         ["POST", "https", "https:", "TLSv1.3"],
-        ["PATCH", undefined, "https:", "TLSv1.3"],
         ["POST", "http", "http:", ""],
       ]) {
         const payload = JSON.stringify({ method });
-        const headers = {
-          origin: `${expectedScheme}//fixture.test`,
-          "content-type": "application/json",
-          forwarded: "proto=http;host=evil.test",
-          ...(proto ? { "x-forwarded-proto": proto } : {}),
-        };
         const res = await requestWorker("/origin-check?k=1", {
           method,
-          headers,
+          headers: {
+            origin: `${expectedScheme}//fixture.test`,
+            "content-type": "application/json",
+            forwarded: "proto=http;host=evil.test",
+            "x-forwarded-proto": proto,
+          },
           body: payload,
         });
         assert.equal(res.status, 200);
@@ -1286,6 +1284,48 @@ try {
           body: payload,
         });
       }
+      // Verify workerd native forwardedProtoHeader preserves GET bodies,
+      // explicit :80 ports, and raw query encoding without JS Request cloning.
+      const rawHTTP = (method, reqPath, headers, body = "") =>
+        new Promise((resolve, reject) => {
+          const req = http.request(
+            { hostname: "127.0.0.1", port, method, path: reqPath, headers },
+            (res) => {
+              const chunks = [];
+              res.on("data", (c) => chunks.push(c));
+              res.on("end", () =>
+                resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }),
+              );
+            },
+          );
+          req.on("error", reject);
+          if (body) req.write(body);
+          req.end();
+        });
+      const getWithBody = await rawHTTP(
+        "GET",
+        "/origin-check?q='abc'",
+        {
+          host: "fixture.test:80",
+          origin: "https://fixture.test:80",
+          "x-forwarded-proto": "https",
+          forwarded: "proto=http",
+          "content-length": "5",
+        },
+        "hello",
+      );
+      assert.equal(getWithBody.status, 200);
+      assert.deepEqual(getWithBody.body, {
+        method: "GET",
+        url: "https://fixture.test:80/origin-check?q='abc'",
+        protocol: "https:",
+        port: "80",
+        matchesUrl: true,
+        forwardedProto: "https",
+        forwarded: null,
+        tlsVersion: "TLSv1.3",
+        body: "hello",
+      });
     }
 
     console.log(

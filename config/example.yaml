@@ -300,6 +300,8 @@ workers:
       name: workers-public
       namespace: kgateway-system
       section: public
+      # 对外入口协议，默认 https；纯 HTTP 开发或内网网关可显式设为 http。
+      scheme: https
   # 域名清单，数量不限。access、labels、gateway 都是部署侧的匹配和路由元数据，
   # 不会返回给组织用户。label 是允许展示的域名备注。
   # default: true 的域名会被新建环境默认选中。

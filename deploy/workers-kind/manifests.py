@@ -97,10 +97,12 @@ workers:
       name: workers-mvp
       namespace: kgateway-system
       section: private
+      scheme: http
     - id: external
       name: workers-public
       namespace: kgateway-system
       section: public
+      scheme: http
   domains:
     - id: internal
       types: [worker_default]
@@ -325,7 +327,7 @@ const config :W.Config = (
   (name="storage",network=(allow=["10.96.0.0/12","192.168.0.0/16"])),
   (name="deny",network=(allow=[]))
  ], sockets=[
-  (name="private",address="*:8081",http=(),service=(name="entry",entrypoint="Private")),
+  (name="private",address="*:8081",http=(forwardedProtoHeader="x-forwarded-proto"),service=(name="entry",entrypoint="Private")),
   (name="management",address="*:8083",http=(),service=(name="entry",entrypoint="Management")),
   (name="metrics",address="*:8084",http=(),service=(name="entry",entrypoint="Metrics"))
  ]

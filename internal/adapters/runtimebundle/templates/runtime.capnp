@@ -65,7 +65,7 @@ __WORKER_LOG_SERVICE__
     (
       name = "private",
       address = "*:8081",
-      http = (),
+      http = (forwardedProtoHeader = "x-forwarded-proto"),
       service = (name = "entry", entrypoint = "Private")
     ),
     (

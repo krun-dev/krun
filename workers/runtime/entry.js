@@ -2849,41 +2849,10 @@ async function serveWorkerRequest(
   return out;
 }
 
-function externalScheme(request) {
-  const proto = (request.headers.get("x-forwarded-proto") || "").trim().toLowerCase();
-  return proto === "http" ? "http:" : "https:";
-}
-
-function restoreExternalURL(rawURL, scheme) {
-  const url = new URL(rawURL);
-  if (scheme === "https:" && url.protocol === "http:") {
-    url.protocol = "https:";
-  }
-  return url;
-}
-
-function cloneRequestWithURL(request, url) {
-  const method = request.method;
-  const init = {
-    method,
-    headers: request.headers,
-    signal: request.signal,
-    redirect: request.redirect,
-  };
-  if (method !== "GET" && method !== "HEAD" && request.body !== null) {
-    init.body = request.body;
-    init.duplex = "half";
-  }
-  return new Request(url, init);
-}
-
 export class Private extends WorkerEntrypoint {
   async fetch(request) {
     try {
-      const url = restoreExternalURL(request.url, externalScheme(request));
-      if (url.href !== request.url) {
-        request = cloneRequestWithURL(request, url);
-      }
+      const url = new URL(request.url);
       const staticDomains = JSON.parse(this.env.STATIC_DOMAINS || "{}");
 
       await ensureBootstrap(this.env);

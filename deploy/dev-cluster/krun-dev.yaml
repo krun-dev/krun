@@ -473,7 +473,7 @@ data:
         (name = "worker-log-otlp", external = (address = "victoria-logs:9428", http = ())),
       ],
       sockets = [
-        (name = "private", address = "127.0.0.1:0", http = (), service = "entry"),
+        (name = "private", address = "127.0.0.1:0", http = (forwardedProtoHeader = "x-forwarded-proto"), service = (name = "entry", entrypoint = "Private")),
         (name = "management", address = "127.0.0.1:0", http = (), service = (name = "entry", entrypoint = "Management")),
         (name = "metrics", address = "127.0.0.1:0", http = (), service = (name = "entry", entrypoint = "Metrics")),
       ],
