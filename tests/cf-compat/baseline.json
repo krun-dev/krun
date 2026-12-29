@@ -1,0 +1,435 @@
+{
+  "revision": "caea5dc4a70d190546f15e0365df70dbe43340b2",
+  "differences": {
+    "html-handling/auto-trailing-slash/20": {
+      "expected": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin%2F",
+        "redirected": false
+      }
+    },
+    "html-handling/force-trailing-slash/20": {
+      "expected": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin%2F",
+        "redirected": false
+      }
+    },
+    "html-handling/force-trailing-slash/21": {
+      "expected": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/bin/index.html",
+        "finalPath": "/bin%2F",
+        "redirected": false
+      }
+    },
+    "encoding/auto-trailing-slash/0": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/auto-trailing-slash/6": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/auto-trailing-slash/10": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/%5Bboop%5D/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/[boop]/",
+        "redirected": false
+      }
+    },
+    "encoding/auto-trailing-slash/14": {
+      "expected": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/%5Bb%C3%B2op%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/[b%C3%B2op]",
+        "redirected": false
+      }
+    },
+    "encoding/auto-trailing-slash/15": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/drop-trailing-slash/0": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/drop-trailing-slash/6": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/drop-trailing-slash/12": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/%5Bboop%5D/index.html",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/[boop]/index.html",
+        "redirected": false
+      }
+    },
+    "encoding/drop-trailing-slash/14": {
+      "expected": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/%5Bb%C3%B2op%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/[b%C3%B2op]",
+        "redirected": false
+      }
+    },
+    "encoding/drop-trailing-slash/15": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]",
+        "redirected": false
+      }
+    },
+    "encoding/force-trailing-slash/1": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop]/",
+        "redirected": false
+      }
+    },
+    "encoding/force-trailing-slash/4": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D.html",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop].html",
+        "redirected": false
+      }
+    },
+    "encoding/force-trailing-slash/6": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/%5Bboop%5D/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop]/index.html",
+        "finalPath": "/[boop]/",
+        "redirected": false
+      }
+    },
+    "encoding/force-trailing-slash/10": {
+      "expected": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/%5Bb%C3%B2op%5D/",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/[b%C3%B2op]/",
+        "redirected": false
+      }
+    },
+    "encoding/none/2": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D.html",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop].html",
+        "redirected": false
+      }
+    },
+    "encoding/none/4": {
+      "expected": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/%5Bb%C3%B2op%5D.html",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/beep/[bòop].html",
+        "finalPath": "/beep/[b%C3%B2op].html",
+        "redirected": false
+      }
+    },
+    "encoding/none/5": {
+      "expected": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/%5Bboop%5D.html",
+        "redirected": true
+      },
+      "actual": {
+        "status": 200,
+        "file": "/[boop].html",
+        "finalPath": "/[boop].html",
+        "redirected": false
+      }
+    },
+    "cache/77": {
+      "type": "toBe",
+      "line": 90,
+      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"HIT\"\nReceived: null"
+    },
+    "cache/159": {
+      "type": "toBe",
+      "line": 184,
+      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: 200\nReceived: 304"
+    },
+    "cache/186": {
+      "type": "toBe",
+      "line": 206,
+      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"HIT\"\nReceived: null"
+    },
+    "cache/390": {
+      "type": "toBe",
+      "line": 408,
+      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"body1\"\nReceived: \"body2\""
+    },
+    "r2/116": {
+      "type": "toMatch",
+      "line": 133,
+      "message": "expect(received).toMatch(expected)\n\nExpected pattern: /^[0-9a-f]{32}$/\nReceived string:  \"<UUID>\""
+    },
+    "r2/181": {
+      "type": "toThrow",
+      "line": 107,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"head: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/192": {
+      "type": "toMatch",
+      "line": 209,
+      "message": "expect(received).toMatch(expected)\n\nExpected pattern: /^[0-9a-f]{32}$/\nReceived string:  \"<UUID>\""
+    },
+    "r2/235": {
+      "type": "toThrow",
+      "line": 107,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"get: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/241": {
+      "type": "toThrow",
+      "line": 280,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"get: The requested range is not satisfiable (10039)\"\nReceived message: \"R2 GET failed (416)\""
+    },
+    "r2/293": {
+      "type": "toEqual",
+      "line": 303,
+      "message": "expect(received).toEqual(expected) // deep equality\n\nExpected: {\"length\": 26, \"offset\": 0}\nReceived: undefined"
+    },
+    "r2/372": {
+      "type": "toMatch",
+      "line": 389,
+      "message": "expect(received).toMatch(expected)\n\nExpected pattern: /^[0-9a-f]{32}$/\nReceived string:  \"<UUID>\""
+    },
+    "r2/433": {
+      "type": "toThrow",
+      "line": 107,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"put: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/439": {
+      "type": "toThrow",
+      "line": 458,
+      "message": "expect(received).rejects.toThrow(expected)\n\n- Expected message  - 3\n+ Received message  + 1\n\n- put: The MD5 checksum you specified did not match what we received.\n- You provided a MD5 checksum with value: 2163c1608d6e0baf80249c42e2be5804\n- Actual MD5 was: 2063c1608d6e0baf80249c42e2be5804 (10037)\n+ R2 PUT checksum mismatch (md5)"
+    },
+    "r2/502": {
+      "type": "TypeError",
+      "line": 519,
+      "message": "Unsupported conditional write"
+    },
+    "r2/545": {
+      "type": "TypeError",
+      "line": 553,
+      "message": "Metadata exceeds the storage profile budget"
+    },
+    "r2/657": {
+      "type": "toThrow",
+      "line": 107,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"delete: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/663": {
+      "type": "toThrow",
+      "line": 107,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"delete: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/743": {
+      "type": "TypeError",
+      "line": 687,
+      "message": "Invalid list cursor"
+    },
+    "r2/775": {
+      "type": "TypeError",
+      "line": 687,
+      "message": "startAfter cannot be combined with cursor"
+    },
+    "r2/784": {
+      "type": "TypeError",
+      "line": 687,
+      "message": "startAfter cannot be combined with cursor"
+    },
+    "r2/796": {
+      "type": "TypeError",
+      "line": 687,
+      "message": "startAfter cannot be combined with cursor"
+    },
+    "r2/806": {
+      "type": "TypeError",
+      "line": 810,
+      "message": "Physical object key exceeds storage profile limit"
+    },
+    "r2/815": {
+      "type": "toMatch",
+      "line": 823,
+      "message": "expect(received).toMatch(expected)\n\nExpected pattern: /^[0-9a-f]{32}$/\nReceived string:  \"<UUID>\""
+    },
+    "r2/879": {
+      "type": "toThrow",
+      "line": 882,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"list: MaxKeys params must be positive integer <= 1000. (10022)\"\nReceived message: \"Invalid list limit\""
+    },
+    "r2/889": {
+      "type": "toEqual",
+      "line": 909,
+      "message": "expect(received).toEqual(expected) // deep equality\n\nExpected: {}\nReceived: undefined"
+    },
+    "r2/1029": {
+      "type": "TypeError",
+      "line": 1036,
+      "message": "Invalid or unsupported object key"
+    },
+    "r2/1141": {
+      "type": "toThrow",
+      "line": 1159,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"createMultipartUpload: The specified object name is not valid. (10020)\"\nReceived message: \"Invalid or unsupported object key\""
+    },
+    "r2/1165": {
+      "type": "TypeError",
+      "line": 1168,
+      "message": "Metadata exceeds the storage profile budget"
+    },
+    "r2/1181": {
+      "type": "toBe",
+      "line": 1210,
+      "message": "expect(received).not.toBe(expected) // Object.is equality\n\nExpected: not \"9946687e5fa0dab5993ededddb398d2e\""
+    },
+    "r2/1235": {
+      "type": "toThrow",
+      "line": 1256,
+      "message": "expect(received).rejects.toThrow(expected)\n\nExpected message: \"uploadPart: The specified multipart upload does not exist. (10024)\"\nReceived message: \"R2 multipart part upload failed (404)\""
+    }
+  }
+}

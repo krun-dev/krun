@@ -31,6 +31,9 @@ case "${1:?check name required}" in
     npm run build
     make check-secrets check-static-build check-storage-models
     ;;
+  cf-compat)
+    bash scripts/ci/cf-compat.sh
+    ;;
   workers)
     npm test --prefix workers/builder
     npm run test:vite --prefix workers/builder

@@ -126,6 +126,43 @@ workerd 构建发布仍由上述完整 kind 验收覆盖。
 每次运行的结果、日志和截图保存在 gitignored 的 `.data/`、`test-results/` 或
 `evidence/`，不把带日期的验收快照作为接口或部署文档。
 
+## Cloudflare 上游兼容性检查
+
+CI 的 `cf-compat` 作业在分支推送或 MR 流水线中独立运行。用例固定在 [Cloudflare workers-sdk 的 caea5dc4a70d](https://github.com/cloudflare/workers-sdk/tree/caea5dc4a70d190546f15e0365df70dbe43340b2)，不需要 Cloudflare 账号、生产凭据或 Docker。这个检查衡量选定的上游行为，不能推算整个 Cloudflare 平台的兼容率。
+
+在 Linux 或 macOS 的 x64、arm64 环境准备 Node.js 24（建议 24.22.0 以上）、npm、Bash 和 Python 3。在仓库根目录执行下面的命令。第一次运行从 GitHub Releases 下载 MinIO，缓存到 `.data/cf-compat/`，每次启动前校验 SHA-256。使用本地回环地址、随机凭据和临时目录，结束时删除测试数据。
+
+```sh
+npm ci
+bash scripts/ci/check.sh cf-compat
+cat test-results/cf-compat/summary.md
+node -e 'for (const r of require("./test-results/cf-compat/report.json").results) if (r.status !== "pass") console.log(r.id, r.status, r.title, r.difference ?? r.excluded)'
+```
+
+[基线](../tests/cf-compat/baseline.json)记录首次引入时的 50 条差异。一次用例包含多个断言时，报告只记录首次失败，后续断言可能尚未执行。重复输入保留上游计数。
+
+| 来源 | 执行 / 上游条目 | 基线通过 | 基线差异及代表行为 |
+|---|---:|---:|---|
+| [Assets 路径和编码](https://github.com/cloudflare/workers-sdk/tree/caea5dc4a70d190546f15e0365df70dbe43340b2/fixtures/workers-shared-asset-config) | 196 / 196 | 176 | 20 条均选中相同文件，但未跳转到规范 URL，如 `/[boop]` 应跳转到 `/%5Bboop%5D`。 |
+| [R2](https://github.com/cloudflare/workers-sdk/blob/caea5dc4a70d190546f15e0365df70dbe43340b2/packages/miniflare/test/plugins/r2/index.spec.ts) | 42 / 53 | 16 | 10 条首先失败在异常消息或错误码，4 条首先失败在版本 UUID 格式。其余 12 条涉及无 Range 时的元数据、条件写入、元数据大小、空键和长键、无效游标、`startAfter` 与游标并用、列表元数据和重复分片 ETag。 |
+| [Cache](https://github.com/cloudflare/workers-sdk/blob/caea5dc4a70d190546f15e0365df70dbe43340b2/packages/miniflare/test/plugins/cache/index.spec.ts) | 18 / 23 | 14 | 两条缺少 `CF-Cache-Status: HIT`，另两条涉及非标准日期的 `If-Modified-Since` 和 `cf.cacheKey`。 |
+
+### 测试边界
+
+- Assets 按上游 `html-handling.test.ts` 的判定方式调用 krun 的 `assetDecision`，检查文件、推导的最终状态、URL 和是否发生跳转。无应用回退时未命中记为 404。检查不经过网关和文件传输。
+- R2 使用 krun 的 `createR2Bucket` 和真实签名逻辑读写专用 MinIO 桶。每条用例分配独立的物理前缀。Cache 通过 `createCacheStorage` 和 `cacheRequest` 运行，按用例隔离命名空间，模拟上游时钟。两者都在 Node 中运行，用仓库已有的 Playwright expect 执行上游断言。
+- [适配器](../tests/cf-compat/upstream.mjs)保留上游原文件和行号，替换测试初始化，去掉 5 个混合用例中的内部 SQL、Blob 回收检查。R2 另有 11 条、Cache 另有 5 条依赖 Miniflare 专用实例、代理、内部存储、50 字节分片或管理接口。报告逐条标为 `excluded`，不计入执行或通过。此检查不访问线上 Cloudflare。
+- 实现范围以[对象存储](../user-docs/src/content/docs/guides/component-object-storage.md)等产品文档为准。例如 krun 明确要求 `startAfter` 与 `cursor` 互斥。该限制仍在报告中计为差异。
+
+### 阅读和维护结果
+
+CI 作业日志和 `cf-compat` 产物包含汇总，产物中的 `report.json` 保留逐条结果，保存 30 天。Assets ID 为数据组、HTML 模式、组内从零开始的索引，R2 和 Cache ID 为组件和上游测试起始行。断言失败行可在对应的 `upstream/*.spec.ts` 中查找。
+
+- `known` 表示输入和已记录差异匹配。通过的用例出现差异，或同一用例的实际结果、失败位置、错误类别或消息发生变化，均标为 `changed`，CI 退出非零。比较时去掉堆栈及颜色，并将版本字段中的 UUID 归一化。先检查报告的 `previous` 和 `difference`，逐项确认变化。
+- `fixed` 表示已知差异消失，计入通过。确认修复后在同一变更删除对应基线项并复跑，防止日后回退时仍被豁免。运行器不自动覆盖基线。
+- `MinIO checksum mismatch` 表示二进制与固定摘要不同。移走提示路径中的缓存文件并重新执行检查。`Unexpected upstream input` 表示用例摘要改变，请核对本地快照与固定提交。启动失败、摘要或用例数量不符、基线用例缺失都导致检查失败。
+- 升级时从目标提交的 `fixtures/workers-shared-asset-config/test-cases/` 和 `packages/miniflare/test/plugins/{r2,cache}/index.spec.ts` 同步到 [upstream](../tests/cf-compat/upstream/)，后两份分别命名为 `r2.spec.ts`、`cache.spec.ts`。保留许可证，评审源码和上游判定逻辑，更新适配器的提交、摘要、行号及用例总数，再逐条评审基线变化。CI 只执行仓库内固定快照。
+
 ## Workers bindings 兼容测试
 
 Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发布到 krun。下表按 binding 列出用例覆盖的行为和复现入口。
