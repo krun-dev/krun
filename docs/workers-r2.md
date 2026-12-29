@@ -95,10 +95,10 @@ KRUN_UI_ORIGIN=https://console.example.com npx playwright test tests/ui/r2.spec.
 | `get(key, options)` | `R2ObjectBody`、条件不满足时无 body 的元数据、或不存在时 `null` |
 | `put(key, value, options)` | string、ArrayBuffer、view、Blob、null、ReadableStream；写后 HEAD 确认本次 version |
 | `delete(key / keys[])` | 最多 1000 项，每批最多 8 个请求；部分失败抛错，不承诺原子性 |
-| `list(options)` | prefix、`/` delimiter、`startAfter`（不可与 `cursor` 同时使用）、limit、include、认证的 opaque cursor；每页最多 64 项 |
+| `list(options)` | prefix、`/` delimiter、`startAfter`（续页可保留，优先使用校验通过的 `cursor`）、limit、include、认证的 opaque cursor；每页最多 64 项 |
 | 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端 Last-Modified 转 Date、元数据、非流式写入的 `checksums`、Standard 存储类型 |
 | body 方法 | ReadableStream、bodyUsed、arrayBuffer、text、json、blob、writeHttpMetadata |
-| Range | offset/length、suffix，或单个 HTTP bytes range |
+| Range | offset/length、suffix，或单个 HTTP bytes range。多段 HTTP Range 返回完整对象 |
 | 条件 GET | 支持 ETag、日期及组合条件，也可传入条件 Headers。日期可带毫秒，签名时按 S3 HTTP 日期格式截去毫秒 |
 | 条件 PUT | If-Match，或 If-None-Match `*`；412 返回 `null`，409 等保留为错误 |
 | multipart | createMultipartUpload、同步 resumeMultipartUpload、uploadPart、complete、abort |
@@ -120,7 +120,10 @@ customMetadata 最多 64 个字段；UTF-8 后仍受 envelope 大小限制。
 超过预算会在写入前失败。自定义字段的 Unicode 和大小写保留。
 `uploaded` 的时间精度来自实际后端，TOS 为秒级，不使用本地时间伪造。
 
-LIST 为获得持久化 version 会额外 HEAD 每项，并按 include 决定是否返回 metadata。
+普通 PUT 新建的 version 为 32 位小写十六进制字符串。旧对象、分片和原生写入的版本值保持原样，调用方应按不透明字符串处理。
+HEAD 和完整 GET 的 `range` 从 0 开始，长度为对象大小。PUT、LIST 和分片完成结果不带 `range`。
+LIST 为获得持久化 version 会额外 HEAD 每项。启用 `r2_list_honor_include` 语义时，未请求的两类 metadata 分别返回空对象。
+无效或过期游标会报错，调用方应重新发起第一页请求。
 一页最多 8 个并发 HEAD，控制响应上限 1 MiB。游标绑定 bucket ID、prefix、delimiter、
 include，带 HMAC 和一小时有效期。对象并发删除时该项可能不出现在最终页中。
 
@@ -161,17 +164,19 @@ lifecycle，也不承诺 token 到期就自动清除后端分片；没有配置�
 提供有界本地缓存，业务预加载模块安装兼容 facade，无需修改业务的 compatibility flags。
 
 缓存按组织、Worker、环境和 cache name 隔离，同环境不同版本共享；validator 使用独立范围。
-URL 包括查询参数，不包括 fragment。内容只在当前 runtime 进程内有效，重启或调度到其他
+默认键使用包含查询参数、去除 fragment 的 URL。Request 的 `cf.cacheKey` 可用字符串覆盖整个 URL，长度上限为 8192 个 UTF-16 码元。自定义键和 URL 分开存储。不同 URL 使用同一自定义键会共享条目，仍受命名空间和 Vary 限制。
+命中响应带 `CF-Cache-Status: HIT`。内容只在当前 runtime 进程内有效，重启或调度到其他
 Pod 可能 miss；没有跨 Pod 复制或全局 purge。缓存数据与控制调用都不经过 krun-server。
 
 当前支持：
 
 - Cache-Control 的 s-maxage/max-age、Expires、Age 和常见状态码默认 TTL。
 - no-store/no-cache/private 与 Set-Cookie 不存储；支持 private=Set-Cookie 去除 cookie 后缓存。
-- Vary 变体、ETag/Last-Modified 条件读取、带 Content-Length 的单段 Range。
-- match/delete 的 ignoreMethod；delete 清理该 URL 的所有变体。
+- Vary 变体、ETag/Last-Modified 条件读取。非标准 UTC 日期的 If-Modified-Since 会被忽略。
+- Content-Length 与正文长度一致时可请求单段或多段 Range。最多 16 段。超限、带 Content-Encoding 的多段请求或组装后超过 4 MiB 时返回完整响应。
+- match/delete 支持 ignoreMethod 和 ignoreSearch。match 还支持 ignoreVary。delete 清理该键的所有变体。
 
-put 的非 GET、206 响应和 Vary `*` 会报错。不支持 ignoreSearch、ignoreVary、SWR、
+put 的非 GET、206 响应和 Vary `*` 会报错。不支持 SWR、
 stale-if-error、标签全局清理或 Cloudflare CDN/Tiered Cache。Cache-Tag 在读取结果中移除。
 默认 TTL 与语义参考 [Cloudflare Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/)
 和 [默认状态码 TTL](https://developers.cloudflare.com/cache/how-to/configure-cache-status-code/)。

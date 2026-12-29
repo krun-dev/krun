@@ -38,7 +38,9 @@ export default {
 
 可以使用 `caches.default`、`caches.open(name)` 和 cache 的 `put(request, response)`、`match(request)`、`delete(request)`。仅把缓存用于可丢失的加速数据：它是单个 runtime 进程内的有界缓存，重启或请求落到其他实例都可能 miss，`put` 成功也不保证实际存入。
 
-缓存按组织、Worker、环境和名称隔离；支持常见 TTL、Vary、条件读取和单段 Range。不要依赖跨实例共享、全局清理、`ignoreSearch`、`ignoreVary`、SWR 或 Cloudflare CDN 缓存。`put` 不接受非 GET、206 响应或 `Vary: *`。
+缓存按组织、Worker、环境和名称隔离。传入 `new Request(url, { cf: { cacheKey: "catalog-v1" } })` 可为读、写和删除指定相同的缓存键。此键替代整个 URL，涉及用户数据时需自行区分用户。命中响应带 `CF-Cache-Status: HIT`。
+
+支持常见 TTL、Vary、条件读取和带准确 Content-Length 的 Range。多段请求最多 16 段，带 Content-Encoding、超出段数或拼接后超过 4 MiB 时返回完整响应。`match` 支持 `ignoreSearch` 和 `ignoreVary`。不要依赖跨实例共享、全局清理、SWR 或 Cloudflare CDN 缓存。`put` 不接受非 GET、206 响应或 `Vary: *`。
 
 ## 构建和发布
 

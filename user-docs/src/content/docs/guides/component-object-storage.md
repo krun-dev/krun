@@ -27,7 +27,7 @@ krun 对象存储提供 Cloudflare R2 binding 的常用 API 子集，供 Workers
 | `get(key, options)` | 返回对象及 body；不存在时返回 `null`，条件不满足时可能只返回元数据 |
 | `put(key, value, options)` | 写入字符串、`ArrayBuffer`、typed array、`Blob`、`null` 或 `ReadableStream`；条件写入不满足时可返回 `null` |
 | `delete(key)` / `delete(keys)` | 删除一个或多个对象；数组最多 1000 项，批量删除不保证原子性 |
-| `list(options)` | 支持 `prefix`、`delimiter`、`limit`、`include`、`cursor` 和 `startAfter`。`startAfter` 与 `cursor` 互斥。`delimiter` 仅支持空值或 `/`，每页最多 64 项 |
+| `list(options)` | 支持 `prefix`、`delimiter`、`limit`、`include`、`cursor` 和 `startAfter`。续页可保留 `startAfter`，有效 `cursor` 优先。`delimiter` 仅支持空值或 `/`，每页最多 64 项 |
 | `createMultipartUpload(key, options)` | 创建分片上传，返回上传对象 |
 | `resumeMultipartUpload(key, uploadId)` | 同步恢复分片上传，返回上传对象 |
 | 上传对象的 `uploadPart()`、`complete()`、`abort()` | 上传分片、完成或取消上传；`complete()` 的分片清单须按编号升序 |
@@ -52,7 +52,11 @@ export default {
 };
 ```
 
-分页时根据 `truncated` 和返回的 `cursor` 继续请求，不要假设一次列出所有对象。Range 支持单段 offset/length、suffix 或单段 HTTP bytes range。key 不使用点路径段或反斜线。
+分页时根据 `truncated` 和返回的 `cursor` 继续请求，不要假设一次列出所有对象。无效或过期游标会报错，请从第一页重新列举。按 `include` 选择元数据时，未请求的字段组返回空对象。
+
+`head` 和完整 `get` 返回覆盖整个对象的 `range`。读取部分内容可用 offset/length、suffix 或单段 HTTP bytes range。多段 HTTP Range 会返回整个对象。对象的 `uploaded` 来自存储端，精度为秒。请将 `version` 和分片 ETag 作为不透明字符串使用，相同内容的分片可能返回相同 ETag。
+
+key 不能为空，不使用点路径段或反斜线。平台隔离前缀与 key 合计最多 1024 字节。元数据和版本等字段共用 1800 个 Base64 字符的存储预算。写入因超限失败时请缩短 key 或减少元数据。
 
 读取时可以组合 ETag 与日期条件。`onlyIf.uploadedBefore` 和 `onlyIf.uploadedAfter` 可接收带毫秒的 `Date`。S3 条件头只保留到秒，例如 `12:00:00.999Z` 按 `12:00:00Z` 比较。同一秒内要判断对象是否变化，请使用 ETag。
 
