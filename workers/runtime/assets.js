@@ -445,6 +445,14 @@ export function assetDecision(request, config, files, rules, binding = false) {
       }
     }
 
+    if (!rewrite) {
+      // Compare only after resolving a real file. Canonicalize each decoded
+      // segment independently so encoded delimiters cannot change the origin.
+      const canonical = path.split("/").map(encodeURIComponent).join("/");
+      if (canonical !== url.pathname) {
+        return { redirect: canonical + url.search, status: 307 };
+      }
+    }
     return hit;
   }
 
@@ -497,9 +505,7 @@ export function assetResponse(request, path, value, status = 200) {
       ? "public, max-age=31536000, immutable"
       : "public, max-age=300",
   });
-  const size = Number.isSafeInteger(value.size_bytes)
-    ? value.size_bytes
-    : value.bytes?.byteLength;
+  const size = Number.isSafeInteger(value.size_bytes) ? value.size_bytes : value.bytes?.byteLength;
   if (Number.isSafeInteger(size) && size >= 0) {
     headers.set("content-length", String(size));
   }

@@ -14,6 +14,7 @@ const files = new Map(
     "404.html",
     "folder/404.html",
     "raw.txt",
+    "[name].txt",
     "_headers",
     "_redirects",
   ].map((p) => ["/" + p, p]),
@@ -42,6 +43,14 @@ for (const [mode, canonicalFile, canonicalFolder] of [
     }
   }
 }
+assert.deepEqual(decide("/docs/[name].txt?q=[a]", { base_path: "/docs", html_handling: "none" }), {
+  redirect: "/docs/%5Bname%5D.txt?q=[a]",
+  status: 307,
+});
+assert.equal(decide("/%5Bname%5D.txt").file, "/[name].txt");
+assert.equal(decide("/%2Fraw.txt").redirect, "/raw.txt");
+assert.equal(decide("/[name].txt", { run_worker_first: ["/*"] }).redirect, undefined);
+assert.equal(decide("/[name].txt", { _redirects: "/[name].txt /raw.txt 200" }).file, "/raw.txt");
 assert.deepEqual(decide("/missing.html"), {}); // Don't redirect nonexistent pages.
 assert.equal(decide("/file.html", { html_handling: "none" }).file, "/file.html");
 assert.deepEqual(decide("/file", { html_handling: "none" }), {});
