@@ -164,9 +164,15 @@ export default class extends WorkerEntrypoint {
     if (new URL(request.url).pathname === '/cache-fixture') {
       const key = 'https://cached.fixture.test/item';
       if (request.method === 'POST') {
+        const custom = new Request(key, {cf:{cacheKey:'fixture-key'}});
+        await caches.default.put(custom, new Response('custom', {headers:{'Cache-Control':'max-age=60'}}));
         await caches.default.put(key, new Response('0123456789', {
           headers: {'Cache-Control':'max-age=60','Content-Length':'10','ETag':'"cache-v1"'},
         }));
+        const hit = await caches.default.match(custom);
+        if (await hit?.text() !== 'custom' || !await caches.default.delete(custom)) {
+          throw new Error('Custom cache key did not isolate entries');
+        }
         return new Response(null, {status:204});
       }
       if (request.method === 'DELETE') {
@@ -1102,6 +1108,10 @@ try {
     assert.equal(await (await requestWorker("/cache-fixture")).text(), "0123456789");
     const cachedRange = await requestWorker("/cache-fixture", { headers: { range: "bytes=3-5" } });
     assert.equal(cachedRange.status, 206);
+    assert.equal(cachedRange.headers.get("cf-cache-status"), "HIT");
+    const multi = await requestWorker("/cache-fixture", { headers: { range: "bytes=0-1,8-9" } });
+    assert.equal(multi.status, 206);
+    assert.match(await multi.text(), /Content-Range: bytes 8-9\/10\r\n\r\n89/);
     assert.equal(await cachedRange.text(), "345");
     assert.equal(
       (await requestWorker("/cache-fixture", { headers: { "if-none-match": '"cache-v1"' } }))

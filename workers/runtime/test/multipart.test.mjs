@@ -107,6 +107,14 @@ const upload = await bucket.createMultipartUpload("file.txt", {
 });
 const resumed = bucket.resumeMultipartUpload(upload.key, upload.uploadId);
 assert.equal(typeof resumed.then, "undefined", "resume must be synchronous");
+for (const invalid of [
+  bucket.resumeMultipartUpload("other", resumed.uploadId),
+  bucket.resumeMultipartUpload(resumed.key, "bad"),
+]) {
+  await assert.rejects(invalid.uploadPart(1, "fixture"), /uploadPart: .*10024/);
+  await assert.rejects(invalid.abort(), /abortMultipartUpload: .*10001/);
+}
+await assert.rejects(resumed.uploadPart(0, "fixture"), TypeError);
 assert.deepEqual(await resumed.uploadPart(1, "fixture"), { partNumber: 1, etag: "first" });
 const parts = [
   { partNumber: 1, etag: "first" },

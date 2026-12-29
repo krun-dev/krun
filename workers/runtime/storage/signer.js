@@ -128,9 +128,6 @@ function listingOptions(options) {
   }
   if (options.startAfter !== undefined) {
     logicalKey(options.startAfter, true);
-    if (options.cursor !== undefined) {
-      throw new TypeError("startAfter cannot be combined with cursor");
-    }
   }
   if (
     options.limit !== undefined &&
@@ -198,13 +195,18 @@ export async function createMultipartToken(grant, key, uploadId, version) {
   return payload + "." + b64(await hmac(grant.cursor_key, "multipart\0" + payload));
 }
 
+// Expose only a single failure category across the signer boundary.
+export class InvalidUpload extends TypeError {
+  code = "INVALID_UPLOAD";
+}
+
 async function openMultipart(grant, key, token) {
   if (typeof token !== "string" || token.length > 8192 || !grant.cursor_key) {
-    throw new TypeError("Invalid multipart uploadId");
+    throw new InvalidUpload("Invalid multipart uploadId");
   }
   const parts = token.split(".");
   if (parts.length !== 2) {
-    throw new TypeError("Invalid multipart uploadId");
+    throw new InvalidUpload("Invalid multipart uploadId");
   }
   const expected = new Uint8Array(await hmac(grant.cursor_key, "multipart\0" + parts[0]));
   let signature;
@@ -213,7 +215,7 @@ async function openMultipart(grant, key, token) {
     signature = unb64(parts[1]);
     payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(unb64(parts[0])));
   } catch {
-    throw new TypeError("Invalid multipart uploadId");
+    throw new InvalidUpload("Invalid multipart uploadId");
   }
   let difference = expected.length ^ signature.length;
   for (let index = 0; index < expected.length; index++) {
@@ -232,7 +234,7 @@ async function openMultipart(grant, key, token) {
     typeof payload.version !== "string" ||
     !/^[a-f0-9-]{36}$/.test(payload.version)
   ) {
-    throw new TypeError("Multipart scope or expiry mismatch");
+    throw new InvalidUpload("Multipart scope or expiry mismatch");
   }
   return payload;
 }
@@ -294,7 +296,9 @@ export async function prepareStorageRequest(grant, operation, key, options = {})
     if (params.delimiter) {
       query.delimiter = params.delimiter;
     }
-    if (options.cursor) {
+    // A continuation already carries the start position. Callers can reuse
+    // their first-page options, but only a verified cursor can advance it.
+    if (options.cursor !== undefined) {
       query["continuation-token"] = await openCursor(grant, options.cursor, params);
     } else if (options.startAfter) {
       if (encoder.encode(grant.prefix + options.startAfter).length > 1024) {
@@ -329,6 +333,9 @@ export async function prepareStorageRequest(grant, operation, key, options = {})
       query.uploads = "";
     }
     version = crypto.randomUUID();
+    if (operation === "put") {
+      version = version.replaceAll("-", "");
+    }
     headers = {
       ...conditions(options.onlyIf, true),
       ...encodeMetadata(version, options),

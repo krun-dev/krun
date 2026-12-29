@@ -246,6 +246,7 @@ export function objectMetadata(key, response, body = false, abort = () => {}) {
     object.range = { offset: Number(match[1]), length: Number(match[2]) - Number(match[1]) + 1 };
   }
   if (body) {
+    object.range ??= { offset: 0, length: size };
     const encoding = response.headers.get("content-encoding");
     if (encoding && encoding.toLowerCase() !== "identity") {
       throw new Error("Storage did not preserve raw object bytes");

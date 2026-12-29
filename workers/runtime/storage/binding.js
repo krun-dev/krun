@@ -122,6 +122,33 @@ async function bytesForPutValue(value) {
   return null;
 }
 
+function checksumError(name, provided, actual) {
+  return new Error(
+    [
+      "put: The " + name + " checksum you specified did not match what we received.",
+      "You provided a " + name + " checksum with value: " + provided,
+      "Actual " + name + " was: " + actual + " (10037)",
+    ].join("\n"),
+  );
+}
+
+function checkKeyLength(method, key) {
+  if (
+    typeof key === "string" &&
+    (key.length > 1024 || new TextEncoder().encode(key).length > 1024)
+  ) {
+    throw new TypeError(method + ": The specified object name is not valid. (10020)");
+  }
+}
+
+function missingUpload() {
+  return new Error("uploadPart: The specified multipart upload does not exist. (10024)");
+}
+
+function rangeError() {
+  return new Error("get: The requested range is not satisfiable (10039)");
+}
+
 async function computePutChecksums(value, options) {
   const requested = {};
   const cleaned = { ...options };
@@ -144,7 +171,7 @@ async function computePutChecksums(value, options) {
   }
   const computed = { md5: md5Hex(bytes) };
   if (requested.md5 !== undefined && requested.md5 !== computed.md5) {
-    throw new Error("R2 PUT checksum mismatch (md5)");
+    throw checksumError("MD5", requested.md5, computed.md5);
   }
   for (const [name, expected] of Object.entries(requested)) {
     if (name === "md5") {
@@ -153,7 +180,7 @@ async function computePutChecksums(value, options) {
     const digest = await crypto.subtle.digest(checksumAlgorithms[name], bytes);
     const actual = bytesToHex(new Uint8Array(digest));
     if (actual !== expected) {
-      throw new Error("R2 PUT checksum mismatch (" + name + ")");
+      throw checksumError(checksumAlgorithms[name], expected, actual);
     }
     computed[name] = actual;
   }
@@ -174,7 +201,11 @@ export function createStorageSigner(capability) {
     const result = await response.json();
     if (!response.ok) {
       if (result.type === "TypeError") {
-        throw new TypeError(result.error);
+        const error = new TypeError(result.error);
+        if (result.code === "INVALID_UPLOAD") {
+          error.code = result.code;
+        }
+        throw error;
       }
       throw new Error(result.error || "Storage signer unavailable");
     }
@@ -213,7 +244,8 @@ export function createR2Bucket(signer, transport, profile = {}) {
     }
     if (out.range instanceof Headers) {
       const value = out.range.get("range");
-      if (value === null) {
+      // A multi-range HTTP request reads the full R2 object.
+      if (value === null || /^bytes=(?:\d+-\d*|-\d+)(?:\s*,\s*(?:\d+-\d*|-\d+))+$/.test(value)) {
         delete out.range;
       } else {
         const match = value.match(/^bytes=(\d*)-(\d*)$/);
@@ -253,7 +285,18 @@ export function createR2Bucket(signer, transport, profile = {}) {
     return true;
   }
   const send = async (operation, key, options = {}, body) => {
-    const signed = await signer.sign(operation, key, normalize(options));
+    const signed = await signer.sign(operation, key, normalize(options)).catch((error) => {
+      // The isolated signer deliberately hides which upload ID check failed.
+      if (error?.code === "INVALID_UPLOAD" && operation === "multipart-part") {
+        throw missingUpload();
+      }
+      if (error?.code === "INVALID_UPLOAD" && operation === "multipart-abort") {
+        throw new Error(
+          "abortMultipartUpload: We encountered an internal error. Please try again. (10001)",
+        );
+      }
+      throw error;
+    });
     const controller = new AbortController();
     return {
       signed,
@@ -271,6 +314,7 @@ export function createR2Bucket(signer, transport, profile = {}) {
     };
   };
   const head = async (key, options = {}) => {
+    checkKeyLength("head", key);
     const { response } = await send("head", key, options);
     if (response.status === 404) {
       await response.body?.cancel();
@@ -333,15 +377,20 @@ export function createR2Bucket(signer, transport, profile = {}) {
         ) {
           throw new TypeError("Invalid multipart part value");
         }
+        checkKeyLength("uploadPart", key);
         const { response } = await send("multipart-part", key, { uploadId, partNumber }, value);
         await response.body?.cancel();
         const tag = response.headers.get("etag");
+        if (response.status === 404) {
+          throw missingUpload();
+        }
         if (!response.ok || !tag) {
           throw new Error("R2 multipart part upload failed (" + response.status + ")");
         }
         return { partNumber, etag: etag(tag) };
       },
       async abort() {
+        checkKeyLength("abortMultipartUpload", key);
         const { response } = await send("multipart-abort", key, { uploadId });
         await response.body?.cancel();
         if (!response.ok && response.status !== 404) {
@@ -349,6 +398,7 @@ export function createR2Bucket(signer, transport, profile = {}) {
         }
       },
       async complete(parts) {
+        checkKeyLength("completeMultipartUpload", key);
         if (!Array.isArray(parts) || !parts.length || parts.length > 10000) {
           throw new TypeError("Invalid multipart parts");
         }
@@ -452,9 +502,19 @@ export function createR2Bucket(signer, transport, profile = {}) {
     });
   }
   return Object.freeze({
-    head,
+    async head(key, options) {
+      const object = await head(key, options);
+      if (object) {
+        object.range = { offset: 0, length: object.size };
+      }
+      return object;
+    },
     async get(key, options = {}) {
+      checkKeyLength("get", key);
       options = normalize(options);
+      if (options.range?.length === 0 || options.range?.suffix === 0) {
+        throw rangeError();
+      }
       for (let attempt = 0; attempt < 2; attempt++) {
         const { response, controller } = await send("get", key, options);
         if (response.status === 404) {
@@ -471,6 +531,9 @@ export function createR2Bucket(signer, transport, profile = {}) {
         }
         if (!response.ok) {
           await response.body?.cancel();
+          if (response.status === 416) {
+            throw rangeError();
+          }
           throw new Error("R2 GET failed (" + response.status + ")");
         }
         try {
@@ -493,6 +556,7 @@ export function createR2Bucket(signer, transport, profile = {}) {
       ) {
         throw new TypeError("Invalid R2 value");
       }
+      checkKeyLength("put", key);
       const preparedOptions = await computePutChecksums(value, options);
       const signed = await signer.sign("put", key, normalize(preparedOptions));
       const response = await transport.fetch(signed.url, {
@@ -520,6 +584,9 @@ export function createR2Bucket(signer, transport, profile = {}) {
       if (list.length > 1000) {
         throw new TypeError("At most 1000 keys may be deleted");
       }
+      for (const key of list) {
+        checkKeyLength("delete", key);
+      }
       // Bounded batches preserve per-key errors instead of accepting an S3
       // HTTP 200 that can contain partial DeleteObjects failures.
       for (let offset = 0; offset < list.length; offset += 8) {
@@ -535,6 +602,12 @@ export function createR2Bucket(signer, transport, profile = {}) {
       }
     },
     async list(options = {}) {
+      if (
+        options.limit !== undefined &&
+        (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 1000)
+      ) {
+        throw new TypeError("list: MaxKeys params must be positive integer <= 1000. (10022)");
+      }
       if (profile.legacyListInclude) {
         options = { ...options, include: ["httpMetadata", "customMetadata"] };
       }
@@ -557,10 +630,11 @@ export function createR2Bucket(signer, transport, profile = {}) {
               return null;
             }
             if (!options.include?.includes("httpMetadata")) {
-              delete object.httpMetadata;
+              object.httpMetadata = {};
+              object.writeHttpMetadata = () => {};
             }
             if (!options.include?.includes("customMetadata")) {
-              delete object.customMetadata;
+              object.customMetadata = {};
             }
             return object;
           }),
@@ -585,6 +659,7 @@ export function createR2Bucket(signer, transport, profile = {}) {
       return { objects, truncated, cursor, delimitedPrefixes };
     },
     async createMultipartUpload(key, options = {}) {
+      checkKeyLength("createMultipartUpload", key);
       const { signed, xml } = await multipartXML("multipart-create", key, normalize(options));
       const uploadId = xmlTag(xml, "UploadId");
       if (!/<InitiateMultipartUploadResult(?:\s|>)/.test(xml) || !uploadId) {

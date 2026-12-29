@@ -50,3 +50,19 @@ test("preserve actual assertion and failure line without dynamic UUIDs or source
     line: 140,
   });
 });
+
+test("only normalize identical seconds truncated to Last-Modified precision", () => {
+  function observed(start, received) {
+    const error = new Error(
+      "expect(received).toBeGreaterThanOrEqual(expected)\n\nExpected: >= " +
+        start +
+        "\nReceived:    " +
+        received,
+    );
+    return failure(error).message;
+  }
+  const known = observed(1798528118625, 1798528118000);
+  assert.equal(known, observed(1798528123999, 1798528123000));
+  assert.notEqual(known, observed(1798528118625, 1798528117000));
+  assert.notEqual(known, observed(1798528118625, 1798528118001));
+});

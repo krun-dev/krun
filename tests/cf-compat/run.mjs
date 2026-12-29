@@ -120,6 +120,12 @@ await withMinio(process.argv[2], (makeBucket) =>
     // Isolation is in the physical prefix. Public keys have no additional namespace.
     ctx.ns = "";
     ctx.r2 = { ...makeBucket(c.line) };
+    // Keep the real clock and upstream assertions. Starting just before a
+    // second rolls over can hide Last-Modified precision differences.
+    const ms = Date.now() % 1000;
+    if (ms === 0 || ms >= 700) {
+      await new Promise((resolve) => setTimeout(resolve, ms === 0 ? 10 : 1010 - ms));
+    }
     await c.run({ expect });
   }),
 );

@@ -4,10 +4,22 @@ import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
 
 export function failure(error) {
   // Playwright appends source excerpts and local stack paths to toThrow().
-  const message = stripVTControlCharacters(error.message)
+  let message = stripVTControlCharacters(error.message)
     .split(/\n\s+(?:at |\d+ \|)/)[0]
     .trim()
     .replace(/(Received string:\s+")[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"/g, '$1<UUID>"');
+  // Only normalize exact whole-second truncation. A stale object, a different
+  // rounding direction or another failing assertion must still break CI.
+  const timing = message.match(
+    /^expect\(received\)\.toBeGreaterThanOrEqual\(expected\)\n\nExpected: >= (\d{13})\nReceived:\s+(\d{13})$/,
+  );
+  if (
+    timing &&
+    Number(timing[1]) > Number(timing[2]) &&
+    Math.floor(Number(timing[1]) / 1000) * 1000 === Number(timing[2])
+  ) {
+    message = "Expected >= start, received start truncated to whole seconds";
+  }
   const frames = error.stack.slice(error.stack.indexOf(error.message) + error.message.length);
   const line = frames.match(/(?:cache|r2)\.spec\.ts:(\d+)/)?.[1];
   return { type: error.matcherResult?.name ?? error.name, line: Number(line) || null, message };

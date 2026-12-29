@@ -12,7 +12,12 @@ import {
   workerFirst,
 } from "./assets.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { prepareStorageRequest, createCursor, createMultipartToken } from "./storage/signer.js";
+import {
+  prepareStorageRequest,
+  createCursor,
+  createMultipartToken,
+  InvalidUpload,
+} from "./storage/signer.js";
 import { cacheRequest, createCacheStorage } from "./cache.js";
 import { signRequest } from "./storage/signature.js";
 import { serviceCall, serviceRequest } from "./service.js";
@@ -506,6 +511,7 @@ export class VersionStorage extends WorkerEntrypoint {
       return json(
         {
           type: invalid ? "TypeError" : "Error",
+          code: error instanceof InvalidUpload ? error.code : undefined,
           error: invalid ? "Invalid storage signing options" : "Storage signer unavailable",
         },
         invalid ? 400 : 503,
@@ -2696,7 +2702,9 @@ async function serveWorkerRequest(
         ? siteBarResponse(
             env,
             cached,
-            cached.headers.has("content-length") ? Number(cached.headers.get("content-length")) : null,
+            cached.headers.has("content-length")
+              ? Number(cached.headers.get("content-length"))
+              : null,
             globalSiteBar,
           )
         : cached;
@@ -2783,7 +2791,13 @@ async function serveWorkerRequest(
   if (!response && manifest.config) {
     const assetRequest =
       showBar && !immutable && request.headers.has("if-none-match")
-        ? new Request(request, { headers: (() => { const h = new Headers(request.headers); h.delete("if-none-match"); return h; })() })
+        ? new Request(request, {
+            headers: (() => {
+              const h = new Headers(request.headers);
+              h.delete("if-none-match");
+              return h;
+            })(),
+          })
         : request;
     response = await staticAssetResponse(env, d, assetRequest, manifest, false, hit);
     asset = Boolean(response);

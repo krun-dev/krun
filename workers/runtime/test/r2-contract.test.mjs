@@ -92,7 +92,7 @@ const conditional = await prepareStorageRequest(grant, "put", "key", {
   onlyIf: { etagDoesNotMatch: "*" },
 });
 assert.equal(conditional.headers["if-none-match"], "*");
-assert.ok(conditional.version);
+assert.match(conditional.version, /^[0-9a-f]{32}$/);
 
 const options = { prefix: "folder/", delimiter: "/", include: ["customMetadata"] };
 const flatList = await prepareStorageRequest(grant, "list", "", { delimiter: "" });
@@ -105,6 +105,16 @@ const page = await prepareStorageRequest(grant, "list", "", { ...options, cursor
 const pageURL = new URL(page.url);
 assert.equal(pageURL.searchParams.get("continuation-token"), "opaque+/=upstream-token");
 assert.equal(pageURL.searchParams.get("prefix"), grant.prefix + options.prefix);
+const continued = await prepareStorageRequest(grant, "list", "", {
+  ...options,
+  cursor,
+  startAfter: "folder/item-1",
+});
+assert.equal(new URL(continued.url).searchParams.has("start-after"), false);
+assert.equal(
+  new URL(continued.url).searchParams.get("continuation-token"),
+  "opaque+/=upstream-token",
+);
 const [payload, signature] = cursor.split(".");
 // Changing the final Base64URL character can change only unused padding bits.
 const tampered = payload + "." + (signature[0] === "A" ? "B" : "A") + signature.slice(1);
@@ -205,7 +215,9 @@ const plainGet = await noRangeHeaders.get("key", {
   range: new Headers(),
   onlyIf: new Headers(),
 });
+assert.deepEqual(plainGet.range, { offset: 0, length: 5 });
 assert.equal(await plainGet.text(), "hello");
+assert.equal(plainGet.uploaded.getTime(), Date.parse("Wed, 04 Nov 2026 01:00:00 GMT"));
 
 const notModified = createR2Bucket(
   { sign: (operation, key, opts) => prepareStorageRequest(grant, operation, key, opts) },
@@ -262,6 +274,8 @@ await assert.rejects(bulk.delete(keys), {
   message: "At most 1000 keys may be deleted",
 });
 assert.equal(deletes, 0);
+await assert.rejects(bulk.delete(["valid", "汉".repeat(342)]), /delete: .*10020/);
+assert.equal(deletes, 0);
 await bulk.delete(keys.slice(1));
 assert.equal(deletes, 1000);
 
@@ -300,11 +314,11 @@ assert.ok(putResult.checksums.sha256 instanceof ArrayBuffer);
 assert.equal(putResult.checksums.sha256.byteLength, 32);
 await assert.rejects(
   checksumBucket.put("hello.txt", "hello", { md5: "0".repeat(32) }),
-  /checksum mismatch/,
+  /MD5 checksum .*10037/s,
 );
 await assert.rejects(
   checksumBucket.put("hello.txt", "hello", { sha256: "0".repeat(64) }),
-  /checksum mismatch/,
+  /SHA-256 checksum .*10037/s,
 );
 await assert.rejects(
   checksumBucket.put(
