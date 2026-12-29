@@ -203,17 +203,18 @@ func (a *WranglerTOMLAssets) WranglerAssets() *WranglerAssets {
 	return out
 }
 
-// workerCompatibilityDate is validated loosely: wrangler requires yyyy-mm-dd,
-// and accepting anything else would silently change runtime behaviour.
-const WorkerMinimumCompatibilityDate = "2021-11-02"
-
-const WorkerDefaultCompatibilityDate = "2026-09-28"
+// Keep projects without an explicit date on their original semantics when workerd is upgraded.
+const (
+	WorkerMinimumCompatibilityDate = "2021-11-02"
+	WorkerDefaultCompatibilityDate = "2026-09-28"
+	WorkerMaximumCompatibilityDate = "2026-12-25"
+)
 
 var WorkerCompatibilityDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 var WorkerCompatibilityFlag = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
-// normalizeWorkerCompatibility makes runtime semantics immutable build input.
+// NormalizeWorkerCompatibility makes runtime semantics immutable build input.
 // The upper bound tracks the workerd version shipped by workers/runtime; a
 // future compatibility date cannot be promised until that binary is upgraded.
 func NormalizeWorkerCompatibility(date string, flags []string) (string, []string, error) {
@@ -224,8 +225,8 @@ func NormalizeWorkerCompatibility(date string, flags []string) (string, []string
 	if err != nil || !WorkerCompatibilityDate.MatchString(date) || parsed.Format("2006-01-02") != date {
 		return "", nil, fmt.Errorf("compatibility_date must be a valid yyyy-mm-dd date")
 	}
-	if date > WorkerDefaultCompatibilityDate {
-		return "", nil, fmt.Errorf("compatibility_date %s is newer than the supported workerd date %s", date, WorkerDefaultCompatibilityDate)
+	if date > WorkerMaximumCompatibilityDate {
+		return "", nil, fmt.Errorf("compatibility_date %s is newer than the supported workerd date %s", date, WorkerMaximumCompatibilityDate)
 	}
 	if date < WorkerMinimumCompatibilityDate {
 		return "", nil, fmt.Errorf("compatibility_date %s is older than the Workers runtime minimum %s", date, WorkerMinimumCompatibilityDate)

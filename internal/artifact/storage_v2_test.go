@@ -264,7 +264,7 @@ func TestParseWorkerV2RejectsInvalidMetadataAndModules(t *testing.T) {
 		name   string
 		mutate func(*workerartifact.WorkerManifest, map[string][]byte)
 	}{
-		{name: "future compatibility date", mutate: func(m *workerartifact.WorkerManifest, _ map[string][]byte) { m.CompatibilityDate = "2026-09-29" }},
+		{name: "future compatibility date", mutate: func(m *workerartifact.WorkerManifest, _ map[string][]byte) { m.CompatibilityDate = "2026-12-26" }},
 		{name: "duplicate compatibility flag", mutate: func(m *workerartifact.WorkerManifest, _ map[string][]byte) {
 			m.CompatibilityFlags = []string{"nodejs_compat", "nodejs_compat"}
 		}},

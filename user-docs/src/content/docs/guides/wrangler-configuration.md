@@ -22,7 +22,7 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | 字段 | 支持范围 |
 | --- | --- |
 | `main` | 模块格式的 JavaScript、JSX、TypeScript、TSX 入口；入口文件可由构建生成。最终主模块必须是 ESM，提供 `fetch` handler |
-| `compatibility_date` | 当前接受 `2021-11-02` 至 `2026-09-28`（含首尾）；省略时平台默认使用 `2026-09-28` |
+| `compatibility_date` | 当前接受 `2021-11-02` 至 `2026-12-25`（含首尾）。省略时平台默认使用 `2026-09-28` |
 | `compatibility_flags` | 传入固定的 workerd 运行时，支持 `nodejs_compat`；最多 32 个、不重复。具体 flag 必须由运行时支持，不能据此假设完整 Node.js 或任意 npm 包可用 |
 | `build.command` | 支持自定义构建；仓库构建有此命令时由 Wrangler 执行，否则有 `package.json` 的 `scripts.build` 时先执行该脚本 |
 | `rules` | 支持 `type`、`globs`、`fallthrough`；类型为 `ESModule`、`CommonJS`、`Text`、`Data`、`CompiledWasm`。CommonJS 可作为依赖模块，不能作为主入口 |

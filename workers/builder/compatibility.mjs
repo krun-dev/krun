@@ -1,5 +1,6 @@
 export const COMPATIBILITY_DATE_MIN = "2021-11-02";
-export const COMPATIBILITY_DATE_MAX = "2026-09-28";
+export const COMPATIBILITY_DATE_DEFAULT = "2026-09-28";
+export const COMPATIBILITY_DATE_MAX = "2026-12-25";
 
 export function isSupportedCompatibilityDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {

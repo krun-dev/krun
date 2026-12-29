@@ -1,9 +1,11 @@
 package artifact
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -28,8 +30,8 @@ func TestCompatibilityDateBoundsStayInSyncAcrossLanguages(t *testing.T) {
 		if minMatch[1] != WorkerMinimumCompatibilityDate {
 			t.Errorf("%s min compatibility date = %q, want %q (Go WorkerMinimumCompatibilityDate)", relPath, minMatch[1], WorkerMinimumCompatibilityDate)
 		}
-		if maxMatch[1] != WorkerDefaultCompatibilityDate {
-			t.Errorf("%s max compatibility date = %q, want %q (Go WorkerDefaultCompatibilityDate)", relPath, maxMatch[1], WorkerDefaultCompatibilityDate)
+		if maxMatch[1] != WorkerMaximumCompatibilityDate {
+			t.Errorf("%s max compatibility date = %q, want %q (Go WorkerMaximumCompatibilityDate)", relPath, maxMatch[1], WorkerMaximumCompatibilityDate)
 		}
 	}
 
@@ -56,14 +58,31 @@ func TestCompatibilityDateBoundsStayInSyncAcrossLanguages(t *testing.T) {
 		)
 	}
 
+	// Pin the ceiling to the engine version without moving the fallback date.
+	raw, err := os.ReadFile(filepath.Join(root, "workers", "runtime", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	version := manifest.Dependencies["workerd"]
+	wantPrefix := "1." + strings.ReplaceAll(WorkerMaximumCompatibilityDate, "-", "") + "."
+	if !strings.HasPrefix(version, wantPrefix) {
+		t.Fatalf("runtime workerd %q does not match compatibility ceiling %s", version, WorkerMaximumCompatibilityDate)
+	}
+
 	// Boundary checks on NormalizeWorkerCompatibility
-	for _, valid := range []string{WorkerMinimumCompatibilityDate, WorkerDefaultCompatibilityDate} {
+	for _, valid := range []string{WorkerMinimumCompatibilityDate, WorkerDefaultCompatibilityDate, "2026-12-22", WorkerMaximumCompatibilityDate} {
 		got, _, err := NormalizeWorkerCompatibility(valid, nil)
 		if err != nil || got != valid {
 			t.Errorf("NormalizeWorkerCompatibility(%q) = %q, %v; want valid", valid, got, err)
 		}
 	}
-	for _, invalid := range []string{"2021-11-01", "2026-09-29", "2025-02-29", "not-a-date"} {
+	for _, invalid := range []string{"2021-11-01", "2026-12-26", "2025-02-29", "not-a-date"} {
 		if _, _, err := NormalizeWorkerCompatibility(invalid, nil); err == nil {
 			t.Errorf("NormalizeWorkerCompatibility(%q) succeeded, want error", invalid)
 		}

@@ -11,6 +11,31 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 
 迁移前先读 [Cloudflare 兼容性差异](/docs/guides/cloudflare-compatibility-gaps.html)，核对 Assets、Cache 和 R2 已知差异、未执行用例及迁移建议。
 
+## 请求重定向与兼容日期
+
+`compatibility_date` 支持 `2021-11-02` 至 `2026-12-25`。省略日期时平台沿用 `2026-09-28`。自建环境请先核对实际部署的 workerd、Builder 和控制面版本。
+
+| `redirect` | 行为 |
+| --- | --- |
+| `follow` | 自动跟随重定向 |
+| `manual` | 将重定向响应交给应用处理。调用方需要自行检查状态码 |
+| `error` | 收到重定向时拒绝请求。自 `2026-12-22` 起默认支持，更早的日期需在 `compatibility_flags` 中加入 `fetch_redirect_error` |
+
+旧日期仅开启 `nodejs_compat` 时，构造 `redirect: "error"` 的请求就会抛出 `TypeError`。以下代码可在 Worker 中验证当前配置，无需访问网络。
+
+```js
+new Request("https://example.invalid/", { redirect: "error" });
+```
+
+如果希望拒绝跳转并兼容旧日期，可以使用 `manual` 并检查 `response.ok`。构建成功后，仍要在目标运行池验证请求行为。
+
+```js
+const response = await fetch(url, { redirect: "manual" });
+if (!response.ok) {
+  throw new Error(`Unexpected HTTP status ${response.status}`);
+}
+```
+
 ## 开发者阅读列表
 
 先了解 krun 提供的能力，再按任务查询官方 API 写法：

@@ -1,5 +1,5 @@
 export const COMPATIBILITY_DATE_MIN = "2021-11-02";
-export const COMPATIBILITY_DATE_MAX = "2026-09-28";
+export const COMPATIBILITY_DATE_MAX = "2026-12-25";
 
 export function validateArtifactManifest(manifest, descriptor, helpers) {
   const { exactKeys, safeModuleName, sameStrings } = helpers;

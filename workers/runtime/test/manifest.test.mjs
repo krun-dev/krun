@@ -29,7 +29,7 @@ function validManifest(overrides = {}) {
 }
 
 test("validateArtifactManifest accepts valid bundle manifests at boundary dates", () => {
-  for (const date of [COMPATIBILITY_DATE_MIN, COMPATIBILITY_DATE_MAX]) {
+  for (const date of [COMPATIBILITY_DATE_MIN, "2026-09-28", "2026-12-22", COMPATIBILITY_DATE_MAX]) {
     const manifest = validManifest({ compatibility_date: date });
     validateArtifactManifest(
       manifest,
@@ -48,7 +48,11 @@ test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and 
     () =>
       validateArtifactManifest(
         validManifest({ compatibility_date: "2021-11-01" }),
-        { profile: "workerd-bundle-v2", compatibility_date: "2021-11-01", compatibility_flags: ["nodejs_compat"] },
+        {
+          profile: "workerd-bundle-v2",
+          compatibility_date: "2021-11-01",
+          compatibility_flags: ["nodejs_compat"],
+        },
         helpers,
       ),
     /artifact manifest unsupported/,
@@ -56,8 +60,12 @@ test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and 
   assert.throws(
     () =>
       validateArtifactManifest(
-        validManifest({ compatibility_date: "2026-09-29" }),
-        { profile: "workerd-bundle-v2", compatibility_date: "2026-09-29", compatibility_flags: ["nodejs_compat"] },
+        validManifest({ compatibility_date: "2026-12-26" }),
+        {
+          profile: "workerd-bundle-v2",
+          compatibility_date: "2026-12-26",
+          compatibility_flags: ["nodejs_compat"],
+        },
         helpers,
       ),
     /artifact manifest unsupported/,
@@ -66,7 +74,11 @@ test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and 
     () =>
       validateArtifactManifest(
         validManifest({ compatibility_flags: ["nodejs_compat", "nodejs_compat"] }),
-        { profile: "workerd-bundle-v2", compatibility_date: COMPATIBILITY_DATE_MAX, compatibility_flags: ["nodejs_compat", "nodejs_compat"] },
+        {
+          profile: "workerd-bundle-v2",
+          compatibility_date: COMPATIBILITY_DATE_MAX,
+          compatibility_flags: ["nodejs_compat", "nodejs_compat"],
+        },
         helpers,
       ),
     /artifact manifest unsupported/,
@@ -75,7 +87,11 @@ test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and 
     () =>
       validateArtifactManifest(
         validManifest(),
-        { profile: "workerd-bundle-v2", compatibility_date: COMPATIBILITY_DATE_MIN, compatibility_flags: ["nodejs_compat"] },
+        {
+          profile: "workerd-bundle-v2",
+          compatibility_date: COMPATIBILITY_DATE_MIN,
+          compatibility_flags: ["nodejs_compat"],
+        },
         helpers,
       ),
     /artifact compatibility mismatch/,

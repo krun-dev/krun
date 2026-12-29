@@ -9,6 +9,11 @@ import {execFileSync, spawn} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {isSupportedCompatibilityDate} from '../compatibility.mjs';
+
+assert.equal(isSupportedCompatibilityDate('2026-12-22'), true);
+assert.equal(isSupportedCompatibilityDate('2026-12-25'), true);
+assert.equal(isSupportedCompatibilityDate('2026-12-26'), false);
 
 const sha = raw => createHash('sha256').update(raw).digest('hex');
 const here = dirname(fileURLToPath(import.meta.url));
@@ -97,7 +102,7 @@ mkdirSync(join(scratch, 'input'), {recursive: true});
 mkdirSync(workDir, {recursive: true});
 const input = {
   entrypoint: 'index.ts',
-  compatibility_date: '2026-09-28',
+  // Omit the date to exercise the stable default independently of the latest engine.
   compatibility_flags: ['nodejs_compat'],
   source_url: `http://127.0.0.1:${port}/source`,
   assets: {directory: 'public', binding: 'ASSETS', run_worker_first: ['/api/*'], not_found_handling: 'single-page-application', html_handling: 'auto-trailing-slash'},

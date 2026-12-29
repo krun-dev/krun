@@ -102,13 +102,13 @@ func TestResolveWranglerCompatibility(t *testing.T) {
 		t.Fatalf("resolved compatibility: %q %v %v", date, flags, err)
 	}
 	date, flags, err = workerartifact.ResolveWranglerCompatibility(nil)
-	if err != nil || date != workerartifact.WorkerDefaultCompatibilityDate || len(flags) != 0 {
+	if err != nil || date != "2026-09-28" || len(flags) != 0 {
 		t.Fatalf("default compatibility: %q %v %v", date, flags, err)
 	}
 	for _, cfg := range []*workerartifact.WranglerConfig{
 		{CompatibilityDate: "2026-02-30"},
 		{CompatibilityDate: "2021-11-01"},
-		{CompatibilityDate: "2026-09-29"},
+		{CompatibilityDate: "2026-12-26"},
 		{CompatibilityFlags: []string{"nodejs-compat"}},
 		{CompatibilityFlags: []string{"nodejs_compat", "nodejs_compat"}},
 	} {
