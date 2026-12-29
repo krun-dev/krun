@@ -85,6 +85,8 @@ function parseMetadata(request) {
     metadata.name.length > 1025 ||
     typeof metadata.url !== "string" ||
     metadata.url.length > 8192 ||
+    (metadata.cacheKey !== undefined &&
+      (typeof metadata.cacheKey !== "string" || metadata.cacheKey.length > 8192)) ||
     !Array.isArray(metadata.requestHeaders) ||
     metadata.requestHeaders.length > 100 ||
     (metadata.ignoreSearch !== undefined && typeof metadata.ignoreSearch !== "boolean") ||
@@ -109,20 +111,83 @@ function parseMetadata(request) {
   };
 }
 
+function rangeResponse(bytes, headers, value) {
+  if (!/^bytes=/i.test(value)) {
+    return;
+  }
+  const parts = value.slice(6).split(",", 17);
+  if (parts.length > 16 || (parts.length > 1 && headers.has("content-encoding"))) {
+    return;
+  }
+  const ranges = [];
+  const length = bytes.byteLength;
+  for (const part of parts) {
+    const match = part.trim().match(/^(\d*)-(\d*)$/);
+    if (!match || (!match[1] && !match[2])) {
+      return;
+    }
+    const start = match[1] ? Number(match[1]) : Math.max(0, length - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(Number(match[2]), length - 1) : length - 1;
+    if (start <= end && start < length) {
+      ranges.push({
+        range: "bytes " + start + "-" + end + "/" + length,
+        body: bytes.subarray(start, end + 1),
+      });
+    }
+  }
+  if (!ranges.length) {
+    headers.set("content-range", "bytes */" + length);
+    headers.delete("content-length");
+    return new Response(null, { status: 416, headers });
+  }
+  if (ranges.length === 1) {
+    headers.set("content-range", ranges[0].range);
+    headers.set("content-length", String(ranges[0].body.byteLength));
+    return new Response(ranges[0].body, { status: 206, headers, encodeBody: "manual" });
+  }
+
+  // Ignore excessive overlapping ranges before copying any cached bytes.
+  const boundary = crypto.randomUUID();
+  const type = headers.get("content-type") || "application/octet-stream";
+  const end = "--" + boundary + "--";
+  let size = end.length;
+  const chunks = [];
+  for (const { range, body } of ranges) {
+    const prefix = encoder.encode(
+      "--" + boundary + "\r\nContent-Type: " + type + "\r\nContent-Range: " + range + "\r\n\r\n",
+    );
+    size += prefix.length + body.byteLength + 2;
+    if (size > maxEntryBytes) {
+      return;
+    }
+    chunks.push(prefix, body, "\r\n");
+  }
+  headers.delete("content-range");
+  headers.set("content-type", "multipart/byteranges; boundary=" + boundary);
+  headers.set("content-length", String(size));
+  return new Response(new Blob([...chunks, end]), { status: 206, headers });
+}
+
 function matchedResponse(entry, requestHeaders, now) {
   const headers = new Headers(entry.headers);
   headers.delete("cache-tag");
+  headers.set("cf-cache-status", "HIT");
   headers.set("age", String(entry.age + Math.floor((now - entry.created) / 1000)));
   const noneMatch = requestHeaders.get("if-none-match");
   const current = headers.get("etag")?.replace(/^W\//, "");
   const modified = Date.parse(headers.get("last-modified"));
-  const since = Date.parse(requestHeaders.get("if-modified-since"));
+  const date = requestHeaders.get("if-modified-since");
+  const since = Date.parse(date);
   if (
     (noneMatch &&
       (noneMatch.trim() === "*" ||
         (current &&
           noneMatch.split(",").some((value) => value.trim().replace(/^W\//, "") === current)))) ||
-    (!noneMatch && Number.isFinite(modified) && Number.isFinite(since) && modified <= since)
+    (!noneMatch &&
+      Number.isFinite(modified) &&
+      Number.isFinite(since) &&
+      new Date(since).toUTCString() === date &&
+      modified <= since)
   ) {
     headers.delete("content-length");
     return new Response(null, { status: 304, headers });
@@ -133,28 +198,9 @@ function matchedResponse(entry, requestHeaders, now) {
     headers.has("content-length") &&
     Number(headers.get("content-length")) === entry.bytes.byteLength
   ) {
-    const match = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (match && (match[1] || match[2])) {
-      const length = entry.bytes.byteLength;
-      const start = match[1] ? Number(match[1]) : Math.max(0, length - Number(match[2]));
-      const end = match[1] && match[2] ? Math.min(Number(match[2]), length - 1) : length - 1;
-      if (
-        !Number.isSafeInteger(start) ||
-        !Number.isSafeInteger(end) ||
-        start > end ||
-        start >= length
-      ) {
-        headers.set("content-range", "bytes */" + length);
-        headers.delete("content-length");
-        return new Response(null, { status: 416, headers });
-      }
-      headers.set("content-range", "bytes " + start + "-" + end + "/" + length);
-      headers.set("content-length", String(end - start + 1));
-      return new Response(entry.bytes.subarray(start, end + 1), {
-        status: 206,
-        headers,
-        encodeBody: "manual",
-      });
+    const partial = rangeResponse(entry.bytes, headers, range);
+    if (partial) {
+      return partial;
     }
   }
   return new Response([204, 205, 304].includes(entry.status) ? null : entry.bytes, {
@@ -174,8 +220,11 @@ export async function cacheRequest(namespace, request) {
     request.body?.cancel().catch(() => {});
     return new Response(null, { status: 400 });
   }
-  const base = JSON.stringify([namespace, metadata.name, metadata.url]);
-  const searchBase = JSON.stringify([namespace, metadata.name, metadata.urlNoSearch]);
+  // An opaque override replaces the URL, including its query. Keep it
+  // distinct from literal URLs, even when its value looks like one.
+  const custom = metadata.cacheKey === undefined ? undefined : [metadata.cacheKey];
+  const base = JSON.stringify([namespace, metadata.name, custom ?? metadata.url]);
+  const searchBase = JSON.stringify([namespace, metadata.name, custom ?? metadata.urlNoSearch]);
   const now = Date.now();
   if (request.method === "DELETE") {
     let found = false;
@@ -348,6 +397,13 @@ export function createCacheStorage(capability) {
         throw new TypeError("Cache keys must use HTTP or HTTPS");
       }
       const metadata = { name, url: url.href, requestHeaders: [...request.headers] };
+      const cacheKey = request.cf?.cacheKey;
+      if (cacheKey !== undefined) {
+        if (typeof cacheKey !== "string" || cacheKey.length > 8192) {
+          throw new TypeError("Invalid cache key");
+        }
+        metadata.cacheKey = cacheKey;
+      }
       if (options.ignoreSearch) {
         metadata.ignoreSearch = true;
       }

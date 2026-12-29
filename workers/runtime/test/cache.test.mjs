@@ -38,6 +38,38 @@ try {
     await first.default.match(new Request(url, { method: "POST" }), { ignoreMethod: true }),
   );
 
+  function customRequest(cacheKey, target = url) {
+    return Object.assign(new Request(target), { cf: { cacheKey } });
+  }
+  const custom = customRequest(url);
+  await first.default.put(
+    custom,
+    new Response("custom", { headers: { "cache-control": "max-age=60" } }),
+  );
+  assert.equal(
+    await (await first.default.match(customRequest(url, "https://other.test/"))).text(),
+    "custom",
+  );
+  assert.equal(await second.default.match(custom), undefined);
+  assert.equal(await (await first.open("named")).match(custom), undefined);
+  assert.equal(
+    await first.default.match(customRequest(url + "x"), { ignoreSearch: true }),
+    undefined,
+  );
+  await assert.rejects(first.default.match(customRequest({})), TypeError);
+  assert.equal(await first.default.delete(custom), true);
+  assert.equal(await (await first.default.match(url)).text(), "0123456789");
+
+  const matchRange = (range) => first.default.match(new Request(url, { headers: { range } }));
+  const multiple = await matchRange("bytes=1-3, 7-, 100-");
+  assert.equal(multiple.status, 206);
+  assert.equal(multiple.headers.get("cf-cache-status"), "HIT");
+  assert.equal(
+    Number(multiple.headers.get("content-length")),
+    (await multiple.arrayBuffer()).byteLength,
+  );
+  assert.equal((await matchRange("bytes=1-3,bad")).status, 200);
+  assert.equal((await matchRange("bytes=" + Array(17).fill("0-9").join(","))).status, 200);
   const range = await first.default.match(new Request(url, { headers: { range: "bytes=2-5" } }));
   assert.equal(range.status, 206);
   assert.equal(range.headers.get("content-range"), "bytes 2-5/10");

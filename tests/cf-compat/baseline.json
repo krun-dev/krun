@@ -1,26 +1,6 @@
 {
   "revision": "caea5dc4a70d190546f15e0365df70dbe43340b2",
   "differences": {
-    "cache/77": {
-      "type": "toBe",
-      "line": 90,
-      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"HIT\"\nReceived: null"
-    },
-    "cache/159": {
-      "type": "toBe",
-      "line": 184,
-      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: 200\nReceived: 304"
-    },
-    "cache/186": {
-      "type": "toBe",
-      "line": 206,
-      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"HIT\"\nReceived: null"
-    },
-    "cache/390": {
-      "type": "toBe",
-      "line": 408,
-      "message": "expect(received).toBe(expected) // Object.is equality\n\nExpected: \"body1\"\nReceived: \"body2\""
-    },
     "r2/116": {
       "type": "toMatch",
       "line": 133,
