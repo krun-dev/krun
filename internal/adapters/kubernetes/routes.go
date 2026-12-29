@@ -112,10 +112,8 @@ func (k *Client) EnsureRoute(ctx context.Context, name, runtimeService string, g
 				"timeouts": map[string]string{"request": k.workerRequestTimeout()},
 				"filters": []any{
 					map[string]any{
-						"type": "RequestHeaderModifier",
-						"requestHeaderModifier": map[string]any{
-							"remove": workerIngressRemovals(),
-						},
+						"type":                  "RequestHeaderModifier",
+						"requestHeaderModifier": workerIngressHeaderModifier(g, ""),
 					},
 				},
 				"backendRefs": []any{map[string]any{"name": runtimeService, "port": 8081}},
@@ -185,6 +183,10 @@ func (k *Client) EnsureRoute(ctx context.Context, name, runtimeService string, g
 			Filters []struct {
 				HeaderModifier struct {
 					Remove []string `json:"remove"`
+					Set    []struct {
+						Name  string `json:"name"`
+						Value string `json:"value"`
+					} `json:"set"`
 				} `json:"requestHeaderModifier"`
 			} `json:"filters"`
 		} `json:"rules"`
@@ -196,7 +198,13 @@ func (k *Client) EnsureRoute(ctx context.Context, name, runtimeService string, g
 	parentDrift := len(old.Parent) != 1 || old.Parent[0].Name != gatewayName ||
 		old.Parent[0].Namespace != gatewayNamespace || old.Parent[0].Section != section
 	backendDrift := len(old.Rules) != 1 || len(old.Rules[0].BackendRefs) != 1 || old.Rules[0].BackendRefs[0].Name != runtimeService
-	markerDrift := len(old.Rules) != 1 || len(old.Rules[0].Filters) != 1 || !slices.Equal(old.Rules[0].Filters[0].HeaderModifier.Remove, workerIngressRemovals())
+	expectedSet := len(old.Rules) == 1 && len(old.Rules[0].Filters) == 1 &&
+		len(old.Rules[0].Filters[0].HeaderModifier.Set) == 1 &&
+		old.Rules[0].Filters[0].HeaderModifier.Set[0].Name == "x-forwarded-proto" &&
+		old.Rules[0].Filters[0].HeaderModifier.Set[0].Value == g.ExternalScheme()
+	markerDrift := len(old.Rules) != 1 || len(old.Rules[0].Filters) != 1 ||
+		!slices.Equal(old.Rules[0].Filters[0].HeaderModifier.Remove, workerIngressRemovals()) ||
+		!expectedSet
 	timeoutDrift := len(old.Rules) != 1 || old.Rules[0].Timeouts.Request != k.workerRequestTimeout()
 	drift := parentDrift || backendDrift || markerDrift || timeoutDrift || strings.Join(old.Hosts, "\n") != strings.Join(hosts, "\n")
 	if streaming {
@@ -368,12 +376,29 @@ func (k *Client) workerRequestTimeout() string {
 
 // Gateway API matches exact names. Keep credential inputs for the Supervisor,
 // which also strips both reserved prefixes before forwarding to a Worker.
+// x-forwarded-proto is overwritten via RequestHeaderModifier.set rather than
+// removed, because Gateway API forbids listing the same header in both set and remove.
 func workerIngressRemovals() []string {
 	return []string{
-		"x-krun-scope", "x-krun-version", "x-forwarded-host", "x-internal",
+		"x-krun-scope", "x-krun-version", "x-forwarded-host", "forwarded", "x-internal",
 		"cf-access-jwt-assertion", "cf-access-authenticated-user-email",
 		"x-krun-access-sub", "x-krun-access-user-id",
 		"x-krun-access-private", "x-krun-access-snapshot",
 		"x-krun-route", // managed routes replace this last header
+	}
+}
+
+func workerIngressHeaderModifier(gateway appconfig.WorkerGateway, routeHeader string) map[string]any {
+	remove := workerIngressRemovals()
+	set := []any{
+		map[string]string{"name": "x-forwarded-proto", "value": gateway.ExternalScheme()},
+	}
+	if routeHeader != "" {
+		remove = remove[:len(remove)-1]
+		set = append(set, map[string]string{"name": "x-krun-route", "value": routeHeader})
+	}
+	return map[string]any{
+		"remove": remove,
+		"set":    set,
 	}
 }

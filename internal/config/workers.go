@@ -166,6 +166,9 @@ type WorkerGateway struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	Section   string `json:"section"`
+	// Scheme declares the external URL scheme terminated at this Gateway
+	// ("https" by default, or "http" for plain-HTTP dev/internal gateways).
+	Scheme string `json:"scheme,omitempty"`
 }
 
 type WorkerDomainType string

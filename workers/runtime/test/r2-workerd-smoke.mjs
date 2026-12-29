@@ -128,6 +128,20 @@ export default class extends WorkerEntrypoint {
         headers: { "set-cookie": "CF_Authorization=overwritten", "cache-control":"public" }
       });
     }
+    if (new URL(request.url).pathname === '/origin-check') {
+      const url = new URL(request.url);
+      return Response.json({
+        method: request.method,
+        url: request.url,
+        protocol: url.protocol,
+        port: url.port,
+        matchesUrl: request.headers.get("origin") === url.origin,
+        forwardedProto: request.headers.get("x-forwarded-proto"),
+        forwarded: request.headers.get("forwarded"),
+        tlsVersion: request.cf?.tlsVersion ?? "",
+        body: await request.text(),
+      });
+    }
     if (new URL(request.url).pathname === '/websocket') {
       const [client, server] = Object.values(new WebSocketPair());
       server.accept();
@@ -1241,6 +1255,36 @@ try {
         console.log("WORKERD WEBSOCKET SMOKE PASSED");
       } finally {
         socket.close();
+      }
+      for (const [method, proto, expectedScheme, expectedTLS] of [
+        ["POST", "https", "https:", "TLSv1.3"],
+        ["PATCH", undefined, "https:", "TLSv1.3"],
+        ["POST", "http", "http:", ""],
+      ]) {
+        const payload = JSON.stringify({ method });
+        const headers = {
+          origin: `${expectedScheme}//fixture.test`,
+          "content-type": "application/json",
+          forwarded: "proto=http;host=evil.test",
+          ...(proto ? { "x-forwarded-proto": proto } : {}),
+        };
+        const res = await requestWorker("/origin-check?k=1", {
+          method,
+          headers,
+          body: payload,
+        });
+        assert.equal(res.status, 200);
+        assert.deepEqual(await res.json(), {
+          method,
+          url: `${expectedScheme}//fixture.test/origin-check?k=1`,
+          protocol: expectedScheme,
+          port: "",
+          matchesUrl: true,
+          forwardedProto: expectedScheme.slice(0, -1),
+          forwarded: null,
+          tlsVersion: expectedTLS,
+          body: payload,
+        });
       }
     }
 

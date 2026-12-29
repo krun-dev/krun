@@ -55,9 +55,29 @@ func TestGatewayPreservesAccessCredentialInputs(t *testing.T) {
 			t.Errorf("Supervisor cannot authenticate %s", name)
 		}
 	}
-	for _, name := range []string{"cf-access-jwt-assertion", "x-krun-access-sub", "x-krun-access-private", "x-krun-access-snapshot"} {
+	for _, name := range []string{
+		"x-forwarded-host", "forwarded",
+		"cf-access-jwt-assertion", "x-krun-access-sub", "x-krun-access-private", "x-krun-access-snapshot",
+	} {
 		if !slices.Contains(removed, name) {
 			t.Errorf("missing gateway removal %s", name)
+		}
+	}
+	if slices.Contains(removed, "x-forwarded-proto") {
+		t.Errorf("x-forwarded-proto must be overwritten via set, not listed in remove")
+	}
+	for _, tc := range []struct {
+		scheme string
+		want   string
+	}{
+		{"", "https"},
+		{"https", "https"},
+		{"http", "http"},
+	} {
+		mod := workerIngressHeaderModifier(config.WorkerGateway{Scheme: tc.scheme}, "")
+		set := mod["set"].([]any)
+		if len(set) != 1 || set[0].(map[string]string)["name"] != "x-forwarded-proto" || set[0].(map[string]string)["value"] != tc.want {
+			t.Errorf("scheme %q: unexpected set %#v", tc.scheme, set)
 		}
 	}
 }

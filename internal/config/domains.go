@@ -71,6 +71,10 @@ func (c *WorkersConfig) ValidateCatalog(dns *regexp.Regexp) error {
 		if g.Section == "" {
 			g.Section = g.ID
 		}
+		g.Scheme = strings.ToLower(strings.TrimSpace(g.Scheme))
+		if g.Scheme != "" && g.Scheme != "https" && g.Scheme != "http" {
+			return fmt.Errorf("invalid Workers gateway %s scheme: %s", g.ID, g.Scheme)
+		}
 		for _, v := range []string{g.Name, g.Namespace, g.Section} {
 			if !dns.MatchString(v) {
 				return fmt.Errorf("invalid Workers gateway %s", g.ID)
@@ -158,6 +162,13 @@ func (c *WorkersConfig) ValidateCatalog(dns *regexp.Regexp) error {
 		c.Domains[0].Default = true
 	}
 	return nil
+}
+
+func (g WorkerGateway) ExternalScheme() string {
+	if strings.EqualFold(strings.TrimSpace(g.Scheme), "http") {
+		return "http"
+	}
+	return "https"
 }
 
 func (d WorkerDomain) Allows(kind WorkerDomainType) bool {

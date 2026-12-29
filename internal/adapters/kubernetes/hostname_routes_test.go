@@ -92,8 +92,11 @@ func TestHostnameRouteUsesSpecificBackendAndProtectsNewerRevision(t *testing.T) 
 	if entries[0].BackendRefs[0].Namespace != "static" || entries[0].Filters[1].URLRewrite.Hostname != rules[0].HostHeader {
 		t.Fatalf("static origin lost Service namespace or Host rewrite: %+v", entries[0])
 	}
-	marker := entries[1].Filters[0].HeaderModifier.Set[0]
-	if entries[1].BackendRefs[0].Name != "runtime" || marker.Name != "x-krun-route" || marker.Value != "worker-orders:prefix:/api" {
+	setHeaders := map[string]string{}
+	for _, item := range entries[1].Filters[0].HeaderModifier.Set {
+		setHeaders[item.Name] = item.Value
+	}
+	if entries[1].BackendRefs[0].Name != "runtime" || setHeaders["x-krun-route"] != "worker-orders:prefix:/api" || setHeaders["x-forwarded-proto"] != "https" {
 		t.Fatalf("Worker route lost its expected target: %+v", entries[1])
 	}
 	if entries[2].Matches[0].Path.Type != "Exact" || entries[2].BackendRefs[0].Port != 8080 {

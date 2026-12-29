@@ -2659,6 +2659,7 @@ async function serveWorkerRequest(
     "x-krun-version",
     "x-krun-scope",
     "x-forwarded-host",
+    "forwarded",
     "x-internal",
     "x-krun-route",
     "x-krun-config-handle",
@@ -2670,6 +2671,9 @@ async function serveWorkerRequest(
     verifyAuthorization,
   ]) {
     headers.delete(name);
+  }
+  if (!internalCall) {
+    headers.set("x-forwarded-proto", url.protocol === "https:" ? "https" : "http");
   }
   if (override !== null && verification === null) {
     headers.delete("authorization");
@@ -2715,8 +2719,7 @@ async function serveWorkerRequest(
   requireConfigView(epoch);
   const forward = async () => {
     requireConfigView(epoch);
-    const forwardedProto = (request.headers.get("x-forwarded-proto") || "").toLowerCase();
-    const isHTTPS = forwardedProto === "https" || url.protocol === "https:";
+    const isHTTPS = url.protocol === "https:";
     const requestCF = {
       colo: env.RUNTIME_POOL || "default",
       httpProtocol: request.cf?.httpProtocol || "HTTP/1.1",
@@ -2846,10 +2849,41 @@ async function serveWorkerRequest(
   return out;
 }
 
+function externalScheme(request) {
+  const proto = (request.headers.get("x-forwarded-proto") || "").trim().toLowerCase();
+  return proto === "http" ? "http:" : "https:";
+}
+
+function restoreExternalURL(rawURL, scheme) {
+  const url = new URL(rawURL);
+  if (scheme === "https:" && url.protocol === "http:") {
+    url.protocol = "https:";
+  }
+  return url;
+}
+
+function cloneRequestWithURL(request, url) {
+  const method = request.method;
+  const init = {
+    method,
+    headers: request.headers,
+    signal: request.signal,
+    redirect: request.redirect,
+  };
+  if (method !== "GET" && method !== "HEAD" && request.body !== null) {
+    init.body = request.body;
+    init.duplex = "half";
+  }
+  return new Request(url, init);
+}
+
 export class Private extends WorkerEntrypoint {
   async fetch(request) {
     try {
-      const url = new URL(request.url);
+      const url = restoreExternalURL(request.url, externalScheme(request));
+      if (url.href !== request.url) {
+        request = cloneRequestWithURL(request, url);
+      }
       const staticDomains = JSON.parse(this.env.STATIC_DOMAINS || "{}");
 
       await ensureBootstrap(this.env);

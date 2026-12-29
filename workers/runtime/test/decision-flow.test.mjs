@@ -1636,6 +1636,67 @@ await check("service receiver requires management auth and checks fixed target s
     "x-krun-service-version": "other",
   });
   assert.equal(mismatch.status, 404);
+  const httpService = await handler.fetch(
+    new Request("http://runtime:8083/service-invoke", {
+      method: "POST",
+      body: "plain-http",
+      headers: {
+        authorization: "Bearer m",
+        "x-krun-service-host": "w-test.workers.test",
+        "x-krun-service-url": "http://app.example/internal?ok=1",
+      },
+    }),
+  );
+  assert.equal(httpService.status, 200);
+  assert.deepEqual(await httpService.json(), {
+    url: "http://app.example/internal?ok=1",
+    app: null,
+    body: "plain-http",
+  });
+});
+
+await check("Private restores external URL scheme from gateway x-forwarded-proto", async () => {
+  const mod = await freshEntry();
+  const env = makeEnv(null, [], version.id, {
+    async workerResponse(request) {
+      const url = new URL(request.url);
+      return Response.json({
+        url: request.url,
+        matchesUrl: request.headers.get("origin") === url.origin,
+        forwardedProto: request.headers.get("x-forwarded-proto"),
+        forwarded: request.headers.get("forwarded"),
+        body: await request.text(),
+      });
+    },
+  });
+  const handler = new mod.Private(env, {});
+
+  for (const [rawURL, headers, expected] of [
+    [
+      "http://w-test.workers.test/api/tokens?s=1",
+      { origin: "https://w-test.workers.test", "x-forwarded-proto": "https", forwarded: "proto=http" },
+      { url: "https://w-test.workers.test/api/tokens?s=1", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
+    ],
+    [
+      "http://w-test.workers.test:443/check",
+      { origin: "https://w-test.workers.test" },
+      { url: "https://w-test.workers.test/check", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
+    ],
+    [
+      "http://w-test.workers.test:8443/check",
+      { origin: "https://w-test.workers.test:8443", "x-forwarded-proto": "https" },
+      { url: "https://w-test.workers.test:8443/check", matchesUrl: true, forwardedProto: "https", forwarded: null, body: "{}" },
+    ],
+    [
+      "http://w-test.workers.test/plain",
+      { origin: "http://w-test.workers.test", "x-forwarded-proto": "http", forwarded: "proto=https" },
+      { url: "http://w-test.workers.test/plain", matchesUrl: true, forwardedProto: "http", forwarded: null, body: "{}" },
+    ],
+  ]) {
+    const res = await handler.fetch(new Request(rawURL, { method: "POST", headers, body: "{}" }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), expected);
+  }
 });
 
 console.log(failures === 0 ? "ALL RUNTIME CHECKS PASSED" : failures + " CHECK(S) FAILED");

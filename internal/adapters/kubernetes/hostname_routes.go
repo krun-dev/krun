@@ -115,13 +115,12 @@ func hostnameRouteSpecs(host string, gateway config.WorkerGateway, rules []Hostn
 				backend["namespace"] = rule.Namespace
 			}
 			entry["backendRefs"] = []any{backend}
-			remove := workerIngressRemovals()
-			modifier := map[string]any{"remove": remove}
+			routeHeader := ""
 			if rule.Worker != "" {
 				entry["timeouts"] = map[string]string{"request": requestTimeout}
-				modifier["remove"] = remove[:len(remove)-1]
-				modifier["set"] = []any{map[string]string{"name": "x-krun-route", "value": rule.Worker + ":" + rule.Match + ":" + rule.Path}}
+				routeHeader = rule.Worker + ":" + rule.Match + ":" + rule.Path
 			}
+			modifier := workerIngressHeaderModifier(gateway, routeHeader)
 			filters := []any{map[string]any{"type": "RequestHeaderModifier", "requestHeaderModifier": modifier}}
 			if rule.HostHeader != "" {
 				filters = append(filters, map[string]any{"type": "URLRewrite", "urlRewrite": map[string]string{"hostname": rule.HostHeader}})
