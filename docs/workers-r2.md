@@ -96,7 +96,7 @@ KRUN_UI_ORIGIN=https://console.example.com npx playwright test tests/ui/r2.spec.
 | `put(key, value, options)` | string、ArrayBuffer、view、Blob、null、ReadableStream；写后 HEAD 确认本次 version |
 | `delete(key / keys[])` | 最多 1000 项，每批最多 8 个请求；部分失败抛错，不承诺原子性 |
 | `list(options)` | prefix、`/` delimiter、`startAfter`（续页可保留，优先使用校验通过的 `cursor`）、limit、include、认证的 opaque cursor；每页最多 64 项 |
-| 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端 Last-Modified 转 Date、元数据、非流式写入的 `checksums`、Standard 存储类型 |
+| 对象属性 | key、持久化随机 version、实际 size、etag/httpEtag、后端上传时间转 Date、元数据、非流式写入的 `checksums`、Standard 存储类型 |
 | body 方法 | ReadableStream、bodyUsed、arrayBuffer、text、json、blob、writeHttpMetadata |
 | Range | offset/length、suffix，或单个 HTTP bytes range。多段 HTTP Range 返回完整对象 |
 | 条件 GET | 支持 ETag、日期及组合条件，也可传入条件 Headers。日期可带毫秒，签名时按 S3 HTTP 日期格式截去毫秒 |
@@ -118,12 +118,20 @@ PUT 不缓存整个流，不自动改为 multipart。固定长度的入站请求
 和 HTTP 字段的存在性。保留 envelope 最多 1800 个 base64 字符，JSON 最多 1350 字符，
 customMetadata 最多 64 个字段；UTF-8 后仍受 envelope 大小限制。
 超过预算会在写入前失败。自定义字段的 Unicode 和大小写保留。
-`uploaded` 的时间精度来自实际后端，TOS 为秒级，不使用本地时间伪造。
+普通非流式 PUT 新写入 32 位 version、默认 MD5、空 HTTP 元数据且仅有一个名为 `key` 的自定义字段时，字段值最多为 1203 个 ASCII 字母或 401 个“中”。字段名、JSON 转义、HTTP 元数据和额外摘要都会影响剩余空间。这个上限属于 krun 的共享格式，不能直接按 [R2 的 8192 字节](https://developers.cloudflare.com/r2/platform/limits/) 使用。
+
+### 上传时间与条件写入
+
+`head`、`get` 和写后确认读取服务端 Last-Modified，保留其秒级时间。`list` 还会读取列表中带小数秒的 LastModified。当 ETag、长度和所在秒与随后 HEAD 一致时使用列表精度，否则使用 HEAD 时间。整个过程不增加请求。已测 MinIO 的列表提供毫秒，TOS 的列表返回整秒。同一秒内重复写入相同内容可能具有相同 ETag 和长度，请使用 version 判断对象版本。
+
+`put(key, value, { onlyIf })` 只接受一个写条件，支持 `etagMatches`（If-Match）或 `etagDoesNotMatch: "*"`（If-None-Match: *）。存储返回 412 时结果为 `null`，409 等其他错误会抛出异常。具体的 `etagDoesNotMatch`、`uploadedBefore`、`uploadedAfter` 或组合条件在发出 PUT 前会抛出 TypeError。使用 Headers 传入同样受限。
+
+实测开发 TOS 和 CI 固定版本的 MinIO 均能按具体 If-None-Match 阻止或放行写入，但 [S3 PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html) 仅保证通配符语义，krun 目前统一限制。两者均曾对本应失败的日期条件返回 200 并覆盖内容。不要用先 HEAD 再无条件 PUT 模拟原子写入。
 
 普通 PUT 新建的 version 为 32 位小写十六进制字符串。旧对象、分片和原生写入的版本值保持原样，调用方应按不透明字符串处理。
 HEAD 和完整 GET 的 `range` 从 0 开始，长度为对象大小。PUT、LIST 和分片完成结果不带 `range`。
 LIST 为获得持久化 version 会额外 HEAD 每项。启用 `r2_list_honor_include` 语义时，未请求的两类 metadata 分别返回空对象。
-无效或过期游标会报错，调用方应重新发起第一页请求。
+无效或过期游标会报错，调用方应重新发起第一页请求。正常末页通过 `truncated: false` 判断。
 一页最多 8 个并发 HEAD，控制响应上限 1 MiB。游标绑定 bucket ID、prefix、delimiter、
 include，带 HMAC 和一小时有效期。对象并发删除时该项可能不出现在最终页中。
 
@@ -142,7 +150,7 @@ const part = await resumed.uploadPart(1, request.body);
 const object = await resumed.complete([part]);
 ```
 
-partNumber 为 1–10000，complete 接收按 partNumber 严格升序排列的 ETag 清单。
+同一内容重传可能返回相同 ETag。请按上传 ID 和分片编号记录最后一次成功响应，勿按 ETag 去重。partNumber 为 1–10000，complete 接收按 partNumber 严格升序排列的 ETag 清单。
 完成前通过后端 ListParts 分页核对 ETag 和大小，非最后一片必须等大且至少 5 MiB，
 最后一片可以更小，各片最大 5 GiB。单片上传也可直接完成。分片大小和上传状态由后端
 保存，不依赖 isolate 内存、数据库行或发起创建的请求。合并检查 HTTP 状态和 XML

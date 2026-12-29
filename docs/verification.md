@@ -139,20 +139,20 @@ cat test-results/cf-compat/summary.md
 node -e 'for (const r of require("./test-results/cf-compat/report.json").results) if (r.status !== "pass") console.log(r.id, r.status, r.title, r.difference ?? r.excluded)'
 ```
 
-[基线](../tests/cf-compat/baseline.json)从首次引入的 50 条差异收敛至 11 条。256 条执行用例中，245 条通过，另有 16 条未执行。一次用例包含多个断言时，报告只记录首次失败，后续断言可能尚未执行。重复输入保留上游计数。
+[基线](../tests/cf-compat/baseline.json)从首次引入的 50 条差异收敛至 10 条。256 条执行用例中，246 条通过，另有 16 条未执行。一次用例包含多个断言时，报告只记录首次失败，后续断言可能尚未执行。重复输入保留上游计数。
 
 | 来源 | 执行 / 上游条目 | 基线通过 | 基线差异及代表行为 |
 |---|---:|---:|---|
 | [Assets 路径和编码](https://github.com/cloudflare/workers-sdk/tree/caea5dc4a70d190546f15e0365df70dbe43340b2/fixtures/workers-shared-asset-config) | 196 / 196 | 196 | 规范化编码路径，保留查询参数。 |
-| [R2](https://github.com/cloudflare/workers-sdk/blob/caea5dc4a70d190546f15e0365df70dbe43340b2/packages/miniflare/test/plugins/r2/index.spec.ts) | 42 / 53 | 31 | 11 条，详见下表。 |
+| [R2](https://github.com/cloudflare/workers-sdk/blob/caea5dc4a70d190546f15e0365df70dbe43340b2/packages/miniflare/test/plugins/r2/index.spec.ts) | 42 / 53 | 32 | 10 条，详见下表。`r2/815` 已保留 MinIO 列表返回的毫秒。 |
 | [Cache](https://github.com/cloudflare/workers-sdk/blob/caea5dc4a70d190546f15e0365df70dbe43340b2/packages/miniflare/test/plugins/cache/index.spec.ts) | 18 / 23 | 18 | 命中响应头、自定义键、日期校验和多段 Range 均通过。 |
 
 ### R2 保留差异
 
 | 用例 ID | 判定 | 原因与处理 |
 |---|---|---|
-| `r2/116`、`192`、`372`、`815` | 后端时间精度 | 新 PUT 的版本格式已对齐，下一条失败断言要求上传时间不早于毫秒级起点。HEAD、GET、PUT、LIST 保留后端 Last-Modified 的秒级时间。区分同秒内的版本请使用 version。 |
-| `r2/502` | 条件写保护 | 仅支持后端可原子执行的单个 If-Match 或 If-None-Match `*`。任意排除型 ETag 和时间条件需要后端保证原子性，先读后写存在并发覆盖风险。 |
+| `r2/116`、`192`、`372` | 后端时间精度 | 新 PUT 的版本格式已对齐，下一条失败断言要求上传时间不早于毫秒级起点。HEAD、GET、PUT 保留后端 Last-Modified 的秒级时间。区分同秒内的版本请使用 version。 |
+| `r2/502` | 条件写保护 | 当前仅开放单个 If-Match 或 If-None-Match `*`。已测 TOS 和 MinIO 可处理具体 If-None-Match，但通用 S3 接口不保证支持。两者都可能忽略写入日期条件，先读后写有并发覆盖风险。 |
 | `r2/545`、`1165` | 存储预算 | 普通和分片写入共用 1800 个 Base64 字符的元数据头，无法存下用例要求的 8192 字节自定义字段。扩容需要兼容现有对象格式和原生读取端。 |
 | `r2/743` | 游标校验 | 无效游标报错，避免把失效、篡改或范围不匹配当成正常末页。保留签名和作用域检查。 |
 | `r2/806` | 物理键长度 | 用例在写入 1024 字节的逻辑键时已失败。租户与桶隔离前缀占用同一物理键预算，需缩短逻辑键。 |
@@ -185,7 +185,7 @@ Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发�
 | Secret（`secret_text`） | `secret put` 后运行中的 Worker 读取新值，`secret list` 隐藏值。生产、Previews Base 和 Preview 的 Secret 隔离。存在未部署的新版本时拒绝普通 Secret 修改。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) |
 | 版本元数据（`version_metadata`） | 部署后读取 `id`、`tag` 和 `timestamp`，只上传版本时生产流量保持在旧版本。控制面拒绝重复 binding 名称和多个版本元数据 binding。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) · [控制面测试](../internal/control/cloudflare_bindings_test.go) |
 | 静态资产（`assets`） | `env.ASSETS.fetch()`、纯静态 Worker、SPA 回退、挂载路径、编码规范化、重定向和响应头规则。回滚恢复旧版本的资产规则。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) · [运行时资产测试](../workers/runtime/test/assets.test.mjs) |
-| R2（`r2_bucket`） | 控制面解析桶名、隔离组织并冻结版本绑定。运行时覆盖对象读写、Range 流转存的长度、批量删除 1000 个 key 的边界、带毫秒的日期条件按秒读取、组合条件、带 `startAfter` 续页、元数据和分片续传。真实 TOS 上还覆盖五个固定 commit 的开源 Worker 项目。 | [控制面测试](../internal/control/workers_buckets_test.go) · [R2 API 契约测试](../workers/runtime/test/r2-contract.test.mjs) · [workerd 流转存](../workers/runtime/test/r2-workerd-smoke.mjs) · [分片测试](../workers/runtime/test/multipart.test.mjs) · [TOS 与开源项目验收](workers-r2.md#运行与验证) |
+| R2（`r2_bucket`） | 控制面解析桶名、隔离组织并冻结版本绑定。运行时覆盖对象读写、Range 流转存的长度、批量删除 1000 个 key 的边界、带毫秒的日期条件按秒读取、组合条件、带 `startAfter` 续页、列表时间精度、条件写入保护、元数据和分片续传。真实 TOS 上还覆盖五个固定 commit 的开源 Worker 项目。 | [控制面测试](../internal/control/workers_buckets_test.go) · [R2 API 契约测试](../workers/runtime/test/r2-contract.test.mjs) · [workerd 流转存](../workers/runtime/test/r2-workerd-smoke.mjs) · [分片测试](../workers/runtime/test/multipart.test.mjs) · [TOS 与开源项目验收](workers-r2.md#运行与验证) |
 | Hyperdrive（`hyperdrive`） | 原版 Wrangler 创建、列出、读取、更新和删除配置，创建时写入项目 binding。[原生 CLI 集成测试](../internal/control/cli_hyperdrive_test.go)覆盖环境、预览默认配置和快照中的绑定替换、继承与清空。控制面验证组织隔离、版本绑定、直连连接串、密码轮换、凭据读取权限和配置删除后的拒绝行为。 | [PostgreSQL 集成测试](../internal/control/hyperdrive_postgres_test.go) |
 | 版本灰度 | krun CLI 和原版 Wrangler 验证双版本比例、0% 候选定向验证、调权、发布历史和回滚。真实 Gateway 验证两个分桶 Header 的等价性与优先级、旧资产访问、环境级保留窗口覆盖、缓存隔离和鉴权绕过。 | [krun CLI kind E2E](../deploy/workers-kind/cli.e2e.mjs) · [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) |
 | 服务绑定（`service`） | 同池及跨池的固定版本与跟随发布、并行调用、HTTP 请求透传、分桶键传递、授权撤销与目标删除。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) · [运行时传输测试](../workers/runtime/test/service.test.mjs) |

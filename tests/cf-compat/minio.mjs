@@ -85,13 +85,22 @@ export async function withMinio(binary, run) {
       await delay(100);
     }
     const { url, headers } = await signRequest(grant, "PUT", "");
-    const created = await fetch(url, {
-      redirect: "error",
-      method: "PUT",
-      headers,
-      signal: AbortSignal.timeout(10000),
-    });
-    assert.equal(created.status, 200, "MinIO bucket creation failed");
+    // The readiness endpoint can turn green before the object API accepts
+    // writes. Retry only fixture creation, never a compatibility operation.
+    for (let attempt = 0; ; attempt++) {
+      const created = await fetch(url, {
+        redirect: "error",
+        method: "PUT",
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      await created.body?.cancel();
+      if (created.status !== 503 || attempt >= 4) {
+        assert.equal(created.status, 200, "MinIO bucket creation failed");
+        break;
+      }
+      await delay(100 * (attempt + 1));
+    }
     await run((line) => bucket({ ...grant, prefix: "compat/" + line + "/" }));
     assert.ok(child.exitCode === null && child.signalCode === null, "MinIO exited during the test");
   } finally {

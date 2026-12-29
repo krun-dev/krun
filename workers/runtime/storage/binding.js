@@ -141,6 +141,22 @@ function checkKeyLength(method, key) {
   }
 }
 
+// LIST may carry fractional seconds that an HTTP Last-Modified cannot.
+// Use that precision only when the subsequent HEAD still agrees with the row.
+function listedUploadTime(block, object) {
+  const modified = xmlTag(block, "LastModified");
+  const listed = Date.parse(modified);
+  if (
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z$/.test(modified) &&
+    Math.floor(listed / 1000) * 1000 === object.uploaded.getTime() &&
+    xmlTag(block, "ETag") === object.httpEtag &&
+    xmlTag(block, "Size") === String(object.size)
+  ) {
+    return new Date(listed);
+  }
+  return object.uploaded;
+}
+
 function missingUpload() {
   return new Error("uploadPart: The specified multipart upload does not exist. (10024)");
 }
@@ -617,11 +633,12 @@ export function createR2Bucket(signer, transport, profile = {}) {
         throw new Error("R2 LIST failed (" + response.status + ")");
       }
       const xml = await smallXML(response);
-      const keys = xmlBlocks(xml, "Contents").map((block) => xmlTag(block, "Key"));
+      const rows = xmlBlocks(xml, "Contents");
       const objects = [];
-      for (let offset = 0; offset < keys.length; offset += 8) {
+      for (let offset = 0; offset < rows.length; offset += 8) {
         const batch = await Promise.all(
-          keys.slice(offset, offset + 8).map(async (full) => {
+          rows.slice(offset, offset + 8).map(async (row) => {
+            const full = xmlTag(row, "Key");
             if (!full.startsWith(signed.prefix)) {
               throw new Error("Storage returned an object outside the binding");
             }
@@ -629,6 +646,7 @@ export function createR2Bucket(signer, transport, profile = {}) {
             if (!object) {
               return null;
             }
+            object.uploaded = listedUploadTime(row, object);
             if (!options.include?.includes("httpMetadata")) {
               object.httpMetadata = {};
               object.writeHttpMetadata = () => {};

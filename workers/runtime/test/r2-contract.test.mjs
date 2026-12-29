@@ -94,6 +94,32 @@ const conditional = await prepareStorageRequest(grant, "put", "key", {
 assert.equal(conditional.headers["if-none-match"], "*");
 assert.match(conditional.version, /^[0-9a-f]{32}$/);
 
+let attemptedWrites = 0;
+const guarded = createR2Bucket(
+  { sign: (op, key, opts) => prepareStorageRequest(grant, op, key, opts) },
+  {
+    fetch() {
+      attemptedWrites++;
+      return new Response(null, { status: 412 });
+    },
+  },
+);
+for (const onlyIf of [
+  { etagDoesNotMatch: "specific" },
+  { uploadedBefore: new Date(0) },
+  { uploadedAfter: new Date(0) },
+  { etagMatches: "specific", uploadedAfter: new Date(0) },
+  new Headers({ "if-none-match": '"specific"' }),
+  new Headers({ "if-modified-since": "Wed, 04 Nov 2026 01:00:00 GMT" }),
+]) {
+  await assert.rejects(guarded.put("key", "body", { onlyIf }), TypeError);
+}
+assert.equal(attemptedWrites, 0);
+for (const onlyIf of [{ etagMatches: "specific" }, { etagDoesNotMatch: "*" }]) {
+  assert.equal(await guarded.put("key", "body", { onlyIf }), null);
+}
+assert.equal(attemptedWrites, 2);
+
 const options = { prefix: "folder/", delimiter: "/", include: ["customMetadata"] };
 const flatList = await prepareStorageRequest(grant, "list", "", { delimiter: "" });
 assert.equal(new URL(flatList.url).searchParams.has("delimiter"), false);
@@ -145,6 +171,49 @@ const headers = {
   "last-modified": "Wed, 04 Nov 2026 01:00:00 GMT",
   etag: '"opaque-etag"',
 };
+// LIST reads richer timestamps without an extra storage request. If the
+// object changed between LIST and HEAD, return the confirmed HEAD metadata.
+const precise = "2026-11-04T01:00:00.321Z";
+const wholeSecond = "2026-11-04T01:00:00.000Z";
+for (const [modified, tag, size, expected] of [
+  [precise, "opaque-etag", "0", precise],
+  [wholeSecond, "opaque-etag", "0", wholeSecond],
+  [precise, "previous-etag", "0", wholeSecond],
+  [precise, "opaque-etag", "1", wholeSecond],
+  ["2026-11-04T00:59:59.999Z", "opaque-etag", "0", wholeSecond],
+  ["invalid", "opaque-etag", "0", wholeSecond],
+]) {
+  const methods = [];
+  const bucket = createR2Bucket(
+    { sign: (op, key, opts) => prepareStorageRequest(grant, op, key, opts) },
+    {
+      fetch: (url, init) => {
+        methods.push(init.method);
+        if (init.method === "HEAD") {
+          return new Response(null, { headers });
+        }
+        return new Response(
+          "<ListBucketResult><Contents><Key>" +
+            grant.prefix +
+            "item</Key>" +
+            "<LastModified>" +
+            modified +
+            "</LastModified>" +
+            "<ETag>&quot;" +
+            tag +
+            "&quot;</ETag><Size>" +
+            size +
+            "</Size>" +
+            "</Contents></ListBucketResult>",
+        );
+      },
+    },
+  );
+  const result = await bucket.list();
+  assert.equal(result.objects[0].uploaded.toISOString(), expected);
+  assert.deepEqual(methods, ["GET", "HEAD"]);
+}
+
 const object = objectMetadata("empty", new Response(new Uint8Array(), { headers }), true);
 assert.equal(object.size, 0);
 assert.equal(object.version, "version-test");

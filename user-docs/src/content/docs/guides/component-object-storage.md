@@ -52,15 +52,34 @@ export default {
 };
 ```
 
-分页时根据 `truncated` 和返回的 `cursor` 继续请求，不要假设一次列出所有对象。无效或过期游标会报错，请从第一页重新列举。按 `include` 选择元数据时，未请求的字段组返回空对象。
+分页时根据 `truncated` 和返回的 `cursor` 继续请求，不要假设一次列出所有对象。游标有效期一小时，绑定桶、`prefix`、`delimiter` 和 `include`。参数变化、游标损坏或过期时会报错，请从第一页重新列举。只有 `truncated: false` 代表正常末页。按 `include` 选择元数据时，未请求的字段组返回空对象。
 
-`head` 和完整 `get` 返回覆盖整个对象的 `range`。读取部分内容可用 offset/length、suffix 或单段 HTTP bytes range。多段 HTTP Range 会返回整个对象。对象的 `uploaded` 来自存储端，精度为秒。请将 `version` 和分片 ETag 作为不透明字符串使用，相同内容的分片可能返回相同 ETag。
+`head` 和完整 `get` 返回覆盖整个对象的 `range`。读取部分内容可用 offset/length、suffix 或单段 HTTP bytes range。多段 HTTP Range 会返回整个对象。`head`、`get` 和 `put` 返回的 `uploaded` 来自存储端，精度为秒。`list` 在后端提供且与 HEAD 一致时保留毫秒。请用 `version` 区分写入。相同内容的分片可能返回相同 ETag，请按 `uploadId` 和 `partNumber` 保存最后一次成功上传的结果。
 
 key 不能为空，不使用点路径段或反斜线。平台隔离前缀与 key 合计最多 1024 字节。元数据和版本等字段共用 1800 个 Base64 字符的存储预算。写入因超限失败时请缩短 key 或减少元数据。
 
 读取时可以组合 ETag 与日期条件。`onlyIf.uploadedBefore` 和 `onlyIf.uploadedAfter` 可接收带毫秒的 `Date`。S3 条件头只保留到秒，例如 `12:00:00.999Z` 按 `12:00:00Z` 比较。同一秒内要判断对象是否变化，请使用 ETag。
 
-条件写入只支持单个 If-Match 或 If-None-Match `*`。非流式 `put()` 可校验 `md5`、`sha1`、`sha256`、`sha384` 或 `sha512`。不支持 SSE-C、流式写入校验和、日期条件写入或组合条件写入。
+### 条件写入
+
+| `put` 的 `onlyIf` 参数 | 行为 |
+| --- | --- |
+| `{ etagMatches: previous.etag }` | 仅当现有对象的 ETag 匹配时覆盖 |
+| `{ etagDoesNotMatch: "*" }` | 仅当对象不存在时创建 |
+| 具体的 `etagDoesNotMatch`、`uploadedBefore`、`uploadedAfter` 或多个条件并用 | 在发出存储写请求前抛出 `TypeError`，请改用上面两种条件之一 |
+
+通过 `Headers` 传入条件也遵循同一限制。支持的条件未满足时，存储返回 HTTP 412，Worker 收到 `null`。其他错误（如 HTTP 409）会抛出异常。请处理冲突，避免改用无条件写入覆盖其他请求的数据。
+
+```js
+const created = await env.BUCKET.put("claim", "owner", {
+  onlyIf: { etagDoesNotMatch: "*" },
+});
+if (created === null) {
+  return new Response("Already exists", { status: 409 });
+}
+```
+
+非流式 `put()` 可校验 `md5`、`sha1`、`sha256`、`sha384` 或 `sha512`。不支持 SSE-C、流式写入校验和、日期条件写入或组合条件写入。
 
 分片编号为 1–10000；除最后一片外，各片必须等大且至少 5 MiB，单片最多 5 GiB。`uploadId` 是 krun 的 opaque token，不能与原生 S3 multipart upload ID 混用。对象需通过 krun R2 binding 写入；直接通过 S3 写入且缺少平台元数据的对象不能作为兼容对象读取。
 

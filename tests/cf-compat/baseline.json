@@ -36,11 +36,6 @@
       "line": 810,
       "message": "Physical object key exceeds storage profile limit"
     },
-    "r2/815": {
-      "type": "toBeGreaterThanOrEqual",
-      "line": 833,
-      "message": "Expected >= start, received start truncated to whole seconds"
-    },
     "r2/1029": {
       "type": "TypeError",
       "line": 1036,
