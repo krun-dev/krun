@@ -7,6 +7,8 @@ krun 对象存储提供 Cloudflare R2 binding 的常用 API 子集，供 Workers
 
 **仅兼容本页列出的 API 及用法，很多 Cloudflare R2 API 和参数不支持。** 不要假设未列出的能力可用。
 
+迁移已有数据前，请先查看 [R2 已知差异](/docs/guides/cloudflare-compatibility-gaps.html#已知差异)。上传时间精度、写入条件、元数据和对象键的容量、无效游标及分片 ETag 都可能影响迁移。
+
 ## R2 桶
 
 使用 Wrangler 发布时，可以在 `wrangler.jsonc` 配置：
@@ -27,7 +29,7 @@ krun 对象存储提供 Cloudflare R2 binding 的常用 API 子集，供 Workers
 | `get(key, options)` | 返回对象及 body；不存在时返回 `null`，条件不满足时可能只返回元数据 |
 | `put(key, value, options)` | 写入字符串、`ArrayBuffer`、typed array、`Blob`、`null` 或 `ReadableStream`；条件写入不满足时可返回 `null` |
 | `delete(key)` / `delete(keys)` | 删除一个或多个对象；数组最多 1000 项，批量删除不保证原子性 |
-| `list(options)` | 支持 `prefix`、`delimiter`、`limit`、`include`、`cursor` 和 `startAfter`。续页可保留 `startAfter`，有效 `cursor` 优先。`delimiter` 仅支持空值或 `/`，每页最多 64 项 |
+| `list(options)` | 支持 `prefix`、`delimiter`、`limit`、`include`、`cursor` 和 `startAfter`。续页可保留 `startAfter`，有效 `cursor` 优先。每页最多 64 项。常用分隔符为 `/`，空字符串表示不分组 |
 | `createMultipartUpload(key, options)` | 创建分片上传，返回上传对象 |
 | `resumeMultipartUpload(key, uploadId)` | 同步恢复分片上传，返回上传对象 |
 | 上传对象的 `uploadPart()`、`complete()`、`abort()` | 上传分片、完成或取消上传；`complete()` 的分片清单须按编号升序 |
@@ -81,7 +83,7 @@ if (created === null) {
 
 非流式 `put()` 可校验 `md5`、`sha1`、`sha256`、`sha384` 或 `sha512`。不支持 SSE-C、流式写入校验和、日期条件写入或组合条件写入。
 
-分片编号为 1–10000；除最后一片外，各片必须等大且至少 5 MiB，单片最多 5 GiB。`uploadId` 是 krun 的 opaque token，不能与原生 S3 multipart upload ID 混用。对象需通过 krun R2 binding 写入；直接通过 S3 写入且缺少平台元数据的对象不能作为兼容对象读取。
+分片编号为 1–10000；除最后一片外，各片必须等大且至少 5 MiB，单片最多 5 GiB。`uploadId` 是 krun 的 opaque token，不能与原生 S3 multipart upload ID 混用。建议通过 krun R2 binding 写入。读取没有平台元数据的原生 S3 对象时，绑定从存储响应头推导属性，不能保证还原原始字段大小写和完整校验和。
 
 ## 区分存储授权和直传故障
 

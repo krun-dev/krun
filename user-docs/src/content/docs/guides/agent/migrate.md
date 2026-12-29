@@ -5,6 +5,8 @@ description: 找出旧服务依赖的进程、网络、存储和触发方式，�
 
 先交付一份基于仓库证据的判断。如果用户只要求评估，不改源文件。需要迁移时，先选一个有代表性的 HTTP 接口，跑通后再处理其余路由。
 
+从 Cloudflare Workers 迁移时，先对照 [Cloudflare 兼容性差异](/docs/guides/cloudflare-compatibility-gaps.html)（[Markdown 原文](/docs/guides/cloudflare-compatibility-gaps.md.txt)）检查对象写入、缓存和分页逻辑。
+
 ## 盘点项目
 
 在仓库根目录执行只读检查。以下命令依赖 ripgrep，只输出匹配文件名，排除本地凭据和生成目录。没有匹配时 rg 返回 1。再从命中的文件中定位实际调用点，排除注释、测试替身和未使用的代码。

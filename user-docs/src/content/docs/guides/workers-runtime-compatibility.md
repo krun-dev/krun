@@ -9,6 +9,8 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 
 本页提供开发者阅读列表和可直接交给编码 Agent 的 Markdown 列表，无需读取 Cloudflare 完整的 `llms.txt`。
 
+迁移前先读 [Cloudflare 兼容性差异](/docs/guides/cloudflare-compatibility-gaps.html)，核对 Assets、Cache 和 R2 已知差异、未执行用例及迁移建议。
+
 ## 开发者阅读列表
 
 先了解 krun 提供的能力，再按任务查询官方 API 写法：
@@ -47,6 +49,8 @@ krun 基于 workerd 运行模块格式的 JavaScript / TypeScript Worker。代�
 使用 export default { async fetch(request, env) { … } } 接收 HTTP 请求并返回 Response，优先使用标准 Web API。
 
 ## 必读
+
+迁移 Cloudflare 应用前，逐项检查 [Cloudflare 兼容性差异]({{KRUN_ORIGIN}}/docs/guides/cloudflare-compatibility-gaps.md.txt)，列出项目受影响的行为与替代方案。
 
 - [krun Workers 能力与限制]({{KRUN_ORIGIN}}/docs/guides/component-workers.md.txt)
 - [Cloudflare Fetch Handler：模块入口写法](https://developers.cloudflare.com/workers/runtime-apis/handlers/fetch/index.md)

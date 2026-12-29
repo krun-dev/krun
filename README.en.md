@@ -21,7 +21,7 @@ krun is pre-launch. It currently supports running and managing Workers, object s
 
 ## Workers binding compatibility
 
-krun runs module-format JavaScript and TypeScript Workers on workerd. The table lists the supported Cloudflare Workers bindings and their main limits.
+krun runs module-format JavaScript and TypeScript Workers on workerd. The table lists the supported Cloudflare Workers bindings and their main limits. Before migrating, review the [known Cloudflare compatibility gaps and untested cases](user-docs/src/content/docs/guides/cloudflare-compatibility-gaps.md) (Chinese).
 
 | Binding | Compatibility |
 | --- | --- |

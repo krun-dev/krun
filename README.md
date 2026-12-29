@@ -21,7 +21,7 @@ krun 是一个自托管应用平台，目标是在自己的基础设施上提供
 
 ## Workers bindings 兼容范围
 
-krun 基于 workerd 运行模块格式的 JavaScript 和 TypeScript Worker。下表列出可用的 Cloudflare Workers bindings 及其主要限制。
+krun 基于 workerd 运行模块格式的 JavaScript 和 TypeScript Worker。下表列出可用的 Cloudflare Workers bindings 及其主要限制。迁移前请核对 [Cloudflare 兼容性差异与未执行用例](user-docs/src/content/docs/guides/cloudflare-compatibility-gaps.md)。
 
 | Binding | 兼容范围 |
 | --- | --- |

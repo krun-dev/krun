@@ -36,6 +36,8 @@ export default {
 
 ## Cache API
 
+缓存的测试范围和未覆盖行为见 [Cloudflare 兼容性差异](/docs/guides/cloudflare-compatibility-gaps.html)。
+
 可以使用 `caches.default`、`caches.open(name)` 和 cache 的 `put(request, response)`、`match(request)`、`delete(request)`。仅把缓存用于可丢失的加速数据：它是单个 runtime 进程内的有界缓存，重启或请求落到其他实例都可能 miss，`put` 成功也不保证实际存入。
 
 缓存按组织、Worker、环境和名称隔离。传入 `new Request(url, { cf: { cacheKey: "catalog-v1" } })` 可为读、写和删除指定相同的缓存键。此键替代整个 URL，涉及用户数据时需自行区分用户。命中响应带 `CF-Cache-Status: HIT`。

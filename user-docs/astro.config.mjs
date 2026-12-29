@@ -108,6 +108,7 @@ export default defineConfig({
                   ],
                 },
                 "guides/workers-runtime-compatibility",
+                "guides/cloudflare-compatibility-gaps",
                 "guides/workers-access",
                 "guides/workers-observability",
               ],

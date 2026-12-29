@@ -128,6 +128,8 @@ workerd 构建发布仍由上述完整 kind 验收覆盖。
 
 ## Cloudflare 上游兼容性检查
 
+[面向开发者的兼容性差异清单](../user-docs/src/content/docs/guides/cloudflare-compatibility-gaps.md) 列出全部已知差异和未执行用例。更新快照、基线或排除项时，同步更新清单中的版本链接、统计表、用例编号与迁移建议。`cf-compat` 会对照当次报告核验版本、各组件计数、合计和两类编号。
+
 CI 的 `cf-compat` 作业在分支推送或 MR 流水线中独立运行。用例固定在 [Cloudflare workers-sdk 的 caea5dc4a70d](https://github.com/cloudflare/workers-sdk/tree/caea5dc4a70d190546f15e0365df70dbe43340b2)，不需要 Cloudflare 账号、生产凭据或 Docker。这个检查衡量选定的上游行为，不能推算整个 Cloudflare 平台的兼容率。
 
 在 Linux 或 macOS 的 x64、arm64 环境准备 Node.js 24（建议 24.22.0 以上）、npm、Bash 和 Python 3。在仓库根目录执行下面的命令。第一次运行从 GitHub Releases 下载 MinIO，缓存到 `.data/cf-compat/`，每次启动前校验 SHA-256。使用本地回环地址、随机凭据和临时目录，结束时删除测试数据。
