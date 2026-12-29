@@ -448,7 +448,15 @@ export function assetDecision(request, config, files, rules, binding = false) {
     return hit;
   }
 
-  if (config.not_found_handling === "404-page") {
+  const hasStaticRouting =
+    Array.isArray(config.run_worker_first) && config.run_worker_first.length > 0;
+  const keepNotFoundHandling =
+    binding ||
+    config.assets_only === true ||
+    hasStaticRouting ||
+    request.headers.get("sec-fetch-mode") === "navigate";
+
+  if (keepNotFoundHandling && config.not_found_handling === "404-page") {
     let directory = relative.slice(0, relative.lastIndexOf("/") + 1);
 
     for (;;) {
@@ -466,8 +474,8 @@ export function assetDecision(request, config, files, rules, binding = false) {
   }
 
   if (
+    keepNotFoundHandling &&
     config.not_found_handling === "single-page-application" &&
-    (binding || request.headers.get("sec-fetch-mode") === "navigate") &&
     files.has("/index.html")
   ) {
     return { file: "/index.html", fallback: true };

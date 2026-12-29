@@ -253,6 +253,7 @@ func (w *Controller) UploadedAssetSources(ctx context.Context, ref WorkerRef, to
 		HTMLHandling:     config.HTMLHandling,
 		NotFoundHandling: config.NotFoundHandling,
 		RunWorkerFirst:   config.RunWorkerFirst,
+		AssetsOnly:       config.AssetsOnly,
 		Files:            make([]artifact.WorkerManifestFile, 0, len(files)),
 	}
 	statCache := map[string]AssetSourceRef{}

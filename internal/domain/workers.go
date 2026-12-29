@@ -15,6 +15,7 @@ type WorkerAssetsConfig struct {
 	RunWorkerFirst   []string `json:"run_worker_first,omitempty"`
 	NotFoundHandling string   `json:"not_found_handling,omitempty"`
 	HTMLHandling     string   `json:"html_handling,omitempty"`
+	AssetsOnly       bool     `json:"assets_only,omitempty"`
 }
 
 type WorkerActor struct {

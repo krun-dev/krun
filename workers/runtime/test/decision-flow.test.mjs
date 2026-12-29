@@ -356,12 +356,23 @@ await check("navigation miss falls back to SPA shell with 200", async () => {
   assert.equal(r.status, 200);
   assert.match(await r.text(), /<title>root<\/title>/);
 });
-await check("non-navigation miss goes to the worker", async () => {
+await check("non-navigation miss with run_worker_first array falls back to SPA shell with 200", async () => {
   const r = await call(handler, "/dashboard");
   assert.equal(r.status, 200);
-  assert.equal((await r.json()).worker, true);
+  assert.match(await r.text(), /<title>root<\/title>/);
 });
-await check("SPA navigation and API priority with a 404 fallback handler", async () => {
+await check("non-navigation miss without run_worker_first goes to the worker", async () => {
+  const runtime = await freshEntry();
+  const site = makeEnv({ ...config, run_worker_first: [] }, fileList, version.id);
+  const serving = new runtime.Private(site, {});
+  const nav = await call(serving, "/dashboard", { "sec-fetch-mode": "navigate" });
+  assert.equal(nav.status, 200);
+  assert.match(await nav.text(), /<title>root<\/title>/);
+  const nonNav = await call(serving, "/dashboard", { accept: "text/html" });
+  assert.equal(nonNav.status, 200);
+  assert.equal((await nonNav.json()).worker, true);
+});
+await check("SPA navigation and API priority with run_worker_first array matches Cloudflare", async () => {
   const runtime = await freshEntry();
   const site = makeEnv({ ...config, run_worker_first: ["/api/*"] }, fileList, version.id, {
     workerResponse: () => new Response("Not Found", { status: 404 }),
@@ -371,9 +382,28 @@ await check("SPA navigation and API priority with a 404 fallback handler", async
   const response = await call(serving, "/some/spa/route", navigation);
   assert.equal(response.status, 200);
   assert.match(await response.text(), /<title>root<\/title>/);
-  assert.equal((await call(serving, "/some/spa/route", { accept: "text/html" })).status, 404);
+  const htmlReq = await call(serving, "/some/spa/route", { accept: "text/html" });
+  assert.equal(htmlReq.status, 200);
+  assert.match(await htmlReq.text(), /<title>root<\/title>/);
+  const jsonReq = await call(serving, "/some/spa/route", { accept: "application/json" });
+  assert.equal(jsonReq.status, 200);
+  assert.match(await jsonReq.text(), /<title>root<\/title>/);
   assert.equal((await call(serving, "/api/missing", navigation)).status, 404);
-  assert.deepEqual(site.__workerResponses, ["/some/spa/route", "/api/missing"]);
+  assert.deepEqual(site.__workerResponses, ["/api/missing"]);
+});
+await check("assets-only SPA falls back to index.html without navigation header", async () => {
+  const runtime = await freshEntry();
+  const site = makeEnv(
+    { ...config, run_worker_first: [], assets_only: true },
+    fileList,
+    version.id,
+    { workerResponse: () => new Response("Not Found", { status: 404 }) },
+  );
+  const serving = new runtime.Private(site, {});
+  const r = await call(serving, "/some/spa/route", { accept: "text/html" });
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /<title>root<\/title>/);
+  assert.deepEqual(site.__workerResponses, []);
 });
 await check("asset response carries ETag and 304 on revalidation", async () => {
   const first = await call(handler, "/");
@@ -1501,13 +1531,13 @@ await check(
     };
     let latest;
     const env = makeEnv(
-      config,
+      { ...config, run_worker_first: [] },
       fileList.filter((file) => file !== hashed),
       version.id,
       {
         route,
         routeLookup: () => latest,
-        versionAssets: { [candidate.id]: { config, files: [hashed] } },
+        versionAssets: { [candidate.id]: { config: { ...config, run_worker_first: [] }, files: [hashed] } },
       },
     );
     const handler = new mod.Private(env, {});

@@ -355,4 +355,28 @@ func TestAssetRoutingConfiguration(t *testing.T) {
 	if err != nil || assets.BasePath != "/docs/" || assets.HTMLHandling != "drop-trailing-slash" {
 		t.Fatal(assets, err)
 	}
+	raw, err := workerartifact.PackModules(
+		"index.js",
+		"2026-09-28",
+		nil,
+		[]workerartifact.UploadedModule{{Name: "index.js", Type: "esm", Data: []byte(`export default {fetch(){return new Response("Not Found",{status:404})}}`)}},
+		&workerartifact.WorkerManifestAssets{
+			Directory:        "public",
+			HTMLHandling:     "auto-trailing-slash",
+			NotFoundHandling: "single-page-application",
+			AssetsOnly:       true,
+			Files:            []workerartifact.WorkerManifestFile{{Path: "index.html", Digest: workerartifact.BytesDigest([]byte("<h1>ok</h1>")), Size: 11, ContentType: "text/html; charset=utf-8"}},
+		},
+		map[string][]byte{"index.html": []byte("<h1>ok</h1>")},
+	)
+	if err != nil {
+		t.Fatalf("PackModules assets-only: %v", err)
+	}
+	extracted, _, err := workerartifact.ParseWorkerArchive(raw)
+	if err != nil {
+		t.Fatalf("ParseWorkerArchive assets-only: %v", err)
+	}
+	if extracted.Assets == nil || !extracted.Assets.AssetsOnly {
+		t.Fatalf("expected AssetsOnly=true, got %+v", extracted.Assets)
+	}
 }

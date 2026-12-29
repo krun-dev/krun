@@ -143,6 +143,6 @@ curl -i -X POST http://127.0.0.1:8787/api/health
 curl -i -H 'Sec-Fetch-Mode: navigate' http://127.0.0.1:8787/dashboard
 ```
 
-依次应得到 HTTP 200 和 `{"ok":true}`、404、405 和 `Allow: GET`、200 和首页 HTML。只传 `Accept: text/html` 不会触发单页导航回退。若 API 返回 200 和 HTML，检查 `run_worker_first` 的路径。页面一直显示「服务暂时不可用」时，先检查接口状态和响应类型。Wrangler 本地预览不包含 KRUN 平台顶栏和真实的访问策略。
+依次应得到 HTTP 200 和 `{"ok":true}`、404、405 和 `Allow: GET`、200 和首页 HTML。本例配置了 `run_worker_first` 路径数组，未命中 `/api/*` 的不存在路径都会回退到首页 HTML；若未配置 `run_worker_first`，则只有带 `Sec-Fetch-Mode: navigate` 的导航请求会触发回退。若 API 返回 200 和 HTML，检查 `run_worker_first` 的路径。页面一直显示「服务暂时不可用」时，先检查接口状态和响应类型。Wrangler 本地预览不包含 KRUN 平台顶栏和真实的访问策略。
 
 可按需求读取 [Hono 示例](/docs/guides/examples-hono.md.txt) 和 [Wrangler 配置字段](/docs/guides/wrangler-configuration.md.txt)。

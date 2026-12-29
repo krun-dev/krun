@@ -287,6 +287,7 @@ func (s *Server) cfUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if meta.Main == "" && assets != nil {
+		assets.AssetsOnly = true
 		meta.Main = "index.js"
 		modules = []workerartifact.UploadedModule{{Name: meta.Main, Type: "esm", Data: []byte(`export default {fetch(){return new Response("Not Found",{status:404})}}`)}}
 	}

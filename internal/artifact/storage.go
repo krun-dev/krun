@@ -113,6 +113,7 @@ type WorkerManifestAssets struct {
 	RunWorkerFirst   []string             `json:"run_worker_first"`
 	NotFoundHandling string               `json:"not_found_handling"`
 	HTMLHandling     string               `json:"html_handling"`
+	AssetsOnly       bool                 `json:"assets_only,omitempty"`
 	Files            []WorkerManifestFile `json:"files"`
 }
 
@@ -466,7 +467,7 @@ func ParseWorkerArchiveWithLimits(raw []byte, limits ArchiveLimits) (WorkerCode,
 	if m.Assets.NotFoundHandling == "single-page-application" && !seen["index.html"] {
 		return out, "", errors.New("single-page-application requires index.html")
 	}
-	out.Assets = &domain.WorkerAssetsConfig{Directory: m.Assets.Directory, BasePath: m.Assets.BasePath, Headers: m.Assets.Headers, Redirects: m.Assets.Redirects, Binding: m.Assets.Binding, RunWorkerFirst: m.Assets.RunWorkerFirst, NotFoundHandling: m.Assets.NotFoundHandling, HTMLHandling: m.Assets.HTMLHandling}
+	out.Assets = &domain.WorkerAssetsConfig{Directory: m.Assets.Directory, BasePath: m.Assets.BasePath, Headers: m.Assets.Headers, Redirects: m.Assets.Redirects, Binding: m.Assets.Binding, RunWorkerFirst: m.Assets.RunWorkerFirst, NotFoundHandling: m.Assets.NotFoundHandling, HTMLHandling: m.Assets.HTMLHandling, AssetsOnly: m.Assets.AssetsOnly}
 	out.AssetFiles = assetFiles
 	out.AssetBytes = assetBytes
 	return out, BytesDigest(files["manifest.json"]), nil

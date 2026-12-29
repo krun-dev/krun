@@ -45,11 +45,47 @@ for (const [mode, canonicalFile, canonicalFolder] of [
 assert.deepEqual(decide("/missing.html"), {}); // Don't redirect nonexistent pages.
 assert.equal(decide("/file.html", { html_handling: "none" }).file, "/file.html");
 assert.deepEqual(decide("/file", { html_handling: "none" }), {});
+assert.deepEqual(decide("/folder/deeper/missing", { not_found_handling: "404-page" }), {});
 assert.equal(
-  decide("/folder/deeper/missing", { not_found_handling: "404-page" }).file,
+  decide(
+    "/folder/deeper/missing",
+    { not_found_handling: "404-page" },
+    { headers: { "sec-fetch-mode": "navigate" } },
+  ).file,
   "/folder/404.html",
 );
-assert.equal(decide("/elsewhere", { not_found_handling: "404-page" }).status, 404);
+assert.equal(
+  decide("/elsewhere", { not_found_handling: "404-page", run_worker_first: ["/api/*"] }).status,
+  404,
+);
+assert.equal(
+  decide("/elsewhere", { not_found_handling: "404-page", assets_only: true }).status,
+  404,
+);
+assert.equal(decide("/elsewhere", { not_found_handling: "404-page" }, {}, true).status, 404);
+assert.deepEqual(decide("/dashboard", { not_found_handling: "single-page-application" }), {});
+assert.equal(
+  decide(
+    "/dashboard",
+    { not_found_handling: "single-page-application" },
+    { headers: { "sec-fetch-mode": "navigate" } },
+  ).file,
+  "/index.html",
+);
+assert.equal(
+  decide("/dashboard", {
+    not_found_handling: "single-page-application",
+    run_worker_first: ["/api/*"],
+  }).file,
+  "/index.html",
+);
+assert.equal(
+  decide("/dashboard", {
+    not_found_handling: "single-page-application",
+    assets_only: true,
+  }).file,
+  "/index.html",
+);
 assert.equal(decide("/blog/file", { base_path: "/blog" }).file, "/file.html");
 assert.deepEqual(decide("/file", { base_path: "/blog" }), {});
 assert.deepEqual(decide("/blogger/file", { base_path: "/blog" }), {});

@@ -129,7 +129,7 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 
 ### 验证单页应用的子路由
 
-设置 `single-page-application` 后，浏览器导航到不存在的资产路径时，入口用 `Sec-Fetch-Mode: navigate` 识别导航，返回资产根目录的 `index.html`。命中 `run_worker_first` 的路径仍优先交给 Worker。普通 curl、程序的 fetch 和只设置 `Accept: text/html` 的请求均可能落到 Worker，纯静态项目此时返回 404。显式调用 `env.ASSETS.fetch(request)` 时不要求导航头。
+设置 `single-page-application` 后，未命中静态文件的请求按以下规则决定是否回退到资产根目录的 `index.html`：命中 `run_worker_first` 的路径优先交给 Worker；纯静态项目、配置了 `run_worker_first` 路径数组时的其余路径、以及显式调用 `env.ASSETS.fetch(request)` 都会直接回退到 `index.html`，不要求导航头；有 Worker 入口且未配置 `run_worker_first` 路径数组时，只有带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求会触发回退，普通 curl 或程序 fetch 会交给 Worker 处理。
 
 对使用上例配置、未启用访问控制的站点，将 `WORKER_URL` 设为实际访问地址。在项目根目录验证一个不存在的子路由，预期 HTTP 200 且正文与首页一致。
 

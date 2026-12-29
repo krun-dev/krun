@@ -962,8 +962,10 @@ async function loadArtifact(archive, descriptor) {
         "base_path",
         "_headers",
         "_redirects",
+        "assets_only",
         "files",
       ]) ||
+      (assets.assets_only !== undefined && typeof assets.assets_only !== "boolean") ||
       !Array.isArray(assets.files)
     ) {
       throw new Error("artifact assets invalid");
