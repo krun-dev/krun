@@ -648,6 +648,7 @@ struct Proxy {
     retry_budget: Duration,
     short_timeouts: ShortTimeouts,
     config_agent: Option<Arc<config_agent::Agent>>,
+    default_forwarded_proto: &'static str,
 }
 
 enum Target {
@@ -835,7 +836,7 @@ impl ProxyHttp for Proxy {
             request.remove_header(field);
         }
         if self.listener != Listener::Management {
-            normalize_forwarded_proto(request)?;
+            normalize_forwarded_proto(request, self.default_forwarded_proto)?;
         }
         let remote = if matches!(ctx.target, Some(Target::Remote(_))) {
             ctx.config_bundle.as_deref()
@@ -1689,6 +1690,7 @@ fn main() {
             PeerHealth(router.clone()),
         ));
     }
+    let default_forwarded_proto = default_forwarded_proto_from_env();
     let proxy = Proxy {
         pool,
         router,
@@ -1698,6 +1700,7 @@ fn main() {
         bench_delay_file: env::var_os("POOL_BENCH_DELAY_FILE").map(PathBuf::from),
         retry_budget,
         short_timeouts: ShortTimeouts::from_env(),
+        default_forwarded_proto,
     };
     if let Some(agent) = &proxy.config_agent {
         server.add_service(background_service(
@@ -1747,12 +1750,25 @@ fn main() {
     server.run_forever();
 }
 
-fn normalize_forwarded_proto(request: &mut pingora_http::RequestHeader) -> Result<()> {
+fn default_forwarded_proto_from_env() -> &'static str {
+    match env::var("POOL_DEFAULT_FORWARDED_PROTO") {
+        Ok(v) if v.trim().eq_ignore_ascii_case("http") => "http",
+        Ok(v) if v.trim().is_empty() || v.trim().eq_ignore_ascii_case("https") => "https",
+        Err(_) => "https",
+        Ok(v) => panic!("invalid POOL_DEFAULT_FORWARDED_PROTO: {v}"),
+    }
+}
+
+fn normalize_forwarded_proto(
+    request: &mut pingora_http::RequestHeader,
+    default_proto: &'static str,
+) -> Result<()> {
     request.remove_header("forwarded");
     let mut values = request.headers.get_all("x-forwarded-proto").iter();
     let proto = match (values.next().and_then(|v| v.to_str().ok()), values.next()) {
         (Some(v), None) if v.trim().eq_ignore_ascii_case("http") => "http",
-        _ => "https",
+        (Some(v), None) if v.trim().eq_ignore_ascii_case("https") => "https",
+        _ => default_proto,
     };
     request.remove_header("x-forwarded-proto");
     request.insert_header("x-forwarded-proto", proto)?;
@@ -1769,21 +1785,30 @@ mod tests {
         let mut req = RequestHeader::build("POST", b"/test", None).unwrap();
         req.insert_header("forwarded", "proto=http;host=evil.test")
             .unwrap();
-        normalize_forwarded_proto(&mut req).unwrap();
+        normalize_forwarded_proto(&mut req, "https").unwrap();
         assert_eq!(req.headers.get("forwarded"), None);
         assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "https");
 
         req.insert_header("x-forwarded-proto", "HTTP").unwrap();
-        normalize_forwarded_proto(&mut req).unwrap();
+        normalize_forwarded_proto(&mut req, "https").unwrap();
         assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "http");
 
-        // Multi-value or invalid headers fall back safely to https.
+        // Multi-value or invalid headers fall back safely to default_proto.
         req.append_header("x-forwarded-proto", "http").unwrap();
-        normalize_forwarded_proto(&mut req).unwrap();
+        normalize_forwarded_proto(&mut req, "https").unwrap();
         assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "https");
 
         req.insert_header("x-forwarded-proto", "javascript").unwrap();
-        normalize_forwarded_proto(&mut req).unwrap();
+        normalize_forwarded_proto(&mut req, "https").unwrap();
+        assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "https");
+
+        // Direct HTTP mode (e.g. dev-cluster NodePort) falls back to http when missing or invalid.
+        req.remove_header("x-forwarded-proto");
+        normalize_forwarded_proto(&mut req, "http").unwrap();
+        assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "http");
+
+        req.insert_header("x-forwarded-proto", "HTTPS").unwrap();
+        normalize_forwarded_proto(&mut req, "http").unwrap();
         assert_eq!(req.headers.get("x-forwarded-proto").unwrap(), "https");
     }
 }

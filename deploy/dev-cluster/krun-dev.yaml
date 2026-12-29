@@ -550,6 +550,9 @@ spec:
               value: "300000"
             - name: POOL_MANAGEMENT_TOKEN_FILE
               value: /secrets/KRUN_MANAGEMENT_TOKEN
+            # 开发集群经 NodePort 直连明文 HTTP，未经过 Gateway 覆写协议头
+            - name: POOL_DEFAULT_FORWARDED_PROTO
+              value: http
             - name: KRUN_RUNTIME_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -566,6 +569,9 @@ spec:
               readOnly: true
             - name: secrets
               mountPath: /secrets
+              readOnly: true
+            - name: pod
+              mountPath: /pod
               readOnly: true
           readinessProbe:
             httpGet:
@@ -587,6 +593,15 @@ spec:
         - name: secrets
           secret:
             secretName: krun-dev-secrets
+        - name: pod
+          downwardAPI:
+            items:
+              - path: name
+                fieldRef:
+                  fieldPath: metadata.name
+              - path: uid
+                fieldRef:
+                  fieldPath: metadata.uid
 ---
 # 无 LB：直接通过 NodePort 30080 承接所有 *.krun.local HTTP Worker 流量
 apiVersion: v1
