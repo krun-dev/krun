@@ -56,6 +56,7 @@ async function http(path, { method = "GET", body, status = 200, token } = {}) {
   }
   const text = await response.text();
   assert.equal(response.status, status, method + " " + path + " " + text.slice(0, 1600));
+  if (response.status === 204) return null;
   return response.headers.get("content-type")?.includes("application/json")
     ? JSON.parse(text)
     : null;
@@ -271,6 +272,21 @@ async function waitServing(marker) {
 await waitServing("first");
 await waitRelease(oldPath, production.version_id);
 assert.match((await callServing("/")).body, /Workspace fixture/);
+
+// Self-service creation grants the creator workspace_admin. Only remove
+// that fixture grant, since workspace policies must block a transfer.
+const grants = await http(oldPath + "/role-assignments");
+assert.equal(grants.items.length, 1);
+const creator = grants.items[0];
+assert.equal(creator.role_id, "workspace_admin");
+assert.equal(creator.subject_kind, "user");
+assert.equal(creator.subject_id, me.user.user_id);
+assert.equal(creator.scope_kind, "workspace");
+assert.equal(creator.scope_id, workspace);
+await http(sourceOrg + "/role-assignments/" + creator.assignment_id, {
+  method: "DELETE",
+  status: 204,
+});
 
 const transfer = "/api/v1/workspace-transfers";
 let plan = await http(transfer, {

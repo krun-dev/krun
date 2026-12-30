@@ -992,6 +992,9 @@ async function sampleGradualTraffic(expectedMinimum, expectedMaximum) {
   let candidateCount = 0;
   const pods = new Set();
   for (let offset = 0; offset < 10000; offset += 32) {
+    // Measure distribution on the two one-CPU kind Pods. Pace batches to
+    // stay below 1,000 requests/s without retrying or dropping any response.
+    if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 32));
     const batchSize = Math.min(32, 10000 - offset);
     const batch = await Promise.all(
       Array.from({ length: batchSize }, () => gatewayVersion(gradualGateway)),

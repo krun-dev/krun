@@ -144,7 +144,9 @@ test("static export, login, language persistence and logout", async ({
   const page = await context.newPage();
   const response = await page.goto("/");
   expect(response.status()).toBe(200);
-  await expect(page.getByRole("heading", { name: "Run anything." })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "以更低成本运行网站、API 和全栈应用" }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "进入控制台" }).click();
   await expect(page.getByRole("heading", { name: "登录组织" })).toBeVisible();
   await page.getByRole("combobox", { name: "语言" }).selectOption("en");
@@ -155,7 +157,9 @@ test("static export, login, language persistence and logout", async ({
   await page.getByRole("combobox", { name: "Language" }).selectOption("zh-CN");
   await login(page);
   await page.getByRole("button", { name: "退出登录" }).click();
-  await expect(page.getByRole("heading", { name: "Run anything." })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "以更低成本运行网站、API 和全栈应用" }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "进入控制台" }).click();
   await expect(page.getByRole("heading", { name: "登录组织" })).toBeVisible();
   await context.close();
@@ -265,7 +269,7 @@ test("UI creates a Worker and a preview environment", async ({ page }) => {
   await page.getByRole("button", { name: "继续" }).click();
   await page
     .getByRole("dialog")
-    .getByRole("textbox", { name: "Worker 名称", exact: true })
+    .getByRole("textbox", { name: /^Worker 名称/ })
     .fill("ui-created-" + run.toLowerCase());
   await page
     .getByRole("dialog")
@@ -340,10 +344,12 @@ test("UI saves an undeployed Version and lists pinned deployments", async ({
   ).toBeVisible();
   await page.reload();
   await expect(page.getByText("ui-candidate-" + run, { exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "部署记录与固定地址" }),
-  ).toBeVisible();
-  await expect(page.locator('a[href*="-d-"]').first()).toBeVisible();
+  await page.getByRole("tab", { name: "部署记录与固定地址" }).click();
+  const deployments = page.getByRole("region", { name: "部署记录与固定地址" });
+  await deployments.getByRole("button", { name: /个固定地址/ }).first().click();
+  const pinned = deployments.getByRole("link", { name: /^d-[a-f0-9]{20}-/ }).first();
+  await expect(pinned).toBeVisible();
+  await expect(pinned).toHaveAttribute("href", "https://" + (await pinned.innerText()));
   await page.screenshot({
     path: ".data/cf-model-ui-versions.png",
     fullPage: true,
@@ -358,7 +364,7 @@ test("UI configures Previews Base without changing production", async ({
   await page.goto(locationFor(workflow.id));
   await page.getByRole("button", { name: "创建预览环境", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText("新建预览默认配置", { exact: true }).click();
+  await dialog.locator("summary").filter({ hasText: "新建预览默认配置" }).click();
   const production = await currentEnvironment(context);
   await fillVariables(page, {
     GREETING: "base-from-ui",
@@ -368,7 +374,7 @@ test("UI configures Previews Base without changing production", async ({
     .getByRole("button", { name: "保存环境变量", exact: true })
     .click();
   await expect(
-    page.getByText("新建预览默认配置已保存，仅影响之后新建的预览。", {
+    dialog.getByText("新建预览默认配置已保存，仅影响之后新建的预览。", {
       exact: true,
     }),
   ).toBeVisible();
