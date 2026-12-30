@@ -2,7 +2,6 @@ package workers
 
 import (
 	"context"
-	"maps"
 	"strings"
 
 	workerartifact "github.com/krun-dev/krun/internal/artifact"
@@ -26,7 +25,9 @@ type BindingsInput struct {
 	KeepAssetsBinding   bool
 	Variables           map[string]any
 	Secrets             map[string]*string
+	RemoveBindings      []string
 	ReplaceVariables    bool
+	ReplaceByName       bool
 	KeepPlainVariables  bool
 	KeepJSONVariables   bool
 	KeepSecrets         bool
@@ -54,7 +55,7 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 		}
 		ok = true
 	}
-	if !ok {
+	if !ok || !ref.MatchesEnvironment(current) {
 		return domain.NotFound()
 	}
 	if WorkerBusy(st, target.ID, env) {
@@ -119,6 +120,46 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 	if !in.KeepSecrets {
 		secrets = map[string]string{}
 	}
+	removed := make(map[string]bool, len(in.RemoveBindings))
+	for _, name := range in.RemoveBindings {
+		removed[name] = true
+	}
+	if in.ReplaceByName {
+		// Merge-patch semantics (Preview PATCH): setting a binding name replaces
+		// any previous binding with that name regardless of type, while omitted
+		// names remain untouched.
+		for name := range in.Variables {
+			removed[name] = true
+		}
+		for name := range in.Secrets {
+			removed[name] = true
+		}
+		if in.R2Buckets != nil {
+			for name := range *in.R2Buckets {
+				removed[name] = true
+			}
+		}
+		if in.HyperdriveBindings != nil {
+			for name := range *in.HyperdriveBindings {
+				removed[name] = true
+			}
+		}
+		if in.ServiceBindings != nil {
+			for name := range *in.ServiceBindings {
+				removed[name] = true
+			}
+		}
+		if in.VersionMetadata != nil && *in.VersionMetadata != "" {
+			removed[*in.VersionMetadata] = true
+		}
+		if in.AssetsBinding != nil && *in.AssetsBinding != "" {
+			removed[*in.AssetsBinding] = true
+		}
+	}
+	for name := range removed {
+		delete(vars, name)
+		delete(secrets, name)
+	}
 	for name, value := range in.Variables {
 		vars[name] = value
 		delete(secrets, name)
@@ -152,48 +193,93 @@ func (s *Service) StageBindings(ctx context.Context, st *domain.State, p authori
 	}
 	current.Variables = vars
 	current.SecretVersions = secrets
-	if in.R2Buckets != nil && in.KeepR2Buckets {
-		for name, binding := range current.R2Bindings {
-			if _, exists := (*in.R2Buckets)[name]; !exists {
-				(*in.R2Buckets)[name] = binding.BucketName
+	if len(removed) > 0 {
+		if in.R2Buckets == nil && len(current.R2Bindings) > 0 {
+			r2 := domain.CloneR2Bindings(current.R2Bindings)
+			for name := range removed {
+				delete(r2, name)
 			}
+			current.R2Bindings = r2
+		}
+		if in.HyperdriveBindings == nil && len(current.HyperdriveBindings) > 0 {
+			hyperdrive := domain.CloneHyperdriveBindings(current.HyperdriveBindings)
+			for name := range removed {
+				delete(hyperdrive, name)
+			}
+			current.HyperdriveBindings = domain.CloneHyperdriveBindings(hyperdrive)
+		}
+		if in.ServiceBindings == nil && len(current.ServiceBindings) > 0 {
+			services := domain.CloneServiceBindings(current.ServiceBindings)
+			for name := range removed {
+				delete(services, name)
+			}
+			current.ServiceBindings = services
+		}
+		if in.VersionMetadata == nil && removed[current.VersionMetadata] {
+			current.VersionMetadata = ""
+		}
+		if in.AssetsBinding == nil && removed[current.AssetsBinding] {
+			current.AssetsBinding = ""
 		}
 	}
 	if in.R2Buckets != nil && len(*in.R2Buckets) > 0 && !s.r2BindingStorageConfigured() {
 		return domain.Unavailable("OBJECT_STORAGE_NOT_CONFIGURED", "R2 storage and its cursor key must be configured")
 	}
-	if in.HyperdriveBindings != nil && in.KeepHyperdrive {
-		bindings := maps.Clone(*in.HyperdriveBindings)
-		for name, id := range current.HyperdriveBindings {
-			if _, exists := bindings[name]; !exists {
-				bindings[name] = id
-			}
-		}
-		in.HyperdriveBindings = &bindings
-	}
-	if in.KeepVersionMetadata && in.VersionMetadata != nil && *in.VersionMetadata == "" && current.VersionMetadata != "" {
+	if in.KeepVersionMetadata && in.VersionMetadata != nil && *in.VersionMetadata == "" && current.VersionMetadata != "" && !removed[current.VersionMetadata] {
 		value := current.VersionMetadata
 		in.VersionMetadata = &value
 	}
+	priorR2 := current.R2Bindings
+	priorHyperdrive := current.HyperdriveBindings
 	if err := s.applyBindingPatch(ctx, st, workerAccount(target), &current, in.R2Buckets, in.HyperdriveBindings, in.VersionMetadata); err != nil {
 		return err
 	}
-	if in.ServiceBindings != nil {
-		if in.KeepServiceBindings {
-			for name, binding := range current.ServiceBindings {
-				if _, ok := (*in.ServiceBindings)[name]; !ok {
-					(*in.ServiceBindings)[name] = binding
+	if in.R2Buckets != nil && in.KeepR2Buckets {
+		merged := domain.CloneR2Bindings(current.R2Bindings)
+		for name, binding := range priorR2 {
+			if _, exists := merged[name]; !exists && !removed[name] {
+				if merged == nil {
+					merged = map[string]domain.WorkerR2Binding{}
 				}
+				merged[name] = binding
 			}
 		}
-		bindings, err := s.resolveServiceBindings(ctx, p, target, *in.ServiceBindings)
+		current.R2Bindings = merged
+	}
+	if in.HyperdriveBindings != nil && in.KeepHyperdrive {
+		merged := domain.CloneHyperdriveBindings(current.HyperdriveBindings)
+		for name, id := range priorHyperdrive {
+			if _, exists := merged[name]; !exists && !removed[name] {
+				if merged == nil {
+					merged = map[string]string{}
+				}
+				merged[name] = id
+			}
+		}
+		current.HyperdriveBindings = merged
+	}
+	if in.ServiceBindings != nil {
+		resolved, err := s.resolveServiceBindings(ctx, p, target, *in.ServiceBindings)
 		if err != nil {
 			return err
 		}
-		current.ServiceBindings = bindings
+		if in.KeepServiceBindings {
+			for name, binding := range domain.CloneServiceBindings(current.ServiceBindings) {
+				if _, ok := resolved[name]; !ok && !removed[name] {
+					if resolved == nil {
+						resolved = map[string]domain.WorkerServiceBinding{}
+					}
+					resolved[name] = binding
+				}
+			}
+			if len(resolved) > 16 {
+				return domain.Invalid("WORKER_BINDINGS_INVALID", "Too many service bindings")
+			}
+		}
+		current.ServiceBindings = resolved
 	}
 	if in.AssetsBinding != nil {
-		if !in.KeepAssetsBinding || *in.AssetsBinding != "" {
+		if !in.KeepAssetsBinding || *in.AssetsBinding != "" || removed[current.AssetsBinding] {
 			current.AssetsBinding = *in.AssetsBinding
 		}
 	}
@@ -232,19 +318,12 @@ func (s *Service) applyBindingPatch(
 		if err := s.validateHyperdriveBindings(ctx, organization, *hyperdriveBindings); err != nil {
 			return err
 		}
-		env.HyperdriveBindings = cloneHyperdriveBindings(*hyperdriveBindings)
+		env.HyperdriveBindings = domain.CloneHyperdriveBindings(*hyperdriveBindings)
 	}
 	if versionMetadata != nil {
 		env.VersionMetadata = *versionMetadata
 	}
 	return nil
-}
-
-func cloneHyperdriveBindings(bindings map[string]string) map[string]string {
-	if len(bindings) == 0 {
-		return nil
-	}
-	return maps.Clone(bindings)
 }
 
 func ValidateWorkerBindings(env domain.WorkerEnvironment) error {
@@ -266,6 +345,9 @@ func ValidateWorkerBindings(env domain.WorkerEnvironment) error {
 			return domain.Invalid("WORKER_BINDING_CONFLICT", "Invalid or duplicate binding name")
 		}
 		seen[name] = true
+	}
+	if len(env.R2Bindings) > 100 {
+		return domain.Invalid("WORKER_BINDINGS_INVALID", "At most 100 R2 bindings")
 	}
 	for name, binding := range env.R2Bindings {
 		if !workerartifact.WorkerAssetBindingName.MatchString(name) || strings.HasPrefix(name, "KRUN_") || workerartifact.WorkerReservedBindings[name] || seen[name] || binding.BucketID == "" || binding.BucketName == "" {

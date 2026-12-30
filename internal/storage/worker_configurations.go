@@ -11,7 +11,7 @@ import (
 	"github.com/krun-dev/krun/internal/storage/models"
 )
 
-func (s *Store) writeWorkerConfigurations(ctx context.Context, tx pgx.Tx, before, after *domain.State) error {
+func (s *Store) writeWorkerConfigurations(ctx context.Context, tx pgx.Tx, before, after *domain.State, writtenInstances map[envInstanceKey]string) error {
 	for id, c := range after.Workers.Configurations {
 		if old, exists := before.Workers.Configurations[id]; exists {
 			sameTime := old.Created.Equal(c.Created)
@@ -25,9 +25,11 @@ func (s *Store) writeWorkerConfigurations(ctx context.Context, tx pgx.Tx, before
 		if !guarded {
 			return errors.New("Worker configuration revision guard is missing")
 		}
-		// Serialize just this environment against concurrent edits/deletion;
-		// snapshot creation never advances its draft or deployment revision.
-		tag, err := tx.Exec(ctx, `UPDATE krun_worker_environments SET config_revision=config_revision WHERE worker_id=$1 AND env_name=$2 AND config_revision=$3`, c.Worker, c.Environment, revision)
+		expectedInst := expectedEnvironmentInstance(before.Workers, after.Workers, writtenInstances, c.Worker, c.Environment)
+		// Serialize just this environment against concurrent edits/deletion
+		// with FOR SHARE (matching guardEnvironmentInstances to avoid
+		// FOR SHARE -> UPDATE lock-upgrade deadlocks on concurrent snapshots).
+		tag, err := tx.Exec(ctx, `SELECT 1 FROM krun_worker_environments WHERE worker_id=$1 AND env_name=$2 AND config_revision=$3 AND ($4='' OR instance_id=$4) FOR SHARE`, c.Worker, c.Environment, revision, expectedInst)
 		if err != nil {
 			return err
 		}

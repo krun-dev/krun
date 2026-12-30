@@ -31,20 +31,6 @@ func (s *Store) PendingWorkerCleanups(ctx context.Context, limit int) ([]WorkerC
 	return result, nil
 }
 
-func (s *Store) WorkerCleanupLegacyJobs(ctx context.Context, worker, after string, limit int) ([]string, error) {
-	var jobs []string
-	err := s.orm.NewSelect().Model((*models.Build)(nil)).
-		Distinct().
-		Column("job").
-		Where("worker_id = ?", worker).
-		Where("job > ?", after).
-		Where("job <> ''").
-		Order("job ASC").
-		Limit(int64(limit)).
-		Scan(ctx, &jobs)
-	return jobs, err
-}
-
 func (s *Store) UpdateWorkerCleanup(ctx context.Context, worker string, complete bool, failure string) error {
 	if len(failure) > 1000 {
 		failure = failure[:1000]

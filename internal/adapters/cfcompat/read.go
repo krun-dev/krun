@@ -263,7 +263,7 @@ func (s *Server) cfScriptDetails(st *domain.State, p authorization.Principal, r 
 	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "last_deployed_from": deployedFrom, "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
 }
 func versionBindings(v domain.WorkerVersion) []any {
-	return Bindings(domain.WorkerEnvironment{ServiceBindings: v.ServiceBindings, HyperdriveBindings: v.HyperdriveBindings, R2Bindings: v.R2Bindings, Variables: v.Variables, SecretVersions: v.SecretVersions, VersionMetadata: v.VersionMetadata, AssetsBinding: v.AssetsBinding})
+	return Bindings(domain.EnvironmentBindingsFromVersion(v))
 }
 func cfVersion(v domain.WorkerVersion, number int) map[string]any {
 	annotations := map[string]any{"workers/tag": v.Tag, "workers/message": v.Message}
@@ -364,7 +364,11 @@ func (s *Server) cfPreviewView(service domain.Worker, env domain.WorkerEnvironme
 	for _, host := range env.PreviewHosts {
 		urls = append(urls, s.cfHostURL(host))
 	}
-	return map[string]any{"name": env.Name, "id": env.Name, "env": cfEnvBindings(env), "urls": urls, "worker_id": service.Worker}
+	id := env.InstanceID
+	if id == "" {
+		id = env.Name
+	}
+	return map[string]any{"name": env.Name, "id": id, "env": cfEnvBindings(env), "urls": urls, "worker_id": service.Worker}
 }
 func (s *Server) cfPreviews(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
 	app := s.Application(r)
@@ -408,7 +412,7 @@ func (s *Server) cfPreviews(st *domain.State, p authorization.Principal, r *http
 			continue
 		}
 		if ref.Environment != "production" {
-			if env.Name == ref.Environment {
+			if env.Name == ref.Environment && ref.MatchesEnvironment(env) {
 				return s.cfPreviewView(service, env), 200, nil
 			}
 			continue
@@ -424,6 +428,9 @@ func (s *Server) cfPreviewDeployments(st *domain.State, p authorization.Principa
 	ref := workerRef(r)
 	if _, err := s.WorkerTarget(st, r, ref.Environment, "worker.version.read", p); err != nil {
 		return nil, 0, err
+	}
+	if env, ok := st.Workers.Workers[ref.Worker].Environments[ref.Environment]; !ok || !ref.MatchesEnvironment(env) {
+		return nil, 0, domain.Problem(404, "PREVIEW_NOT_FOUND", "Preview not found")
 	}
 	var selected domain.WorkerDeployment
 	for _, d := range st.Workers.Deployments {
@@ -445,7 +452,7 @@ func (s *Server) cfPreviewDeployments(st *domain.State, p authorization.Principa
 	version := st.Workers.Versions[selected.Version]
 	out["annotations"] = map[string]string{"workers/tag": version.Tag, "workers/message": version.Message}
 	out["id"] = selected.ID
-	out["env"] = cfEnvBindings(domain.WorkerEnvironment{R2Bindings: st.Workers.Versions[selected.Version].R2Bindings, Variables: st.Workers.Versions[selected.Version].Variables, SecretVersions: st.Workers.Versions[selected.Version].SecretVersions, VersionMetadata: st.Workers.Versions[selected.Version].VersionMetadata, AssetsBinding: st.Workers.Versions[selected.Version].AssetsBinding})
+	out["env"] = cfEnvBindings(domain.EnvironmentBindingsFromVersion(version))
 	urls, err := s.cfDeploymentURLs(r, st, selected)
 	out["urls"] = urls
 	return out, 200, err

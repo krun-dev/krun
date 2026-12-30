@@ -79,6 +79,7 @@ type Environment struct {
 	AssetsBinding                string          `bun:"assets_binding"`
 	WorkerID                     string          `bun:"worker_id,pk"`
 	EnvName                      string          `bun:"env_name,pk"`
+	InstanceID                   string          `bun:"instance_id"`
 	Enabled                      bool            `bun:"enabled"`
 	ConfigRevision               int             `bun:"config_revision"`
 	Variables                    json.RawMessage `bun:"variables,type:jsonb"`
@@ -233,6 +234,7 @@ type Version struct {
 	OrgID              string          `bun:"org_id"`
 	WorkerID           string          `bun:"worker_id"`
 	EnvName            string          `bun:"env_name"`
+	EnvInstanceID      string          `bun:"env_instance_id"`
 	ArtifactID         string          `bun:"artifact_id"`
 	Profile            string          `bun:"profile"`
 	ArchiveDigest      string          `bun:"archive_digest"`

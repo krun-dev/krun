@@ -43,17 +43,17 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		return nil, Read, domain.Invalid("WORKER_VERSION_INVALID", "expected_revision and idempotency_key required")
 	}
 	ws := s.Worker(st, t)
-	key := WorkerIdempotencyKey(t, p, kind, env, in.Key)
+	current, exists := ws.Environments[env]
+	if !exists || !ref.MatchesEnvironment(current) {
+		return nil, Read, domain.NotFound()
+	}
+	key := WorkerIdempotencyKey(t, p, kind, EnvironmentIdempotencyScope(current), in.Key)
 	id, e := WorkerIdempotent(st, key, in)
 	if e != nil {
 		return nil, Read, e
 	}
 	if id != "" {
 		return publicWorkerOperation(t, st.Workers.Operations[id]), Read, nil
-	}
-	current, exists := ws.Environments[env]
-	if !exists {
-		return nil, Read, domain.NotFound()
 	}
 	if !current.Enabled {
 		return nil, Read, domain.Conflict("ENVIRONMENT_DISABLED", "Target environment is disabled")
@@ -129,8 +129,6 @@ func (s *Service) WorkerDeploymentCreate(ctx context.Context, st *domain.State, 
 		version.CreatedBy = p.User.ID
 		version.CreatedByName = p.User.Name
 		if old, ok := st.Workers.Versions[version.ID]; ok {
-			version = old
-		} else if old, ok := st.Workers.Versions["rel_"+digest]; ok {
 			version = old
 		}
 		st.Workers.Versions[version.ID] = version
@@ -264,7 +262,14 @@ func (s *Service) WorkerVersionGet(ctx context.Context, st *domain.State, p auth
 	if !ok || d.Worker != ref.Worker || d.Organization != ref.RuntimeNamespace() {
 		return nil, Read, domain.NotFound()
 	}
-	_, e := s.WorkerTarget(st, ref, d.Environment, "worker.version.read", p)
-	return PublicWorkerVersion(d), Read, e
+	target, e := s.WorkerTarget(st, ref, d.Environment, "worker.version.read", p)
+	if e != nil {
+		return nil, Read, e
+	}
+	env, envExists := s.WorkerView(st, target).Environments[d.Environment]
+	if !envExists || !ref.MatchesEnvironment(env) {
+		return nil, Read, domain.NotFound()
+	}
+	return PublicWorkerVersion(d), Read, nil
 
 }

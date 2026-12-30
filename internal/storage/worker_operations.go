@@ -116,11 +116,33 @@ func (s *Store) CommitOperation(ctx context.Context, claim OperationClaim, reten
 			return false, err
 		}
 	}
+	// A Preview can be deleted and recreated at the same revision while a
+	// claim is validating. Its old versions disappear on deletion, so require
+	// both targets to exist and belong to the current instance at commit.
+	// Production keeps its legacy behavior for versions without instance IDs.
 	var revision int
-	err = tx.QueryRow(ctx, `UPDATE krun_worker_environments
+	err = tx.QueryRow(ctx, `UPDATE krun_worker_environments e
 		SET version_id=$4, candidate_version_id=$5, candidate_weight=$6, deployment_revision=deployment_revision+1, updated_at=now()
-		WHERE worker_id=$1 AND env_name=$2 AND deployment_revision=$3 AND enabled
-		RETURNING deployment_revision`, worker, environment, expectedRevision, version, candidate, candidateWeight).Scan(&revision)
+		WHERE e.worker_id=$1 AND e.env_name=$2 AND e.deployment_revision=$3 AND e.enabled
+		  AND CASE WHEN e.env_name='production' THEN
+			NOT EXISTS (
+				SELECT 1 FROM krun_worker_versions v
+				WHERE v.version_id IN ($4, NULLIF($5,''))
+				  AND v.env_instance_id<>'' AND v.env_instance_id<>e.instance_id
+			)
+		  ELSE
+			EXISTS (
+				SELECT 1 FROM krun_worker_versions v
+				WHERE v.version_id=$4 AND v.worker_id=e.worker_id AND v.env_name=e.env_name
+				  AND v.env_instance_id=e.instance_id
+			)
+			AND ($5='' OR EXISTS (
+				SELECT 1 FROM krun_worker_versions v
+				WHERE v.version_id=$5 AND v.worker_id=e.worker_id AND v.env_name=e.env_name
+				  AND v.env_instance_id=e.instance_id
+			))
+		  END
+		RETURNING e.deployment_revision`, worker, environment, expectedRevision, version, candidate, candidateWeight).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT retain_assets"); err != nil {
 			return false, err

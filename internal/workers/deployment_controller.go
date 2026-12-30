@@ -55,6 +55,53 @@ func (w *Controller) ProcessOperation(ctx context.Context, op domain.WorkerOpera
 	return w.observeResourceOperation(ctx, op, state, routesReady)
 }
 
+type runtimeCapability struct {
+	protocolKey   string
+	required      float64
+	requireRole   string
+	waitingReason string
+}
+
+func readyMatchesCapability(ready map[string]any, poolID, podUID string, cap runtimeCapability) bool {
+	if ready == nil || ready["pool"] != poolID || ready["pod_uid"] != podUID {
+		return false
+	}
+	if cap.requireRole != "" && ready["role"] != cap.requireRole {
+		return false
+	}
+	return ready[cap.protocolKey] == cap.required
+}
+
+func (w *Controller) checkServingCapabilities(
+	ctx context.Context,
+	pool appconfig.WorkerRuntimePool,
+	pods []kubernetes.WorkerPod,
+	cache map[string]map[string]any,
+	caps ...runtimeCapability,
+) (string, bool) {
+	if len(caps) == 0 {
+		return "", true
+	}
+	for _, pod := range pods {
+		serving, cached := cache[pod.UID]
+		if !cached {
+			var status int
+			var err error
+			serving, status, err = w.Management(ctx, pool, pod, "", "/ready", nil)
+			if err != nil || status != 200 {
+				return caps[0].waitingReason, false
+			}
+			cache[pod.UID] = serving
+		}
+		for _, cap := range caps {
+			if !readyMatchesCapability(serving, pool.ID, pod.UID, cap) {
+				return cap.waitingReason, false
+			}
+		}
+	}
+	return "", true
+}
+
 func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOperation, state domain.WorkerState, routesReady bool, claim storage.OperationClaim) (bool, error) {
 	fail := func(message string) (bool, error) {
 		return false, w.Service.Store.FailClaimedOperation(ctx, claim, message)
@@ -121,13 +168,17 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 	if err != nil || status != 200 || !readyMatches || !readyUIDMatches {
 		return note("Waiting for a runtime image supporting isolated validation")
 	}
+	servingReady := map[string]map[string]any{}
+	if role == "runtime" && base == "" {
+		servingReady[candidate.UID] = ready
+	}
 	if op.Candidate != "" {
-		for _, pod := range pods {
-			status, code, err := w.Management(ctx, pool, pod, "", "/ready", nil)
-			if err != nil || code != 200 || status["pod_uid"] != pod.UID ||
-				status["pool"] != pool.ID || status["gradual_release_protocol"] != float64(1) {
-				return note("Waiting for serving members to support gradual releases")
-			}
+		if reason, ok := w.checkServingCapabilities(ctx, pool, pods, servingReady, runtimeCapability{
+			protocolKey:   "gradual_release_protocol",
+			required:      1,
+			waitingReason: "Waiting for serving members to support gradual releases",
+		}); !ok {
+			return note(reason)
 		}
 	}
 	needsServingCheck := op.Candidate != ""
@@ -155,16 +206,13 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 			if ready["hyperdrive_protocol"] != float64(2) {
 				return note("Waiting for a runtime image supporting Hyperdrive")
 			}
-			for _, pod := range pods {
-				if role == "runtime" && pod.UID == candidate.UID {
-					continue
-				}
-				serving, status, err := w.Management(ctx, pool, pod, "", "/ready", nil)
-				if err != nil || status != 200 ||
-					serving["role"] != "runtime" || serving["pool"] != pool.ID ||
-					serving["pod_uid"] != pod.UID || serving["hyperdrive_protocol"] != float64(2) {
-					return note("Waiting for all serving members to support Hyperdrive")
-				}
+			if reason, ok := w.checkServingCapabilities(ctx, pool, pods, servingReady, runtimeCapability{
+				protocolKey:   "hyperdrive_protocol",
+				required:      2,
+				requireRole:   "runtime",
+				waitingReason: "Waiting for all serving members to support Hyperdrive",
+			}); !ok {
+				return note(reason)
 			}
 			if w.Service.validateHyperdriveBindings(ctx, version.Organization, version.HyperdriveBindings) != nil {
 				return fail("Hyperdrive configuration is unavailable")

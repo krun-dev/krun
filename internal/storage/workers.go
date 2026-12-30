@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/securetoken"
 	"github.com/krun-dev/krun/internal/storage/models"
 )
 
@@ -30,10 +31,11 @@ func (s *Store) persistWorkers(ctx context.Context, before, after *domain.State,
 	if err = s.writeWorkerBuckets(ctx, tx, before.Workers, after.Workers); err != nil {
 		return err
 	}
-	if err = writeWorkersDiff(ctx, tx, before, after); err != nil {
+	writtenInstances, err := writeWorkersDiffWithInstances(ctx, tx, before, after)
+	if err != nil {
 		return err
 	}
-	if err = s.writeWorkerConfigurations(ctx, tx, before, after); err != nil {
+	if err = s.writeWorkerConfigurations(ctx, tx, before, after, writtenInstances); err != nil {
 		return err
 	}
 	if err = insertAudits(ctx, tx, audits); err != nil {
@@ -42,7 +44,17 @@ func (s *Store) persistWorkers(ctx context.Context, before, after *domain.State,
 	return tx.Commit(ctx)
 }
 
+type envInstanceKey struct {
+	worker string
+	env    string
+}
+
 func writeWorkersDiff(ctx context.Context, tx pgx.Tx, before, after *domain.State) error {
+	_, err := writeWorkersDiffWithInstances(ctx, tx, before, after)
+	return err
+}
+
+func writeWorkersDiffWithInstances(ctx context.Context, tx pgx.Tx, before, after *domain.State) (map[envInstanceKey]string, error) {
 	bw, aw := before.Workers, after.Workers
 	if bw == nil {
 		bw = domain.NewWorkerState()
@@ -54,48 +66,187 @@ func writeWorkersDiff(ctx context.Context, tx pgx.Tx, before, after *domain.Stat
 	// The unique key is the cross-replica arbiter; a losing request rolls this
 	// transaction back before it can create a second target.
 	if err := writeIdempotency(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeWorkerSecretVersions(ctx, tx, bw, aw, after.PendingWorkerSecrets); err != nil {
-		return err
+		return nil, err
 	}
 	// Lock and pin referenced artifacts before touching krun_workers or
 	// krun_worker_builds so lock acquisition order matches
 	// FinishClaimedBuildWithArtifact (artifacts -> builds -> workers).
 	if err := writeArtifacts(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := pinVersionArtifacts(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
-	if err := writeWorkers(ctx, tx, bw, aw); err != nil {
-		return err
+	writtenInstances := map[envInstanceKey]string{}
+	if err := writeWorkersWithInstances(ctx, tx, bw, aw, writtenInstances); err != nil {
+		return nil, err
+	}
+	// Lock and verify the owning environment instance row FOR SHARE for every
+	// newly written environment-scoped child record (versions, configurations,
+	// deployments, operations, builds, and secrets) so concurrent Preview
+	// delete+recreate can never accept writes from an in-flight stale instance.
+	if err := guardEnvironmentInstances(ctx, tx, bw, aw, writtenInstances); err != nil {
+		return nil, err
 	}
 	if err := writePlacements(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeBuilds(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeVersionsWithPin(ctx, tx, bw, aw, false); err != nil {
-		return err
+		return nil, err
 	}
 	if err := pinReferencedVersions(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeDeployments(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeOperations(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
 	}
 	if err := writeHistories(ctx, tx, bw, aw); err != nil {
-		return err
+		return nil, err
+	}
+	return writtenInstances, nil
+}
+
+func expectedEnvironmentInstance(bw, aw *domain.WorkerState, written map[envInstanceKey]string, worker, env string) string {
+	if worker == "" || env == "" || env == domain.PreviewBaseName {
+		return ""
+	}
+	if id := written[envInstanceKey{worker: worker, env: env}]; id != "" {
+		return id
+	}
+	if bw != nil {
+		if w, ok := bw.Workers[worker]; ok {
+			if e, ok := w.Environments[env]; ok && e.InstanceID != "" {
+				return e.InstanceID
+			}
+		}
+	}
+	if aw != nil {
+		if w, ok := aw.Workers[worker]; ok {
+			if e, ok := w.Environments[env]; ok && e.InstanceID != "" {
+				return e.InstanceID
+			}
+		}
+	}
+	return ""
+}
+
+func guardEnvironmentInstances(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState, written map[envInstanceKey]string) error {
+	guards := map[envInstanceKey]string{}
+	add := func(worker, env, explicit string) error {
+		if worker == "" || env == "" || env == domain.PreviewBaseName {
+			return nil
+		}
+		if w, exists := aw.Workers[worker]; !exists {
+			return nil
+		} else if _, envExists := w.Environments[env]; !envExists {
+			// If this transaction itself deleted the environment, writeWorkers
+			// already verified instance_id on the exclusive DELETE CAS.
+			return nil
+		}
+		id := explicit
+		if id == "" {
+			id = expectedEnvironmentInstance(bw, aw, written, worker, env)
+		}
+		if id == "" {
+			return nil
+		}
+		key := envInstanceKey{worker: worker, env: env}
+		if prev, exists := guards[key]; exists && prev != id {
+			return domain.Conflict("REVISION_CONFLICT", "Environment instance changed")
+		}
+		guards[key] = id
+		return nil
+	}
+	for id, v := range aw.Versions {
+		if _, existed := bw.Versions[id]; existed {
+			continue
+		}
+		if err := add(v.Worker, v.Environment, v.EnvInstanceID); err != nil {
+			return err
+		}
+	}
+	for id, c := range aw.Configurations {
+		if _, existed := bw.Configurations[id]; existed {
+			continue
+		}
+		if err := add(c.Worker, c.Environment, ""); err != nil {
+			return err
+		}
+	}
+	for id, d := range aw.Deployments {
+		if _, existed := bw.Deployments[id]; existed {
+			continue
+		}
+		if err := add(d.Worker, d.Environment, ""); err != nil {
+			return err
+		}
+	}
+	for id, op := range aw.Operations {
+		if _, existed := bw.Operations[id]; existed {
+			continue
+		}
+		if err := add(op.Worker, op.Environment, ""); err != nil {
+			return err
+		}
+	}
+	for id, b := range aw.Builds {
+		if _, existed := bw.Builds[id]; existed {
+			continue
+		}
+		if err := add(b.Worker, b.Environment, ""); err != nil {
+			return err
+		}
+	}
+	for id, sv := range aw.SecretVersions {
+		if _, existed := bw.SecretVersions[id]; existed {
+			continue
+		}
+		if err := add(sv.Worker, sv.Environment, ""); err != nil {
+			return err
+		}
+	}
+	if len(guards) == 0 {
+		return nil
+	}
+	keys := make([]envInstanceKey, 0, len(guards))
+	for key := range guards {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].worker != keys[j].worker {
+			return keys[i].worker < keys[j].worker
+		}
+		return keys[i].env < keys[j].env
+	})
+	for _, key := range keys {
+		var ok int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM krun_worker_environments
+			WHERE worker_id=$1 AND env_name=$2 AND instance_id=$3
+			FOR SHARE`, key.worker, key.env, guards[key]).Scan(&ok)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Conflict("REVISION_CONFLICT", "Environment instance changed")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
+	return writeWorkersWithInstances(ctx, tx, bw, aw, nil)
+}
+
+func writeWorkersWithInstances(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState, writtenInstances map[envInstanceKey]string) error {
 	for id, svc := range aw.Workers {
 		old, existed := bw.Workers[id]
 		repositoryChanged := !existed || old.RepositoryRevision != svc.RepositoryRevision || !reflect.DeepEqual(old.Repository, svc.Repository)
@@ -227,6 +378,10 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			if err != nil {
 				return err
 			}
+			instanceID := env.InstanceID
+			if instanceID == "" && name != domain.PreviewBaseName {
+				instanceID = securetoken.NewEnvInstanceID()
+			}
 			if !ok {
 				if name != "production" && name != domain.PreviewBaseName {
 					var locator string
@@ -238,31 +393,56 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					}
 				}
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_environments
-					(worker_id, env_name, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, service_bindings, gradual_asset_retention_seconds)
-					VALUES ($1,$2,$3,$4,$5,
+					(worker_id, env_name, instance_id, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, service_bindings, gradual_asset_retention_seconds)
+					VALUES ($1,$2,$17,$3,$4,$5,
 						GREATEST($6::integer, COALESCE((SELECT max(revision) FROM krun_worker_history WHERE worker_id=$1 AND env_name=$2), 0)),
 						GREATEST($16::integer, COALESCE((SELECT max(revision) FROM krun_worker_history WHERE worker_id=$1 AND env_name=$2), 0)),
 						$7,$8,$9,$10,COALESCE($11::jsonb,'{}'::jsonb),$12,$13,COALESCE(NULLIF($14::jsonb,'null'::jsonb),'{}'::jsonb),$15) ON CONFLICT (worker_id, env_name) DO NOTHING`,
-					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds, env.MinHistoryRevision)
+					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds, env.MinHistoryRevision, instanceID)
 				if err != nil {
 					return err
 				}
 				if tag.RowsAffected() == 0 && !defaultWorkerBaseline(name, env) {
 					return domain.Conflict("REVISION_CONFLICT", "Environment configuration changed")
 				}
+				if writtenInstances != nil {
+					if tag.RowsAffected() == 1 {
+						if instanceID != "" {
+							writtenInstances[envInstanceKey{worker: id, env: name}] = instanceID
+						}
+					} else if name != domain.PreviewBaseName {
+						var existingID string
+						if err := tx.QueryRow(ctx, `SELECT instance_id FROM krun_worker_environments WHERE worker_id=$1 AND env_name=$2`, id, name).Scan(&existingID); err != nil {
+							return err
+						}
+						if existingID != "" {
+							writtenInstances[envInstanceKey{worker: id, env: name}] = existingID
+						}
+					}
+				}
 			} else {
 				tag, err := tx.Exec(ctx, `UPDATE krun_worker_environments
-					SET enabled=$3, config_revision=$4, variables=$5, deployment_revision=$6,
+					SET instance_id=CASE WHEN instance_id='' AND env_name<>'@previews-base' THEN $20 ELSE instance_id END,
+					    enabled=$3, config_revision=$4, variables=$5, deployment_revision=$6,
 					    version_id=$7, confirmed_version_id=$8, version_metadata=$13, assets_binding=$14, hyperdrive_bindings=COALESCE($15::jsonb,'{}'::jsonb), secret_bindings=$16, r2_bindings=$17, service_bindings=COALESCE(NULLIF($18::jsonb,'null'::jsonb),'{}'::jsonb), gradual_asset_retention_seconds=$19, updated_at=now()
-					WHERE worker_id=$1 AND env_name=$2 AND config_revision=$9
+					WHERE worker_id=$1 AND env_name=$2 AND instance_id=$21 AND config_revision=$9
 					  AND deployment_revision=$10 AND version_id=$11 AND confirmed_version_id=$12`,
 					id, name, env.Enabled, env.ConfigRevision, variables, env.Revision, env.Version, env.Confirmed,
-					oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds)
+					oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed, env.VersionMetadata, env.AssetsBinding, env.HyperdriveBindings, secretBindings, r2Bindings, env.ServiceBindings, env.AssetRetentionSeconds, instanceID, oldEnv.InstanceID)
 				if err != nil {
 					return err
 				}
 				if tag.RowsAffected() != 1 {
 					return domain.Conflict("REVISION_CONFLICT", "Environment configuration changed")
+				}
+				if writtenInstances != nil {
+					effectiveID := oldEnv.InstanceID
+					if effectiveID == "" && name != domain.PreviewBaseName {
+						effectiveID = instanceID
+					}
+					if effectiveID != "" {
+						writtenInstances[envInstanceKey{worker: id, env: name}] = effectiveID
+					}
 				}
 				if oldEnv.Enabled && !env.Enabled {
 					if err := supersedeEnvironmentOperations(ctx, tx, id, name, "Environment disabled"); err != nil {
@@ -277,9 +457,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 					return err
 				}
 				tag, err := tx.Exec(ctx, `DELETE FROM krun_worker_environments
-					WHERE worker_id=$1 AND env_name=$2 AND config_revision=$3
+					WHERE worker_id=$1 AND env_name=$2 AND instance_id=$7 AND config_revision=$3
 					  AND deployment_revision=$4 AND version_id=$5 AND confirmed_version_id=$6`,
-					id, name, oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed)
+					id, name, oldEnv.ConfigRevision, oldEnv.Revision, oldEnv.Version, oldEnv.Confirmed, oldEnv.InstanceID)
 				if err != nil {
 					return err
 				}
@@ -424,9 +604,37 @@ func sameEnvironment(a, b domain.WorkerEnvironment) bool {
 	if !reflect.DeepEqual(a.R2Bindings, b.R2Bindings) || !maps.Equal(a.HyperdriveBindings, b.HyperdriveBindings) || !sameServiceBindings(a.ServiceBindings, b.ServiceBindings) {
 		return false
 	}
-	return a.VersionMetadata == b.VersionMetadata && a.AssetsBinding == b.AssetsBinding && a.Name == b.Name && a.Enabled == b.Enabled && a.ConfigRevision == b.ConfigRevision &&
+	return a.VersionMetadata == b.VersionMetadata && a.AssetsBinding == b.AssetsBinding && a.Name == b.Name && a.InstanceID == b.InstanceID && a.Enabled == b.Enabled && a.ConfigRevision == b.ConfigRevision &&
 		a.Revision == b.Revision && a.Version == b.Version && a.Confirmed == b.Confirmed &&
 		reflect.DeepEqual(a.Variables, b.Variables) && reflect.DeepEqual(a.SecretVersions, b.SecretVersions)
+}
+
+// WorkerEnvironmentName resolves a Preview identifier (either its non-reusable
+// prv_-prefixed instance_id or its legacy environment name) to the canonical
+// env_name. Because valid Preview names forbid underscores, the two namespaces
+// are strictly disjoint and a deleted instance_id can never be revived by
+// creating a Preview with the same name.
+func (s *Store) WorkerEnvironmentName(ctx context.Context, workerID, ref string) (string, bool, error) {
+	if workerID == "" || ref == "" {
+		return "", false, nil
+	}
+	query := `SELECT env_name FROM krun_worker_environments
+		WHERE worker_id=$1 AND env_name NOT IN ('production', '@previews-base')
+		  AND env_name=$2`
+	if securetoken.IsEnvInstanceID(ref) {
+		query = `SELECT env_name FROM krun_worker_environments
+			WHERE worker_id=$1 AND env_name NOT IN ('production', '@previews-base')
+			  AND instance_id=$2`
+	}
+	var envName string
+	err := s.pool.QueryRow(ctx, query, workerID, ref).Scan(&envName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return envName, true, nil
 }
 
 func writeBuilds(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) error {
@@ -900,13 +1108,13 @@ func writeVersionsWithPin(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerS
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_versions (version_id, org_id, worker_id, env_name, artifact_id, profile, archive_digest, module_digest, compatibility_date, compatibility_flags, config_revision, variables, secret_digest, created_at, version_metadata, assets_binding, tag, message, created_by, created_by_name, configuration_id, hyperdrive_bindings, service_bindings, secret_bindings, r2_bindings, preview_alias, deployed_from)
-				SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),COALESCE(NULLIF($23::jsonb,'null'::jsonb),'{}'::jsonb),$24,$25,$26,$27
+		tag, err := tx.Exec(ctx, `INSERT INTO krun_worker_versions (version_id, org_id, worker_id, env_name, env_instance_id, artifact_id, profile, archive_digest, module_digest, compatibility_date, compatibility_flags, config_revision, variables, secret_digest, created_at, version_metadata, assets_binding, tag, message, created_by, created_by_name, configuration_id, hyperdrive_bindings, service_bindings, secret_bindings, r2_bindings, preview_alias, deployed_from)
+				SELECT $1,$2,$3,$4,$28,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,COALESCE($22::jsonb,'{}'::jsonb),COALESCE(NULLIF($23::jsonb,'null'::jsonb),'{}'::jsonb),$24,$25,$26,$27
 				WHERE EXISTS (SELECT 1 FROM krun_worker_artifacts
 					WHERE artifact_id=$5 AND state='finalized' AND org_id=$2
 					  AND profile=$6 AND archive_digest=$7 AND module_digest=$8
 					  AND compatibility_date=$9 AND compatibility_flags=$10)
-				ON CONFLICT (version_id) DO UPDATE SET version_id=excluded.version_id`, id, r.Organization, r.Worker, r.Environment, r.Artifact, r.Profile, r.ArchiveDigest, r.ModuleDigest, r.CompatibilityDate, flags, r.ConfigRevision, variables, r.SecretDigest, r.Created, r.VersionMetadata, r.AssetsBinding, r.Tag, r.Message, r.CreatedBy, r.CreatedByName, r.Configuration, r.HyperdriveBindings, r.ServiceBindings, secretBindings, r2Bindings, r.PreviewAlias, r.DeployedFrom)
+				ON CONFLICT (version_id) DO UPDATE SET version_id=excluded.version_id`, id, r.Organization, r.Worker, r.Environment, r.Artifact, r.Profile, r.ArchiveDigest, r.ModuleDigest, r.CompatibilityDate, flags, r.ConfigRevision, variables, r.SecretDigest, r.Created, r.VersionMetadata, r.AssetsBinding, r.Tag, r.Message, r.CreatedBy, r.CreatedByName, r.Configuration, r.HyperdriveBindings, r.ServiceBindings, secretBindings, r2Bindings, r.PreviewAlias, r.DeployedFrom, r.EnvInstanceID)
 		if err != nil {
 			return err
 		}

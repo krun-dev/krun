@@ -840,6 +840,7 @@ const (
 	RoleAll     ServerRole = "all"
 	RoleAPI     ServerRole = "api"
 	RoleRuntime ServerRole = "runtime"
+	RoleAccess  ServerRole = "access"
 )
 
 func ParseServerRole(raw string) (ServerRole, error) {
@@ -848,20 +849,22 @@ func ParseServerRole(raw string) (ServerRole, error) {
 		return RoleAll, nil
 	case string(RoleAPI):
 		return RoleAPI, nil
+	case string(RoleAccess):
+		return RoleAccess, nil
 	case string(RoleRuntime):
 		return RoleRuntime, nil
 	default:
-		return "", fmt.Errorf("invalid role %q; use all, api or runtime", raw)
+		return "", fmt.Errorf("invalid role %q; use all, api, access or runtime", raw)
 	}
 }
 
 func validateServerRole(c appconfig.Config, role ServerRole) error {
 	switch role {
-	case RoleAll, RoleAPI, RoleRuntime:
+	case RoleAll, RoleAPI, RoleAccess, RoleRuntime:
 	default:
-		return fmt.Errorf("invalid role %q; use all, api or runtime", role)
+		return fmt.Errorf("invalid role %q; use all, api, access or runtime", role)
 	}
-	if role == RoleAPI && c.MergedDeployment {
+	if (role == RoleAPI || role == RoleAccess) && c.MergedDeployment {
 		return errors.New("merged_deployment requires role=all")
 	}
 	if c.Workers == nil || c.InternalListen == "" {
@@ -873,12 +876,33 @@ func validateServerRole(c appconfig.Config, role ServerRole) error {
 	return nil
 }
 
+// accessOnly keeps visitor login and the platform probes live while
+// management writers are drained. Never route a management request via
+// the normal mux based on a path prefix or HTTP method alone.
+func (s *Server) accessOnly(w http.ResponseWriter, r *http.Request) {
+	if s.accessMux != nil && sameOriginHost(r.Host, s.Config.Access.PublicURL) {
+		s.serveAccess(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case "/api/readyz", "/api/livez", "/api/healthz":
+		s.ServeHTTP(w, r)
+		return
+	}
+	w.Header().Set("Retry-After", "10")
+	s.writeError(w, r, problem(http.StatusServiceUnavailable, "CONTROL_DRAINED", "Management is temporarily paused for a schema upgrade"))
+}
+
 func buildHTTPServers(handler *Server, c appconfig.Config, role ServerRole) []*http.Server {
 	var servers []*http.Server
-	if role == RoleAll || role == RoleAPI {
+	if role == RoleAll || role == RoleAPI || role == RoleAccess {
+		var public http.Handler = handler
+		if role == RoleAccess {
+			public = http.HandlerFunc(handler.accessOnly)
+		}
 		servers = append(servers, &http.Server{
 			Addr:              c.Listen,
-			Handler:           handler,
+			Handler:           public,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       20 * time.Second,
 			WriteTimeout:      25 * time.Second,
@@ -906,7 +930,7 @@ func ServeWithRole(ctx context.Context, c appconfig.Config, role ServerRole) err
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
-	store, e := OpenStore(ctx, c)
+	store, e := openRoleStore(ctx, c, role)
 	if e != nil {
 		return e
 	}

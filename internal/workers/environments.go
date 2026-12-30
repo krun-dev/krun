@@ -2,11 +2,11 @@ package workers
 
 import (
 	context "context"
-	"maps"
 
 	authorization "github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	domain "github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/securetoken"
 )
 
 type WorkerEnvironmentCreateInput struct {
@@ -93,15 +93,9 @@ func (s *Service) WorkerEnvironmentCreate(ctx context.Context, st *domain.State,
 			floor = h.Revision
 		}
 	}
-	env := domain.WorkerEnvironment{Name: in.Name, Enabled: true, ConfigRevision: 1, Revision: floor, MinHistoryRevision: floor, Variables: map[string]any{}, SecretVersions: map[string]string{}}
+	env := domain.WorkerEnvironment{Name: in.Name, InstanceID: securetoken.NewEnvInstanceID(), Enabled: true, ConfigRevision: 1, Revision: floor, MinHistoryRevision: floor, Variables: map[string]any{}, SecretVersions: map[string]string{}}
 	if ws.PreviewBase != nil && !in.IgnoreBase {
-		env.Variables = domain.CloneWorkerVariables(ws.PreviewBase.Variables)
-		env.R2Bindings = domain.CloneR2Bindings(ws.PreviewBase.R2Bindings)
-		env.HyperdriveBindings = cloneHyperdriveBindings(ws.PreviewBase.HyperdriveBindings)
-		env.ServiceBindings = maps.Clone(ws.PreviewBase.ServiceBindings)
-		env.VersionMetadata = ws.PreviewBase.VersionMetadata
-		env.SecretVersions = domain.CloneStringsMap(ws.PreviewBase.SecretVersions)
-		env.SecretNames = domain.WorkerSecretNames(env.SecretVersions)
+		domain.CopyEnvironmentBindings(&env, *ws.PreviewBase)
 	}
 	s.syncWorkerEnvironmentHosts(&env, ws)
 	ws.Environments[in.Name] = env
@@ -122,7 +116,8 @@ func (s *Service) WorkerEnvironmentDelete(ctx context.Context, st *domain.State,
 		return nil, Read, e
 	}
 	ws := s.Worker(st, t)
-	if _, exists := ws.Environments[env]; !exists {
+	current, exists := ws.Environments[env]
+	if !exists || !ref.MatchesEnvironment(current) {
 		return nil, Read, domain.NotFound()
 	}
 	if WorkerBusy(st, t.ID, env) {
@@ -154,7 +149,7 @@ func (s *Service) WorkerEnvironmentDelete(ctx context.Context, st *domain.State,
 func (s *Service) WorkerEnvironmentUpdate(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, t authorization.Target, env string, in WorkerEnvironmentUpdateInput) (any, Outcome, error) {
 	ws := s.Worker(st, t)
 	current, exists := ws.Environments[env]
-	if !exists {
+	if !exists || !ref.MatchesEnvironment(current) {
 		return nil, Read, domain.NotFound()
 	}
 	if current.ConfigRevision != in.Revision {

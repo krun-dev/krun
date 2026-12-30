@@ -10,6 +10,7 @@ import (
 	appconfig "github.com/krun-dev/krun/internal/config"
 	domain "github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/repository"
+	"github.com/krun-dev/krun/internal/securetoken"
 )
 
 type WorkerRoutingDomainsUpdateInput struct {
@@ -39,6 +40,10 @@ func (s *Service) Worker(st *domain.State, t authorization.Target) domain.Worker
 	ws.Organization = workerAccount(t)
 	ws.AddressName = st.Resources[t.ID].Locator
 	ws = s.NormalizeWorker(ws)
+	if baseline := ws.Environments[appconfig.WorkerBaseline]; baseline.InstanceID == "" {
+		baseline.InstanceID = securetoken.NewEnvInstanceID()
+		ws.Environments[appconfig.WorkerBaseline] = baseline
+	}
 	st.Workers.Workers[t.ID] = ws
 	s.EnsureWorkerPlacement(st, ws)
 	return ws

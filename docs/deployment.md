@@ -57,6 +57,7 @@ db: ${KRUN_DATABASE_URL}
 | --- | --- | --- | --- |
 | `--role=all`（默认） | `listen` + `internal_listen` | 构建/发布/保留清理 | `/api/healthz`、`/api/internal/healthz` |
 | `--role=api` | 仅 `listen`（`/api/*`） | 构建/发布/保留清理 | `/api/healthz` |
+| `--role=access` | 仅访客 Access 与公开健康检查，用于[在线切换](storage.md#0009-到-0010-保持业务在线) | 无 | `/api/healthz` |
 | `--role=runtime` | 仅 `internal_listen`（`/api/internal/workers/*`） | 无（纯数据面配置/凭据服务） | `/healthz`、`/api/internal/healthz` |
 
 ```bash

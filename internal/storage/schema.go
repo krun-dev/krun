@@ -20,7 +20,7 @@ import (
 var schemaSQL string
 
 // Existing databases must have the complete expected migration history before serving.
-func initializeStoreSchema(ctx context.Context, pool *pgxpool.Pool) error {
+func initializeStoreForRole(ctx context.Context, pool *pgxpool.Pool, traffic bool) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -39,10 +39,20 @@ func initializeStoreSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	if exists {
+		// Only these listeners use the immutable pre-0010 Runtime projection.
+		// Match the entire old ledger, never a prefix of an unknown schema.
+		if traffic && len(migrations) == 10 {
+			if n, e := validateMigrationLedger(ctx, tx, migrations); e == nil && n == 9 {
+				return tx.Commit(ctx)
+			}
+		}
 		if err := checkCurrentSchema(ctx, tx, migrations); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)
+	}
+	if traffic {
+		return errors.New("traffic listeners require an initialized database")
 	}
 	if err = requireEmptySchema(ctx, tx); err != nil {
 		return err

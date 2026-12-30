@@ -329,7 +329,7 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 	}
 	if ids := groups["version"]; len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT `+workerVersionColumns+` FROM krun_worker_versions v WHERE version_id=ANY($1) AND EXISTS(
+		rows, err := tx.Query(ctx, `SELECT `+runtimeVersionColumns+` FROM krun_worker_versions v WHERE version_id=ANY($1) AND EXISTS(
 			SELECT 1 FROM krun_worker_placements p JOIN krun_workers w ON w.worker_id=p.worker_id AND w.org_id=p.org_id AND w.network_profile=p.network_profile JOIN krun_resources r ON r.resource_id=p.worker_id AND r.workspace_id=p.org_id AND r.kind='worker'
 			JOIN krun_organizations o ON o.org_id=r.org_id WHERE p.worker_id=v.worker_id AND p.org_id=v.org_id AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, ids, pool)
 		if err != nil {

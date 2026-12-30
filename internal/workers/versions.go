@@ -2,7 +2,6 @@ package workers
 
 import (
 	"context"
-	"maps"
 	"sort"
 	"time"
 
@@ -40,16 +39,16 @@ func (s *Service) WorkerVersionUpload(ctx context.Context, st *domain.State, p a
 	if in.Key == "" || len(in.Key) > 128 {
 		return nil, Read, domain.Invalid("IDEMPOTENCY_REQUIRED", "idempotency_key required")
 	}
-	key := WorkerIdempotencyKey(target, p, "version-upload", ref.Environment, in.Key)
+	worker := s.Worker(st, target)
+	environment, ok := worker.Environments[ref.Environment]
+	if !ok || !ref.MatchesEnvironment(environment) {
+		return nil, Read, domain.NotFound()
+	}
+	key := WorkerIdempotencyKey(target, p, "version-upload", EnvironmentIdempotencyScope(environment), in.Key)
 	if id, err := WorkerIdempotent(st, key, in); err != nil {
 		return nil, Read, err
 	} else if id != "" {
 		return st.Workers.Versions[id].WithoutServiceBindingGrants(), Read, nil
-	}
-	worker := s.Worker(st, target)
-	environment, ok := worker.Environments[ref.Environment]
-	if !ok {
-		return nil, Read, domain.NotFound()
 	}
 	if !environment.Enabled {
 		return nil, Read, domain.Conflict("ENVIRONMENT_DISABLED", "Target environment is disabled")
@@ -115,13 +114,14 @@ func SnapshotVersion(org, worker, environment string, artifact domain.WorkerArti
 func versionSnapshot(org, worker, environment string, artifact domain.WorkerArtifact, config domain.WorkerEnvironment) domain.WorkerVersion {
 	return domain.WorkerVersion{
 		R2Bindings:         domain.CloneR2Bindings(config.R2Bindings),
-		HyperdriveBindings: cloneHyperdriveBindings(config.HyperdriveBindings),
-		ServiceBindings:    maps.Clone(config.ServiceBindings),
+		HyperdriveBindings: domain.CloneHyperdriveBindings(config.HyperdriveBindings),
+		ServiceBindings:    domain.CloneServiceBindings(config.ServiceBindings),
 		VersionMetadata:    config.VersionMetadata,
 		AssetsBinding:      config.AssetsBinding,
 		Organization:       org,
 		Worker:             worker,
 		Environment:        environment,
+		EnvInstanceID:      config.InstanceID,
 		Artifact:           artifact.ID,
 		Profile:            artifact.Profile,
 		ArchiveDigest:      artifact.ArchiveDigest,
@@ -145,6 +145,10 @@ func (s *Service) WorkerVersionList(ctx context.Context, st *domain.State, p aut
 	out := []domain.WorkerVersion{}
 	for _, v := range st.Workers.Versions {
 		if v.Organization != ref.RuntimeNamespace() || v.Worker != ref.Worker || ref.Environment != "" && v.Environment != ref.Environment {
+			continue
+		}
+		env, envExists := worker.Environments[v.Environment]
+		if !envExists || !ref.MatchesEnvironment(env) {
 			continue
 		}
 		if _, err := s.WorkerTarget(st, ref, v.Environment, "worker.version.read", p); err == nil {

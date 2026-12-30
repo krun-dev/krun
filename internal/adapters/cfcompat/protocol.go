@@ -12,6 +12,7 @@ import (
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
+	"github.com/krun-dev/krun/internal/securetoken"
 	"github.com/krun-dev/krun/internal/storage"
 	workerapp "github.com/krun-dev/krun/internal/workers"
 )
@@ -200,6 +201,17 @@ func (s *Server) cfRequest(r *http.Request) (*http.Request, error) {
 	env := r.PathValue("preview")
 	if env == "" {
 		env = "production"
+	} else if workerID := r.PathValue("resource"); workerID != "" && s.Store != nil {
+		if securetoken.IsEnvInstanceID(env) {
+			r.SetPathValue("preview_instance_id", env)
+		}
+		resolved, ok, err := s.Store.WorkerEnvironmentName(r.Context(), workerID, env)
+		if err != nil {
+			return r, err
+		}
+		if ok {
+			env = resolved
+		}
 	}
 	r.SetPathValue("environment", env)
 	return s.ScopedRequest(r, c)

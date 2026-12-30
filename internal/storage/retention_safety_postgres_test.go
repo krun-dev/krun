@@ -295,6 +295,13 @@ func TestRecreatedPreviewEnvironmentHistoryDoesNotCollide(t *testing.T) {
 		t.Fatalf("expected deployment_revision=1 min_history_revision=1, got %d, %d", depRev, minHistRev)
 	}
 
+	_, err = store.pool.Exec(ctx, `INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,env_instance_id,artifact_id)
+		SELECT 'ver-new','ws-1',worker_id,env_name,instance_id,'art-new'
+		FROM krun_worker_environments WHERE worker_id='w-hist' AND env_name='pr-1'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// Publish and confirm a new version on the recreated environment: revision
 	// advances to 2 and records ver-new without colliding with ver-old at rev 1.
 	_, err = store.pool.Exec(ctx, `INSERT INTO krun_worker_operations
@@ -395,8 +402,8 @@ func TestVersionPinProtectsServiceBindingFromConcurrentRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.pool.Exec(ctx, `INSERT INTO krun_worker_environments (worker_id, env_name, enabled, config_revision)
-		VALUES ('w-caller','production',true,1), ('w-target','production',true,1)`)
+	_, err = store.pool.Exec(ctx, `INSERT INTO krun_worker_environments (worker_id, env_name, instance_id, enabled, config_revision)
+		VALUES ('w-caller','production','prv_caller0000000000000000000001',true,1), ('w-target','production','prv_target0000000000000000000001',true,1)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +424,7 @@ func TestVersionPinProtectsServiceBindingFromConcurrentRetention(t *testing.T) {
 	before.Workers.Workers["w-caller"] = domain.Worker{
 		Worker: "w-caller", Organization: "ws-1",
 		Environments: map[string]domain.WorkerEnvironment{
-			"production": {Name: "production", Enabled: true, ConfigRevision: 1, Variables: map[string]any{}, SecretVersions: map[string]string{}},
+			"production": {Name: "production", InstanceID: "prv_caller0000000000000000000001", Enabled: true, ConfigRevision: 1, Variables: map[string]any{}, SecretVersions: map[string]string{}},
 		},
 	}
 	after := domain.NewState()
@@ -425,7 +432,7 @@ func TestVersionPinProtectsServiceBindingFromConcurrentRetention(t *testing.T) {
 		Worker: "w-caller", Organization: "ws-1",
 		Environments: map[string]domain.WorkerEnvironment{
 			"production": {
-				Name: "production", Enabled: true, ConfigRevision: 2,
+				Name: "production", InstanceID: "prv_caller0000000000000000000001", Enabled: true, ConfigRevision: 2,
 				Variables:      map[string]any{},
 				SecretVersions: map[string]string{},
 				ServiceBindings: map[string]domain.WorkerServiceBinding{

@@ -354,6 +354,18 @@ func TestVersionAndDeploymentPagination(t *testing.T) {
 		hidden := active
 		hidden.ID = "page-other-environment"
 		hidden.Environment = "fix-demo"
+		worker := st.Workers.Workers[active.Worker]
+		if env, ok := worker.Environments["fix-demo"]; ok && env.InstanceID != "" {
+			hidden.EnvInstanceID = env.InstanceID
+		} else {
+			hidden.EnvInstanceID = "prv_fixdemo000000000000000000001"
+			worker.Environments["fix-demo"] = domain.WorkerEnvironment{
+				Name: "fix-demo", InstanceID: hidden.EnvInstanceID, Enabled: true, ConfigRevision: 1,
+				Variables: map[string]any{}, SecretVersions: map[string]string{},
+			}
+			worker.PreviewRevision++
+			st.Workers.Workers[active.Worker] = worker
+		}
 		hidden.Tag = "Candidate"
 		st.Workers.Versions[hidden.ID] = hidden
 		return nil

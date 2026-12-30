@@ -19,12 +19,19 @@ const (
 
 // OpenStore creates the storage implementation without exposing its driver.
 func OpenStore(ctx context.Context, c config.Config) (*Store, error) {
+	return openRoleStore(ctx, c, RoleAll)
+}
+
+func openRoleStore(ctx context.Context, c config.Config, role ServerRole) (*Store, error) {
 	var keys storage.RepositoryTokenKeys
 	if c.Workers != nil {
 		keys = storage.RepositoryTokenKeys{
 			Active: c.Workers.SecretsActiveKey,
 			Lookup: c.Workers.WorkerSecretKey,
 		}
+	}
+	if role == RoleRuntime || role == RoleAccess {
+		return storage.OpenTraffic(ctx, c.DB, keys)
 	}
 	return storage.Open(ctx, c.DB, keys)
 }

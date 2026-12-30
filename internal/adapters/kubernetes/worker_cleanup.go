@@ -12,20 +12,10 @@ import (
 
 var cleanupLabelValue = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$`)
 
-// CleanupBuildResources removes Worker-owned builder resources, but never shared
-// serving resources or routes. It returns the number observed, so callers wait
-// for Kubernetes garbage collection and retry until a subsequent scan is empty.
-func (k *Client) CleanupBuildResources(ctx context.Context, org, worker string, legacyJobs []string) (int, error) {
-	count, err := k.CleanupLabeledBuildResources(ctx, org, worker)
-	if err != nil {
-		return count, err
-	}
-	legacyCount, err := k.CleanupLegacyBuildResources(ctx, org, worker, legacyJobs)
-	return count + legacyCount, err
-}
-
-// CleanupLabeledBuildResources scans Jobs, Pods, and Secrets once per cleanup
-// task using Worker ownership labels.
+// CleanupLabeledBuildResources removes Worker-owned builder Jobs, Pods, and
+// Secrets once per cleanup task using ownership labels, never shared serving
+// resources or routes. It returns the number observed, so callers wait for
+// Kubernetes garbage collection and retry until a subsequent scan is empty.
 func (k *Client) CleanupLabeledBuildResources(ctx context.Context, org, worker string) (int, error) {
 	if !cleanupLabelValue.MatchString(org) || !cleanupLabelValue.MatchString(worker) {
 		return 0, fmt.Errorf("invalid Worker ownership labels")
@@ -46,7 +36,7 @@ func (k *Client) CleanupLabeledBuildResources(ctx context.Context, org, worker s
 			}
 			for _, item := range list.Items {
 				count++
-				if err := k.deleteOwnedBuildObject(ctx, base, item.ObjectMeta, org, worker, false); err != nil {
+				if err := k.deleteOwnedBuildObject(ctx, base, item.ObjectMeta, org, worker); err != nil {
 					return count, err
 				}
 			}
@@ -62,42 +52,13 @@ func (k *Client) CleanupLabeledBuildResources(ctx context.Context, org, worker s
 	return count, nil
 }
 
-// CleanupLegacyBuildResources removes older builder Jobs and Secrets that
-// predate ownership labels by checking each recorded Job name directly.
-func (k *Client) CleanupLegacyBuildResources(ctx context.Context, org, worker string, legacyJobs []string) (int, error) {
-	if !cleanupLabelValue.MatchString(org) || !cleanupLabelValue.MatchString(worker) {
-		return 0, fmt.Errorf("invalid Worker ownership labels")
-	}
-	count := 0
-	for _, name := range legacyJobs {
-		for _, base := range []string{k.Jobs(), k.Core("secrets")} {
-			var object metav1.PartialObjectMetadata
-			err := k.Call(ctx, http.MethodGet, base+"/"+url.PathEscape(name), nil, &object)
-			if KubeMissing(err) {
-				continue
-			}
-			if err != nil {
-				return count, err
-			}
-			count++
-			if err := k.deleteOwnedBuildObject(ctx, base, object.ObjectMeta, org, worker, true); err != nil {
-				return count, err
-			}
-		}
-	}
-	return count, nil
-}
-
-func (k *Client) deleteOwnedBuildObject(ctx context.Context, base string, metadata metav1.ObjectMeta, org, worker string, legacy bool) error {
+func (k *Client) deleteOwnedBuildObject(ctx context.Context, base string, metadata metav1.ObjectMeta, org, worker string) error {
 	labels := metadata.Labels
 	if metadata.Name == "" || metadata.UID == "" || labels["app"] != "krun-builder" {
 		return fmt.Errorf("refusing to delete unverified builder resource")
 	}
-	if labels["krun.dev/organization-id"] != "" && labels["krun.dev/organization-id"] != org || labels["krun.dev/worker-id"] != "" && labels["krun.dev/worker-id"] != worker {
+	if labels["krun.dev/organization-id"] != org || labels["krun.dev/worker-id"] != worker {
 		return fmt.Errorf("builder resource ownership does not match")
-	}
-	if !legacy && (labels["krun.dev/organization-id"] != org || labels["krun.dev/worker-id"] != worker) {
-		return fmt.Errorf("builder resource ownership labels are missing")
 	}
 	policy := metav1.DeletePropagationBackground
 	uid := metadata.UID

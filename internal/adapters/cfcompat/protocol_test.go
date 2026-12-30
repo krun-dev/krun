@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/krun-dev/krun/internal/adapters/workerlog"
+	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
 )
 
@@ -181,5 +182,66 @@ func TestVersionPreviewAliasAnnotation(t *testing.T) {
 	annotations := cf["annotations"].(map[string]any)
 	if annotations["workers/alias"] != "staging" {
 		t.Fatalf("expected workers/alias=staging, got %#v", annotations)
+	}
+}
+
+func TestBindingInputNullEnvPopulatesRemoveBindings(t *testing.T) {
+	in, err := BindingInput(UploadMetadata{
+		Env: map[string]*Binding{
+			"DROP_R2": nil,
+			"KEEP":    {Type: "plain_text", Text: "ok"},
+		},
+	}, true)
+	if err != nil {
+		t.Fatalf("BindingInput: %v", err)
+	}
+	if len(in.RemoveBindings) != 1 || in.RemoveBindings[0] != "DROP_R2" {
+		t.Fatalf("expected RemoveBindings=[DROP_R2], got %#v", in.RemoveBindings)
+	}
+	if _, ok := in.Secrets["DROP_R2"]; ok {
+		t.Fatalf("null env entry should use RemoveBindings, not Secrets: %#v", in.Secrets)
+	}
+	if in.Variables["KEEP"] != "ok" {
+		t.Fatalf("unexpected variables: %#v", in.Variables)
+	}
+}
+
+func TestPreviewDeploymentEnvIncludesAllVersionBindings(t *testing.T) {
+	v := domain.WorkerVersion{
+		Variables:          map[string]any{"PLAIN": "hello"},
+		R2Bindings:         map[string]domain.WorkerR2Binding{"BUCKET": {StoreID: "primary", BucketID: "b1", BucketName: "files"}},
+		HyperdriveBindings: map[string]string{"DB": "0123456789abcdef0123456789abcdef"},
+		ServiceBindings:    map[string]domain.WorkerServiceBinding{"API": {Worker: "w-2", Service: "api", Environment: "production"}},
+		VersionMetadata:    "META",
+		AssetsBinding:      "ASSETS",
+		SecretVersions:     map[string]string{"TOKEN": "sv-1"},
+	}
+	env := cfEnvBindings(domain.EnvironmentBindingsFromVersion(v))
+	for name, wantType := range map[string]string{
+		"PLAIN":  "plain_text",
+		"BUCKET": "r2_bucket",
+		"DB":     "hyperdrive",
+		"API":    "service",
+		"META":   "version_metadata",
+		"ASSETS": "assets",
+		"TOKEN":  "secret_text",
+	} {
+		entry, ok := env[name].(map[string]any)
+		if !ok || entry["type"] != wantType {
+			t.Fatalf("binding %s=%#v, want type %s", name, env[name], wantType)
+		}
+	}
+}
+
+func TestPreviewViewUsesInstanceIDWithNameFallback(t *testing.T) {
+	srv := &Server{Config: &appconfig.Config{}}
+	svc := domain.Worker{Worker: "w-1"}
+	withID := srv.cfPreviewView(svc, domain.WorkerEnvironment{Name: "pr-1", InstanceID: "inst-uuid-1"})
+	if withID["id"] != "inst-uuid-1" || withID["name"] != "pr-1" {
+		t.Fatalf("expected instance_id in id field, got %#v", withID)
+	}
+	fallback := srv.cfPreviewView(svc, domain.WorkerEnvironment{Name: "pr-legacy"})
+	if fallback["id"] != "pr-legacy" || fallback["name"] != "pr-legacy" {
+		t.Fatalf("expected fallback name in id field, got %#v", fallback)
 	}
 }

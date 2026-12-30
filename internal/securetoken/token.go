@@ -53,3 +53,18 @@ func UUID() string {
 	encoded := hex.EncodeToString(b)
 	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
 }
+
+// EnvInstanceIDPrefix namespaces Worker environment instance IDs so they can
+// never collide with valid Preview environment names (which forbid '_').
+const EnvInstanceIDPrefix = "prv_"
+
+// NewEnvInstanceID returns a non-reusable environment instance identifier.
+func NewEnvInstanceID() string {
+	return EnvInstanceIDPrefix + strings.ReplaceAll(UUID(), "-", "")
+}
+
+// IsEnvInstanceID reports whether value belongs to the environment instance ID
+// namespace rather than a Preview environment name.
+func IsEnvInstanceID(value string) bool {
+	return strings.HasPrefix(value, EnvInstanceIDPrefix)
+}

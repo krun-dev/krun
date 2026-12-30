@@ -166,7 +166,7 @@ func (s *Service) WorkerSecretList(ctx context.Context, st *domain.State, p auth
 	}
 	worker := s.Worker(st, target)
 	current, ok := worker.Environments[environment]
-	if !ok {
+	if !ok || !ref.MatchesEnvironment(current) {
 		return nil, Read, domain.NotFound()
 	}
 	summaries := make([]WorkerSecretSummary, 0, len(current.SecretVersions))
@@ -202,18 +202,6 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 	if in.Key == "" || len(in.Key) > 128 || in.Revision < 0 || len(in.Secrets) == 0 || len(in.Secrets) > WorkerSecretMaxCount {
 		return nil, Read, domain.Invalid("WORKER_SECRET_INVALID", "A bounded secret batch, expected_revision and idempotency_key are required")
 	}
-	key := WorkerIdempotencyKey(target, p, "secret-batch", environment, in.Key)
-	if id, err := WorkerIdempotent(st, key, in); err != nil {
-		return nil, Read, err
-	} else if id != "" {
-		if op, ok := st.Workers.Operations[id]; ok {
-			return publicWorkerOperation(target, op), Read, nil
-		}
-		if v, ok := st.Workers.Versions[id]; ok {
-			return v, Read, nil
-		}
-		return map[string]any{"configuration_revision": id}, Read, nil
-	}
 	worker := s.Worker(st, target)
 	current, ok := worker.Environments[environment]
 	base := environment == domain.PreviewBaseName
@@ -224,8 +212,20 @@ func (s *Service) WorkerSecretBatch(ctx context.Context, st *domain.State, p aut
 		}
 		ok = true
 	}
-	if !ok {
+	if !ok || !ref.MatchesEnvironment(current) {
 		return nil, Read, domain.NotFound()
+	}
+	key := WorkerIdempotencyKey(target, p, "secret-batch", EnvironmentIdempotencyScope(current), in.Key)
+	if id, err := WorkerIdempotent(st, key, in); err != nil {
+		return nil, Read, err
+	} else if id != "" {
+		if op, ok := st.Workers.Operations[id]; ok {
+			return publicWorkerOperation(target, op), Read, nil
+		}
+		if v, ok := st.Workers.Versions[id]; ok {
+			return v, Read, nil
+		}
+		return map[string]any{"configuration_revision": id}, Read, nil
 	}
 	if !current.Enabled {
 		return nil, Read, domain.Conflict("ENVIRONMENT_DISABLED", "Target environment is disabled")

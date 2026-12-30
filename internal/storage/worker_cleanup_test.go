@@ -33,9 +33,9 @@ func TestDeletedWorkerCleanupIsDurableAndFencesBuilds(t *testing.T) {
 	if err := s.RetainExpired(ctx); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := s.WorkerCleanupLegacyJobs(ctx, "worker-cleanup", "", 100)
-	if err != nil || len(jobs) != 1 || jobs[0] != "legacy-job" {
-		t.Fatalf("legacy jobs %v: %v", jobs, err)
+	var buildCount int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_builds WHERE worker_id='worker-cleanup'`).Scan(&buildCount); err != nil || buildCount != 1 {
+		t.Fatalf("retained builds=%d err=%v", buildCount, err)
 	}
 	if _, err := s.pool.Exec(ctx, `UPDATE krun_worker_cleanup SET next_attempt_at=now() WHERE worker_id='worker-cleanup'`); err != nil {
 		t.Fatal(err)
@@ -56,8 +56,7 @@ func TestDeletedWorkerCleanupIsDurableAndFencesBuilds(t *testing.T) {
 	if err := s.RetainExpired(ctx); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err = s.WorkerCleanupLegacyJobs(ctx, "worker-cleanup", "", 100)
-	if err != nil || len(jobs) != 0 {
-		t.Fatalf("cleanup retained jobs %v: %v", jobs, err)
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM krun_worker_builds WHERE worker_id='worker-cleanup'`).Scan(&buildCount); err != nil || buildCount != 0 {
+		t.Fatalf("cleanup retained builds=%d err=%v", buildCount, err)
 	}
 }

@@ -87,6 +87,7 @@ type WorkerEnvironment struct {
 	VersionMetadata    string                     `json:"version_metadata,omitempty"`
 	AssetsBinding      string                     `json:"assets_binding,omitempty"`
 	Name               string                     `json:"name"`
+	InstanceID         string                     `json:"instance_id,omitempty"`
 	Enabled            bool                       `json:"enabled"`
 	// Domains mirrors the worker-level selection, in catalog order. Routing
 	// decisions live on the worker; this copy keeps each environment row
@@ -105,10 +106,10 @@ type WorkerEnvironment struct {
 	// internal immutable binding map and is deliberately absent from JSON.
 	SecretNames        []string          `json:"secret_names"`
 	SecretVersions     map[string]string `json:"-"`
-	Revision           int               `json:"deployment_revision"`
-	MinHistoryRevision int               `json:"-"`
-	Version            string            `json:"version_id,omitempty"`
-	Confirmed          string            `json:"confirmed_version_id,omitempty"`
+	Revision           int    `json:"deployment_revision"`
+	MinHistoryRevision int    `json:"-"`
+	Version            string `json:"version_id,omitempty"`
+	Confirmed          string `json:"confirmed_version_id,omitempty"`
 }
 
 type Worker struct {
@@ -177,6 +178,7 @@ type WorkerVersion struct {
 	Worker             string                          `json:"worker_id"`
 	Organization       string                          `json:"organization_id"`
 	Environment        string                          `json:"environment"`
+	EnvInstanceID      string                          `json:"env_instance_id,omitempty"`
 	Artifact           string                          `json:"artifact_id"`
 	Profile            string                          `json:"profile"`
 	ArchiveDigest      string                          `json:"archive_sha256"`
@@ -196,12 +198,66 @@ type WorkerVersion struct {
 // WithoutServiceBindingGrants removes grant actors from a version view while
 // preserving the binding map used for authorization.
 func (version WorkerVersion) WithoutServiceBindingGrants() WorkerVersion {
-	version.ServiceBindings = maps.Clone(version.ServiceBindings)
+	version.ServiceBindings = CloneServiceBindings(version.ServiceBindings)
 	for name, binding := range version.ServiceBindings {
 		binding.GrantedBy = nil
 		version.ServiceBindings[name] = binding
 	}
 	return version
+}
+
+func CloneHyperdriveBindings(source map[string]string) map[string]string {
+	if len(source) == 0 {
+		return nil
+	}
+	return maps.Clone(source)
+}
+
+func CloneServiceBindings(source map[string]WorkerServiceBinding) map[string]WorkerServiceBinding {
+	if source == nil {
+		return nil
+	}
+	out := make(map[string]WorkerServiceBinding, len(source))
+	for name, binding := range source {
+		if binding.GrantedBy != nil {
+			actor := *binding.GrantedBy
+			binding.GrantedBy = &actor
+		}
+		out[name] = binding
+	}
+	return out
+}
+
+// CopyEnvironmentBindings deep-copies all binding fields from src onto dst
+// without altering dst's environment metadata, routes, or revisions.
+func CopyEnvironmentBindings(dst *WorkerEnvironment, src WorkerEnvironment) {
+	dst.Variables = CloneWorkerVariables(src.Variables)
+	if dst.Variables == nil {
+		dst.Variables = map[string]any{}
+	}
+	dst.R2Bindings = CloneR2Bindings(src.R2Bindings)
+	dst.HyperdriveBindings = CloneHyperdriveBindings(src.HyperdriveBindings)
+	dst.ServiceBindings = CloneServiceBindings(src.ServiceBindings)
+	dst.VersionMetadata = src.VersionMetadata
+	dst.AssetsBinding = src.AssetsBinding
+	dst.SecretVersions = CloneStringsMap(src.SecretVersions)
+	dst.SecretNames = WorkerSecretNames(dst.SecretVersions)
+}
+
+// EnvironmentBindingsFromVersion projects a version's immutable bindings into a
+// WorkerEnvironment view for serialization and configuration snapshots.
+func EnvironmentBindingsFromVersion(version WorkerVersion) WorkerEnvironment {
+	env := WorkerEnvironment{}
+	CopyEnvironmentBindings(&env, WorkerEnvironment{
+		Variables:          version.Variables,
+		R2Bindings:         version.R2Bindings,
+		HyperdriveBindings: version.HyperdriveBindings,
+		ServiceBindings:    version.ServiceBindings,
+		VersionMetadata:    version.VersionMetadata,
+		AssetsBinding:      version.AssetsBinding,
+		SecretVersions:     version.SecretVersions,
+	})
+	return env
 }
 
 // WorkerSecretVersion is immutable metadata. Ciphertext is intentionally not

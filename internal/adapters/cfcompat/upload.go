@@ -113,7 +113,18 @@ func ReadUpload(r *http.Request) (UploadMetadata, []workerartifact.UploadedModul
 	return meta, modules, nil
 }
 func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, error) {
-	in := workerapp.BindingsInput{Variables: map[string]any{}, Secrets: map[string]*string{}, ReplaceVariables: !preview, KeepSecrets: preview}
+	in := workerapp.BindingsInput{
+		Variables:           map[string]any{},
+		Secrets:             map[string]*string{},
+		ReplaceVariables:    !preview,
+		ReplaceByName:       preview,
+		KeepSecrets:         preview,
+		KeepR2Buckets:       preview,
+		KeepHyperdrive:      preview,
+		KeepServiceBindings: preview,
+		KeepVersionMetadata: preview,
+		KeepAssetsBinding:   preview,
+	}
 	if !preview {
 		// A workspace key can publish but cannot grant worker.invoke. Leave
 		// services untouched unless the upload actually declares a service.
@@ -152,7 +163,7 @@ func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, e
 		}
 		seen[name] = true
 		if b == nil {
-			in.Secrets[name] = nil
+			in.RemoveBindings = append(in.RemoveBindings, name)
 			return nil
 		}
 		switch b.Type {

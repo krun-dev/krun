@@ -38,15 +38,16 @@ type WorkerConfigurationDeployInput struct {
 }
 
 func configurationEnvironment(c domain.WorkerConfiguration) domain.WorkerEnvironment {
-	return domain.WorkerEnvironment{
-		Name: c.Environment, Enabled: true,
-		Variables:          domain.CloneWorkerVariables(c.Variables),
-		R2Bindings:         domain.CloneR2Bindings(c.R2Bindings),
-		HyperdriveBindings: cloneHyperdriveBindings(c.HyperdriveBindings),
-		VersionMetadata:    c.VersionMetadata, AssetsBinding: c.AssetsBinding,
-		SecretVersions: domain.CloneStringsMap(c.SecretVersions),
-		SecretNames:    domain.WorkerSecretNames(c.SecretVersions),
-	}
+	env := domain.WorkerEnvironment{Name: c.Environment, Enabled: true}
+	domain.CopyEnvironmentBindings(&env, domain.WorkerEnvironment{
+		Variables:          c.Variables,
+		R2Bindings:         c.R2Bindings,
+		HyperdriveBindings: c.HyperdriveBindings,
+		VersionMetadata:    c.VersionMetadata,
+		AssetsBinding:      c.AssetsBinding,
+		SecretVersions:     c.SecretVersions,
+	})
+	return env
 }
 
 func (s *Service) configurationTarget(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (authorization.Target, error) {
@@ -64,8 +65,13 @@ func (s *Service) configurationTarget(st *domain.State, p authorization.Principa
 }
 
 func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
-	if _, err := s.configurationTarget(st, p, ref, "worker.version.read"); err != nil {
+	target, err := s.configurationTarget(st, p, ref, "worker.version.read")
+	if err != nil {
 		return nil, Read, err
+	}
+	current, ok := s.WorkerView(st, target).Environments[ref.Environment]
+	if !ok || !ref.MatchesEnvironment(current) {
+		return nil, Read, domain.NotFound()
 	}
 	items := []domain.WorkerConfiguration{}
 	for _, c := range st.Workers.Configurations {
@@ -94,7 +100,11 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 	if in.Key == "" || len(in.Key) > 128 {
 		return nil, Read, domain.Invalid("IDEMPOTENCY_REQUIRED", "idempotency_key required")
 	}
-	key := WorkerIdempotencyKey(target, p, "configuration-create", ref.Environment, in.Key)
+	current, ok := s.Worker(st, target).Environments[ref.Environment]
+	if !ok || !ref.MatchesEnvironment(current) {
+		return nil, Read, domain.NotFound()
+	}
+	key := WorkerIdempotencyKey(target, p, "configuration-create", EnvironmentIdempotencyScope(current), in.Key)
 	if id, err := WorkerIdempotent(st, key, in); err != nil {
 		return nil, Read, err
 	} else if id != "" {
@@ -104,7 +114,6 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 		}
 		return c, Read, nil
 	}
-	current := s.Worker(st, target).Environments[ref.Environment]
 	if current.ConfigRevision != in.Revision {
 		return nil, Read, domain.Conflict("REVISION_CONFLICT", "Environment configuration changed")
 	}
@@ -127,12 +136,8 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 		if err := s.require(st, p, "worker.version.read", target); err != nil {
 			return nil, Read, err
 		}
-		config = domain.WorkerEnvironment{
-			Variables: version.Variables, R2Bindings: version.R2Bindings,
-			HyperdriveBindings: cloneHyperdriveBindings(version.HyperdriveBindings),
-			SecretVersions:     version.SecretVersions, VersionMetadata: version.VersionMetadata,
-			AssetsBinding: version.AssetsBinding,
-		}
+		config = domain.EnvironmentBindingsFromVersion(version)
+		config.ServiceBindings = nil
 	}
 	if in.Variables != nil {
 		config.Variables = in.Variables
@@ -180,7 +185,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 		ID: securetoken.NewID("cfg"), Organization: ref.RuntimeNamespace(), Worker: ref.Worker,
 		Environment: ref.Environment, Name: name, Message: in.Message,
 		Variables: domain.CloneWorkerVariables(config.Variables), R2Bindings: domain.CloneR2Bindings(config.R2Bindings),
-		HyperdriveBindings: cloneHyperdriveBindings(config.HyperdriveBindings),
+		HyperdriveBindings: domain.CloneHyperdriveBindings(config.HyperdriveBindings),
 		VersionMetadata:    config.VersionMetadata, AssetsBinding: config.AssetsBinding,
 		SecretVersions: domain.CloneStringsMap(config.SecretVersions), SecretNames: domain.WorkerSecretNames(config.SecretVersions),
 		Created: time.Now().UTC(),
@@ -203,12 +208,17 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 	if in.Key == "" || len(in.Key) > 128 {
 		return nil, Read, domain.Invalid("IDEMPOTENCY_REQUIRED", "idempotency_key required")
 	}
+	worker := s.Worker(st, target)
+	current, ok := worker.Environments[ref.Environment]
+	if !ok || !ref.MatchesEnvironment(current) {
+		return nil, Read, domain.NotFound()
+	}
 	// Include the selected configuration in the idempotency digest.
 	request := struct {
 		WorkerConfigurationDeployInput
 		Configuration string
 	}{in, ref.Item}
-	key := WorkerIdempotencyKey(target, p, "configuration-publish", ref.Environment, in.Key)
+	key := WorkerIdempotencyKey(target, p, "configuration-publish", EnvironmentIdempotencyScope(current), in.Key)
 	if id, err := WorkerIdempotent(st, key, request); err != nil {
 		return nil, Read, err
 	} else if id != "" {
@@ -221,8 +231,6 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 	if err := s.require(st, p, "worker.version.read", target); err != nil {
 		return nil, Read, err
 	}
-	worker := s.Worker(st, target)
-	current := worker.Environments[ref.Environment]
 	if current.Revision != in.Revision || current.ConfigRevision != in.ConfigRevision {
 		return nil, Read, domain.Conflict("REVISION_CONFLICT", "Environment configuration or deployment changed")
 	}

@@ -40,8 +40,9 @@ func run() (result error) {
 	var poolID string
 	var configOnly bool
 	var roleFlag string
-	var onlineOnly bool
+	var onlineOnly, writersDrained bool
 	if command == "migrate" {
+		flags.BoolVar(&writersDrained, "writers-drained", false, "Upgrade 0009 to 0010 with only Runtime and Access listeners running")
 		flags.BoolVar(&onlineOnly, "online-only", false, localize.Text(lang, "Apply only migrations compatible with the serving schema"))
 	}
 	if command == "render-runtime-pool" {
@@ -49,7 +50,7 @@ func run() (result error) {
 		flags.BoolVar(&configOnly, "config-only", false, localize.Text(lang, "Output only runtime.capnp instead of Kubernetes manifests"))
 	}
 	if command == "serve" {
-		flags.StringVar(&roleFlag, "role", string(control.RoleAll), localize.Text(lang, "Server role: all, api or runtime"))
+		flags.StringVar(&roleFlag, "role", string(control.RoleAll), localize.Text(lang, "Server role: all, api, access or runtime"))
 	}
 	if e := flags.Parse(args); e != nil {
 		return e
@@ -91,7 +92,13 @@ func run() (result error) {
 		return control.ServeWithRole(ctx, c, role)
 	}
 	if command == "migrate" {
+		if onlineOnly && writersDrained {
+			return errors.New("--writers-drained and --online-only are mutually exclusive")
+		}
 		migrate := storage.MigrateSchema
+		if writersDrained {
+			migrate = storage.MigrateWithTraffic
+		}
 		if onlineOnly {
 			migrate = storage.MigrateSchemaOnline
 		}

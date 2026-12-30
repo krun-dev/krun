@@ -263,7 +263,10 @@ func (s *Server) cfSecretChange(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return e
 		}
-		env := s.Application(r).Worker(st, target).Environments[ref.Environment]
+		env, exists := s.Application(r).Worker(st, target).Environments[ref.Environment]
+		if !exists || !ref.MatchesEnvironment(env) {
+			return domain.NotFound()
+		}
 		if env.Version == "" {
 			return domain.Problem(409, "VERSION_NOT_DEPLOYED", "Deploy a domain.Worker before changing secrets")
 		}

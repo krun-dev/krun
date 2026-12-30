@@ -52,7 +52,13 @@ type deferred struct {
 func (d deferred) Run(ctx context.Context) (any, int, error) { return d.run(ctx) }
 
 func workerRef(r *http.Request) workerapp.WorkerRef {
-	ref := workerapp.WorkerRef{Organization: r.PathValue("org"), Workspace: r.PathValue("workspace"), Worker: r.PathValue("resource"), Environment: r.PathValue("environment")}
+	ref := workerapp.WorkerRef{
+		Organization:       r.PathValue("org"),
+		Workspace:          r.PathValue("workspace"),
+		Worker:             r.PathValue("resource"),
+		Environment:        r.PathValue("environment"),
+		ExpectedInstanceID: r.PathValue("preview_instance_id"),
+	}
 	for _, name := range []string{"build", "operation", "artifact", "version", "secret"} {
 		if id := r.PathValue(name); id != "" {
 			ref.Item = id

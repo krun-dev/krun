@@ -10,8 +10,19 @@ import (
 
 // WorkerRef identifies an organization worker and, when applicable, one of
 // its environments or subordinate items. Item is a build, version, operation,
-// artifact or secret name, as specified by the called operation.
-type WorkerRef struct{ Organization, Workspace, Worker, Environment, Item string }
+// artifact or secret name, as specified by the called operation. When
+// ExpectedInstanceID is set, environment operations require the live row's
+// instance_id to match so in-flight requests addressed to a deleted Preview ID
+// can never operate on a newly recreated Preview with the same name.
+type WorkerRef struct {
+	Organization, Workspace, Worker, Environment, Item string
+	ExpectedInstanceID                                 string
+}
+
+// MatchesEnvironment reports whether env satisfies any ExpectedInstanceID pin on r.
+func (r WorkerRef) MatchesEnvironment(env domain.WorkerEnvironment) bool {
+	return r.ExpectedInstanceID == "" || env.InstanceID == r.ExpectedInstanceID
+}
 
 func (r WorkerRef) RuntimeNamespace() string {
 	return domain.WorkerNamespace(r.Organization, r.Workspace)

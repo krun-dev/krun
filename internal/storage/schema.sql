@@ -372,6 +372,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_environments (
 	assets_binding text NOT NULL DEFAULT '',
 	worker_id           text NOT NULL,
 	env_name             text NOT NULL,
+	instance_id          text NOT NULL DEFAULT ('prv_' || replace(gen_random_uuid()::text, '-', '')),
 	enabled              boolean NOT NULL DEFAULT true,
 	config_revision      integer NOT NULL DEFAULT 1,
 	variables            jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -380,9 +381,11 @@ CREATE TABLE IF NOT EXISTS krun_worker_environments (
 	version_id           text NOT NULL DEFAULT '',
 	confirmed_version_id text NOT NULL DEFAULT '',
 	updated_at           timestamptz NOT NULL DEFAULT now(),
-	PRIMARY KEY (worker_id, env_name)
+	PRIMARY KEY (worker_id, env_name),
+	CONSTRAINT krun_worker_environments_instance_id_check CHECK ((env_name = '@previews-base' AND instance_id = '') OR (env_name <> '@previews-base' AND starts_with(instance_id, 'prv_') AND length(instance_id) > 4))
 );
 CREATE INDEX IF NOT EXISTS krun_worker_environments_secret_bindings ON krun_worker_environments USING gin (krun_jsonb_values(secret_bindings));
+CREATE UNIQUE INDEX IF NOT EXISTS krun_worker_environments_instance_id ON krun_worker_environments(worker_id, instance_id) WHERE instance_id <> '';
 
 -- CF asset sessions expire after one hour. Each file is an individual row;
 -- staging objects use the existing 24-hour source-upload GC inventory.
@@ -533,6 +536,7 @@ CREATE TABLE IF NOT EXISTS krun_worker_versions (
 	org_id          text NOT NULL,
 	worker_id      text NOT NULL,
 	env_name        text NOT NULL,
+	env_instance_id text NOT NULL DEFAULT '',
 	artifact_id     text NOT NULL,
 	profile         text NOT NULL DEFAULT '',
 	archive_digest  text NOT NULL DEFAULT '',
@@ -543,7 +547,8 @@ CREATE TABLE IF NOT EXISTS krun_worker_versions (
 	variables       jsonb NOT NULL DEFAULT '{}'::jsonb,
 	secret_digest   text NOT NULL DEFAULT '',
 	use_revision    bigint NOT NULL DEFAULT 0,
-	created_at      timestamptz NOT NULL DEFAULT now()
+	created_at      timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT krun_worker_versions_preview_instance_id_check CHECK (env_name = 'production' OR (starts_with(env_instance_id, 'prv_') AND length(env_instance_id) > 4))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS krun_worker_versions_url_prefix ON krun_worker_versions(worker_id, left(version_id, 8)) WHERE version_url;
 CREATE INDEX IF NOT EXISTS krun_worker_versions_configuration ON krun_worker_versions(configuration_id) WHERE configuration_id<>'';

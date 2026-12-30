@@ -118,12 +118,35 @@ func applyPendingMigrations(ctx context.Context, tx pgx.Tx, migrations []sqlMigr
 		}
 	}
 	for _, m := range migrations {
+		if m.version == 10 {
+			if err := preflightMigration0010(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, m.sql); err != nil {
 			return fmt.Errorf("apply migration %s: %w", m.name, err)
 		}
 		if err := recordMigration(ctx, tx, m); err != nil {
 			return fmt.Errorf("record migration %s: %w", m.name, err)
 		}
+	}
+	return nil
+}
+
+// preflightMigration0010 enforces that no pre-0010 Preview environments or
+// orphaned Preview versions/configurations remain before switching Previews to
+// instance-scoped identity and idempotency. Production and @previews-base are
+// preserved intact.
+func preflightMigration0010(ctx context.Context, tx pgx.Tx) error {
+	var envs, versions, configs int
+	if err := tx.QueryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM krun_worker_environments WHERE env_name NOT IN ('production', '@previews-base')),
+		(SELECT COUNT(*) FROM krun_worker_versions WHERE env_name <> 'production'),
+		(SELECT COUNT(*) FROM krun_worker_configurations WHERE env_name <> 'production')`).Scan(&envs, &versions, &configs); err != nil {
+		return fmt.Errorf("preflight migration 0010: %w", err)
+	}
+	if envs > 0 || versions > 0 || configs > 0 {
+		return fmt.Errorf("migration 0010 requires clearing legacy preview data before upgrading (environments=%d, versions=%d, configurations=%d)", envs, versions, configs)
 	}
 	return nil
 }

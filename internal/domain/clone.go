@@ -215,7 +215,7 @@ func cloneEnvironment(source WorkerEnvironment) WorkerEnvironment {
 		source.AssetRetentionSeconds = &seconds
 	}
 	source.HyperdriveBindings = cloneStringMap(source.HyperdriveBindings)
-	source.ServiceBindings = maps.Clone(source.ServiceBindings)
+	source.ServiceBindings = CloneServiceBindings(source.ServiceBindings)
 	source.R2Bindings = cloneR2Bindings(source.R2Bindings)
 	source.Domains = slices.Clone(source.Domains)
 	source.Hosts = slices.Clone(source.Hosts)
@@ -293,7 +293,7 @@ func cloneVersions(source map[string]WorkerVersion) map[string]WorkerVersion {
 	for id, version := range source {
 		version.SecretNames = slices.Clone(version.SecretNames)
 		version.HyperdriveBindings = cloneStringMap(version.HyperdriveBindings)
-		version.ServiceBindings = maps.Clone(version.ServiceBindings)
+		version.ServiceBindings = CloneServiceBindings(version.ServiceBindings)
 		version.R2Bindings = cloneR2Bindings(version.R2Bindings)
 		version.CompatibilityFlags = slices.Clone(version.CompatibilityFlags)
 		version.Variables = CloneWorkerVariables(version.Variables)

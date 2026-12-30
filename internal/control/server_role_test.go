@@ -125,3 +125,37 @@ func addrs(servers []*http.Server) []string {
 	}
 	return out
 }
+
+func TestAccessOnlyRole(t *testing.T) {
+	role, err := ParseServerRole("access")
+	if err != nil || role != RoleAccess {
+		t.Fatal(role, err)
+	}
+	s, _ := testServer(t)
+	s.Config.Access.PublicURL = "https://access.example.test"
+	s.redirectServer = &Server{Config: appconfig.Config{PublicURL: "https://alternate.example.test"}}
+	s.accessMux = http.NewServeMux()
+	s.accessMux.HandleFunc("GET /cdn-cgi/access/login", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	c := s.Config
+	servers := buildHTTPServers(s, c, role)
+	if len(servers) != 1 || servers[0].Addr != c.Listen {
+		t.Fatal("access must only serve the public listener")
+	}
+	for _, tc := range []struct {
+		method, url string
+		code        int
+	}{
+		{"GET", "https://access.example.test/cdn-cgi/access/login", 204},
+		{"GET", "https://console.example.test/api/readyz", 200},
+		{"GET", "https://console.example.test/api/auth/providers", 503},
+		{"GET", "https://alternate.example.test/api/auth/providers", 503},
+		{"POST", "https://console.example.test/api/v1/workers", 503},
+		{"POST", "https://console.example.test/api/internal/workers/service-invoke/a/b", 503},
+	} {
+		w := httptest.NewRecorder()
+		servers[0].Handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.url, nil))
+		if w.Code != tc.code || tc.code == 503 && w.Header().Get("Retry-After") == "" {
+			t.Fatalf("%s: %d %s", tc.url, w.Code, w.Body.String())
+		}
+	}
+}

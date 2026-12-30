@@ -40,7 +40,11 @@ func (s *Service) FindLocalProjectBuild(st *domain.State, p authorization.Princi
 	if err != nil {
 		return domain.WorkerBuild{}, err
 	}
-	key := WorkerIdempotencyKey(target, p, "local-build", ref.Environment, source.Key)
+	env, exists := s.Worker(st, target).Environments[ref.Environment]
+	if !exists || !ref.MatchesEnvironment(env) {
+		return domain.WorkerBuild{}, domain.NotFound()
+	}
+	key := WorkerIdempotencyKey(target, p, "local-build", EnvironmentIdempotencyScope(env), source.Key)
 	id, err := WorkerIdempotent(st, key, source.Digest)
 	if err != nil || id == "" {
 		return domain.WorkerBuild{}, err

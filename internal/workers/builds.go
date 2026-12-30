@@ -54,16 +54,17 @@ func (s *Service) workerBuildCreate(ctx context.Context, st *domain.State, p aut
 	}
 	ws := s.Worker(st, t)
 	current, exists := ws.Environments[in.Environment]
-	if !exists {
+	if !exists || !ref.MatchesEnvironment(current) {
 		return nil, Read, domain.NotFound()
 	}
 	if !current.Enabled {
 		return nil, Read, domain.Conflict("ENVIRONMENT_DISABLED", "Target environment is disabled")
 	}
-	key := WorkerIdempotencyKey(t, p, "build", in.Environment, in.Key)
+	envScope := EnvironmentIdempotencyScope(current)
+	key := WorkerIdempotencyKey(t, p, "build", envScope, in.Key)
 	var request any = in
 	if local != nil {
-		key = WorkerIdempotencyKey(t, p, "local-build", in.Environment, in.Key)
+		key = WorkerIdempotencyKey(t, p, "local-build", envScope, in.Key)
 		request = local.Digest
 	}
 	id, e := WorkerIdempotent(st, key, request)
