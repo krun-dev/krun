@@ -63,7 +63,7 @@ func (s *Service) configurationTarget(st *domain.State, p authorization.Principa
 	return target, nil
 }
 
-func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
+func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, options ...VersionPageOptions) (any, Outcome, error) {
 	if _, err := s.configurationTarget(st, p, ref, "worker.version.read"); err != nil {
 		return nil, Read, err
 	}
@@ -75,11 +75,13 @@ func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State,
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Created.Equal(items[j].Created) {
-			return items[i].ID > items[j].ID
+			return items[i].ID < items[j].ID
 		}
 		return items[i].Created.After(items[j].Created)
 	})
-	return collection(items)
+	return versionPage(items, options, func(c domain.WorkerConfiguration) (time.Time, string, string) {
+		return c.Created, c.ID, c.ID + " " + c.Name + " " + c.Message
+	})
 }
 
 func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, in WorkerConfigurationCreateInput) (any, Outcome, error) {

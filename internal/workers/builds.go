@@ -196,26 +196,52 @@ func (s *Service) WorkerSourceUploadCreate(ctx context.Context, st *domain.State
 
 }
 
-func (s *Service) WorkerBuildList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
-	t, e := s.WorkerCollectionTarget(st, ref, "worker.version.read", p)
-	if e != nil {
-		return nil, Read, e
+func (s *Service) WorkerBuildList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, options ...VersionPageOptions) (any, Outcome, error) {
+	out, err := s.ReadableBuilds(st, p, ref)
+	if err != nil {
+		return nil, Read, err
+	}
+	return versionPage(out, options, func(b domain.WorkerBuild) (time.Time, string, string) {
+		text := b.ID + " " + b.Artifact + " " + b.State + " " + b.Entrypoint
+		if b.Repository != nil {
+			text += " " + b.Repository.Repository + " " + b.Repository.Ref + " " + b.Repository.Commit
+		}
+		return b.Created, b.ID, text
+	})
+}
+
+// ReadableBuilds applies the same environment permissions to native and CF lists.
+func (s *Service) ReadableBuilds(st *domain.State, p authorization.Principal, ref WorkerRef) ([]domain.WorkerBuild, error) {
+	t, err := s.WorkerCollectionTarget(st, ref, "worker.version.read", p)
+	if err != nil {
+		return nil, err
 	}
 	out := []domain.WorkerBuild{}
-	for _, b := range st.Workers.Builds {
-		if b.Worker == t.ID {
-			d, e := authorization.Authorize(st, p, "worker.version.read", authorization.Target{Kind: "worker", ID: t.ID, Organization: t.Organization, Workspace: t.Workspace, Environment: b.Environment})
-			if e != nil {
-				return nil, Read, e
-			}
-			if d.Allowed {
-				out = append(out, b)
-			}
+	for _, build := range st.Workers.Builds {
+		if build.Worker != t.ID || build.Organization != workerAccount(t) {
+			continue
+		}
+		target := t
+		target.Environment = build.Environment
+		decision, err := authorization.Authorize(st, p, "worker.version.read", target)
+		if err != nil {
+			return nil, err
+		}
+		if decision.Allowed {
+			out = append(out, build)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
-	return collection(out)
+	sortBuilds(out)
+	return out, nil
+}
 
+func sortBuilds(builds []domain.WorkerBuild) {
+	sort.Slice(builds, func(i, j int) bool {
+		if builds[i].Created.Equal(builds[j].Created) {
+			return builds[i].ID < builds[j].ID
+		}
+		return builds[i].Created.After(builds[j].Created)
+	})
 }
 
 func (s *Service) WorkerGetBuild(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (domain.WorkerBuild, error) {

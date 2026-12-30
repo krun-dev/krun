@@ -65,3 +65,23 @@ export function groupBuilds(data: WorkerData, env: Environment) {
   }
   return { groups, versionCount: seen.size };
 }
+
+// Paginate rows after grouping. An artifact can span pages, so repeat its
+// deployment labels on each page and keep the count for the entire group.
+export function buildGroupsOnPage(groups: BuildGroup[], start: number, end: number) {
+  const visible = [];
+  let offset = 0;
+  for (const group of groups) {
+    if (offset >= end) break;
+    const count = group.builds.length;
+    if (offset + count > start) {
+      visible.push({
+        deployments: group.deployments,
+        count,
+        builds: group.builds.slice(Math.max(0, start - offset), end - offset),
+      });
+    }
+    offset += count;
+  }
+  return visible;
+}

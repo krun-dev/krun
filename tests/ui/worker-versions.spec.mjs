@@ -1030,3 +1030,73 @@ test("build history groups identical outputs without changing the selected build
   expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("Worker histories page independently, including repeated builds and linked configurations", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  const live = state.builds[1];
+  state.builds = Array.from({ length: 23 }, (_, i) => ({
+    ...live,
+    id: "build-" + (123 - i),
+    artifact_id: i < 12 ? live.artifact_id : "artifact-" + i,
+    created_at: new Date(Date.UTC(2026, 10, 23 - i, 8)).toISOString(),
+  }));
+  state.histories = { production: state.builds.map((build, i) => ({
+    version_id: i === 0 ? "version-current" : "release-" + (123 - i),
+    kind: "publish",
+    operation_id: "op-" + i,
+    time: build.created_at,
+  })) };
+  state.configurations = state.builds.map((build, i) => ({
+    id: "config-" + i,
+    name: "生产配置 " + (123 - i),
+    environment: "production",
+    variables: { MODE: "production" },
+    secret_names: [],
+    created_at: build.created_at,
+  }));
+  await page.goto(origin + location + "&worker_tab=delivery");
+  const table = page.getByRole("table", { name: "构建记录" });
+  const builds = page.getByRole("navigation", { name: "构建记录分页" });
+  const releases = page.getByRole("navigation", { name: "发布历史分页" });
+  const next = (nav) => nav.getByRole("button", { name: "下一页" });
+  const previous = (nav) => nav.getByRole("button", { name: "上一页" });
+  await expect(table.locator("tbody tr")).toHaveCount(10);
+  await expect(previous(builds)).toBeDisabled();
+  await next(builds).click();
+  await expect(table.locator("td[rowspan='2']")).toContainText("100% 流量");
+  await expect(table).toContainText("这 12 次构建的产物相同");
+  await expect(previous(releases)).toBeDisabled();
+  await next(releases).click();
+  await expect(page.getByText("release-113", { exact: true })).toBeVisible();
+  await expect(page.getByText("release-122", { exact: true })).toHaveCount(0);
+  await next(builds).click();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(next(builds)).toBeDisabled();
+  await table.getByRole("row").filter({ hasText: "build-101" }).getByRole("button", { name: "发布", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("build-101");
+  await page.keyboard.press("Escape");
+  await builds.getByRole("combobox").selectOption("20");
+  await expect(table.locator("tbody tr")).toHaveCount(20);
+  await expect(previous(builds)).toBeDisabled();
+  await expect(previous(releases)).toBeEnabled();
+  await page.getByRole("button", { name: /preview/ }).first().click();
+  await expect(releases).toHaveCount(0);
+  await expect(table.locator("tbody tr")).toHaveCount(10);
+  await expect(table).not.toContainText("version-current");
+
+  await page.goto(origin + location + "&worker_tab=configurations&configuration=config-21");
+  const configs = page.getByRole("navigation", { name: "配置历史分页" });
+  const detail = page.getByRole("region", { name: "配置版本详情" });
+  await expect(next(configs)).toBeDisabled();
+  await expect(detail).toContainText("生产配置 102");
+  await expect(page.getByRole("button", { name: /生产配置 102/, pressed: true })).toBeVisible();
+  await previous(configs).click();
+  await expect(detail).toContainText("生产配置 113");
+  await expect(page).toHaveURL(/configuration=config-10/);
+  await page.setViewportSize({ width: 375, height: 550 });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await next(configs).click();
+  await expect(detail).toContainText("生产配置 103");
+  expect(await configs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});

@@ -93,6 +93,40 @@ func TestCloudflareVersionListsKeepTheirProtocolWhenConsolePages(t *testing.T) {
 		if endpoint == "deployments" && (items[0]["strategy"] == nil || items[0]["versions"] == nil || items[0]["created_on"] == nil) {
 			t.Fatalf("CF deployment representation changed: %s", cf.Result[itemKey])
 		}
+		var paged struct {
+			Result map[string][]struct {
+				ID     string `json:"id"`
+				Number int    `json:"number"`
+			} `json:"result"`
+			Info map[string]int `json:"result_info"`
+		}
+		path := cfBase + "/" + endpoint
+		response = request(server, "GET", path+"?page=2&per_page=10", "krun_cli_admin", "")
+		if err := json.Unmarshal(response.Body.Bytes(), &paged); err != nil || response.Code != 200 ||
+			len(paged.Result[itemKey]) != 10 || paged.Info["page"] != 2 || paged.Info["per_page"] != 10 ||
+			paged.Info["total_count"] != want || paged.Info["total_pages"] != 11 || paged.Info["count"] != 10 {
+			t.Fatalf("script %s page: %d %s", endpoint, response.Code, response.Body)
+		}
+		first := paged.Result[itemKey][0]
+		if first.ID != "cf-"+strings.TrimSuffix(endpoint, "s")+"-094" || endpoint == "versions" && first.Number != 96 {
+			t.Fatalf("script %s page started with %+v", endpoint, first)
+		}
+		response = request(server, "GET", path+"?page=9223372036854775807", "krun_cli_admin", "")
+		if err := json.Unmarshal(response.Body.Bytes(), &paged); err != nil || response.Code != 200 ||
+			len(paged.Result[itemKey]) != 0 || paged.Info["count"] != 0 || paged.Info["per_page"] != 10 {
+			t.Fatalf("out of range %s: %d %s", endpoint, response.Code, response.Body)
+		}
+		for _, query := range []string{"?page=0", "?per_page=101", "?page=bad"} {
+			if res := request(server, "GET", path+query, "krun_cli_admin", ""); res.Code != 422 {
+				t.Fatalf("%s%s: %d", endpoint, query, res.Code)
+			}
+		}
+		if endpoint == "versions" {
+			response = request(server, "GET", path+"?deployable=true&per_page=1", "krun_cli_admin", "")
+			if err := json.Unmarshal(response.Body.Bytes(), &paged); err != nil || response.Code != 200 || len(paged.Result[itemKey]) != want {
+				t.Fatalf("deployable candidates truncated: %d %s", response.Code, response.Body)
+			}
+		}
 	}
 
 	modern := cfPrefix + "/accounts/" + workerTestWS + "/workers/workers/fixture/versions"
@@ -140,26 +174,75 @@ func TestCloudflareVersionListsKeepTheirProtocolWhenConsolePages(t *testing.T) {
 }
 
 func TestOfficialCloudflareVersionReads(t *testing.T) {
+	s, store, _ := cfTestServer(t)
+	version := seedPublishedWorker(t, store)
+	runOfficialCFRead(t, s, version.ID, "workers", "versions", "list", "--page", "1", "--per-page", "10", "--worker-id", "fixture")
+	runOfficialCFRead(t, s, version.ID, "workers", "versions", "get", version.ID, "--worker-id", "fixture")
+}
+
+func runOfficialCFRead(t *testing.T, s *Server, want string, args ...string) {
+	t.Helper()
 	binary := os.Getenv("KRUN_TEST_CF")
 	if binary == "" {
 		t.Skip("set KRUN_TEST_CF to the absolute path of the cf CLI")
 	}
-	s, store, _ := cfTestServer(t)
-	version := seedPublishedWorker(t, store)
 	server := httptest.NewServer(s)
 	defer server.Close()
-	for _, args := range [][]string{{"list", "--page", "1", "--per-page", "10"}, {"get", version.ID}} {
-		command := append([]string{"workers", "versions"}, args...)
-		cmd := exec.CommandContext(t.Context(), binary, append(command, "--worker-id", "fixture")...)
-		cmd.Dir = t.TempDir()
-		cmd.Env = []string{
-			"PATH=" + os.Getenv("PATH"), "HOME=" + cmd.Dir, "CI=true",
-			"CF_QUIET=1", "CF_DELEGATION=1", "CF_SEND_TELEMETRY=false",
-			"CLOUDFLARE_API_TOKEN=krun_cli_admin", "CLOUDFLARE_ACCOUNT_ID=" + workerTestWS,
-			"CLOUDFLARE_API_BASE_URL=" + server.URL + cfPrefix,
+	cmd := exec.CommandContext(t.Context(), binary, args...)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + cmd.Dir, "CI=true",
+		"CF_QUIET=1", "CF_DELEGATION=1", "CF_SEND_TELEMETRY=false",
+		"CLOUDFLARE_API_TOKEN=krun_cli_admin", "CLOUDFLARE_ACCOUNT_ID=" + workerTestWS,
+		"CLOUDFLARE_API_BASE_URL=" + server.URL + cfPrefix,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), want) {
+		t.Fatalf("cf %v: %v %s", args, err, out)
+	}
+}
+
+func TestCloudflareBuildPages(t *testing.T) {
+	s, store, _ := workerTestServer(t)
+	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
+		created := now()
+		for i := range 3 {
+			id := fmt.Sprintf("build-%d", i)
+			st.Workers.Builds[id] = WorkerBuild{
+				ID: id, Worker: "svc-a", Organization: workerTestWS,
+				Environment: "production", State: "succeeded", Created: created,
+			}
 		}
-		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), version.ID) {
-			t.Fatalf("cf workers versions %s: %v %s", args[0], err, out)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := cfPrefix + "/accounts/" + workerTestWS + "/builds/workers/svc-a/builds"
+	for query, size := range map[string]int{"": 50, "?page=2&per_page=1": 1, "?per_page=200": 200} {
+		response := request(s, "GET", path+query, "krun_cli_admin", "")
+		var page struct {
+			Result []map[string]any `json:"result"`
+			Info   map[string]int   `json:"result_info"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != 200 ||
+			page.Info["total_count"] != 3 || page.Info["per_page"] != size || len(page.Result) != min(size, 3) {
+			t.Fatalf("%s: %d %s", query, response.Code, response.Body)
+		}
+		if size == 1 && (page.Result[0]["build_uuid"] != "build-1" || page.Result[0]["status"] != "stopped" || page.Result[0]["build_outcome"] != "success") {
+			t.Fatalf("unexpected build: %+v", page.Result)
 		}
 	}
+	for url, status := range map[string]int{
+		path + "?per_page=201":                          422,
+		strings.Replace(path, workerTestWS, "org-b", 1): 404,
+	} {
+		if response := request(s, "GET", url, "krun_cli_admin", ""); response.Code != status {
+			t.Fatalf("%s: %d %s", url, response.Code, response.Body)
+		}
+	}
+}
+
+func TestOfficialCloudflareBuildList(t *testing.T) {
+	s, store, base := workerTestServer(t)
+	build := seedWorkerBuild(t, s, store, base)
+	runOfficialCFRead(t, s, build.ID, "builds", "list", "--worker", build.Worker, "--page", "1", "--per-page", "1")
 }

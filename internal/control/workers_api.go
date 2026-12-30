@@ -181,7 +181,11 @@ func (s *Server) workerSourceUploadCreate(st *State, p Principal, r *http.Reques
 }
 
 func (s *Server) workerBuildList(st *State, p Principal, r *http.Request) (any, int, error) {
-	out, outcome, err := s.workerApplication(r).WorkerBuildList(r.Context(), st, p, workerRef(r))
+	options, err := workerHistoryOptions(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, outcome, err := s.workerApplication(r).WorkerBuildList(r.Context(), st, p, workerRef(r), options...)
 	return out, workerHTTPStatus(outcome), err
 }
 
@@ -333,7 +337,11 @@ func (s *Server) workerPropagation(st *State, p Principal, r *http.Request) (any
 }
 
 func (s *Server) workerVersionHistory(st *State, p Principal, r *http.Request) (any, int, error) {
-	out, outcome, err := s.workerApplication(r).WorkerVersionHistory(r.Context(), st, p, workerRef(r))
+	options, err := workerHistoryOptions(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, outcome, err := s.workerApplication(r).WorkerVersionHistory(r.Context(), st, p, workerRef(r), options...)
 	return out, workerHTTPStatus(outcome), err
 }
 

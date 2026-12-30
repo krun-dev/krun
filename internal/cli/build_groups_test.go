@@ -47,3 +47,37 @@ func TestBuildGroups(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestHistoryPageFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		path string
+	}{
+		{[]string{"build", "list"}, "/builds"},
+		{[]string{"workers", "environments", "history", "--env", "production"}, "/environments/production/history"},
+		{[]string{"workers", "configurations", "list", "--env", "production"}, "/environments/production/configurations"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/api/v1/orgs/team/workers/site"+tc.path ||
+				r.URL.Query().Get("after") != "cursor" || r.URL.Query().Get("limit") != "10" || r.URL.Query().Get("q") != "a+b" {
+				t.Errorf("unexpected %s %s", r.Method, r.URL)
+			}
+			io.WriteString(w, `{"items":[],"next_after":"next"}`)
+		}))
+		var out bytes.Buffer
+		c := Client{Profile: Profile{Endpoint: server.URL}, Out: &out, Err: io.Discard}
+		args := append(tc.args[1:], "--org", "team", "--worker", "site", "--limit", "10", "--after", "cursor", "--q", "a+b")
+		run := c.workers
+		if tc.args[0] == "build" {
+			run = c.build
+		}
+		err := run(t.Context(), args)
+		server.Close()
+		var result struct {
+			Next string `json:"next_after"`
+		}
+		if err != nil || json.Unmarshal(out.Bytes(), &result) != nil || result.Next != "next" {
+			t.Fatalf("%s: %v %s", tc.path, err, out.String())
+		}
+	}
+}

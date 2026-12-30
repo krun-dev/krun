@@ -7,7 +7,11 @@ import (
 )
 
 func (s *Server) workerConfigurationList(st *State, p Principal, r *http.Request) (any, int, error) {
-	out, result, err := s.workerApplication(r).WorkerConfigurationList(r.Context(), st, p, workerRef(r))
+	options, err := workerHistoryOptions(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, result, err := s.workerApplication(r).WorkerConfigurationList(r.Context(), st, p, workerRef(r), options...)
 	return out, workerHTTPStatus(result), err
 }
 

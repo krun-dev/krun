@@ -406,3 +406,77 @@ func TestVersionAndDeploymentPagination(t *testing.T) {
 		t.Fatalf("cross-worker detail: %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestWorkerHistoryPagination(t *testing.T) {
+	server, store, base := workerTestServer(t)
+	active := seedPublishedWorker(t, store)
+	created := now()
+	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
+		for i := range 5 {
+			id := fmt.Sprintf("sample-%d", i)
+			st.Workers.Builds[id] = WorkerBuild{
+				ID: id, Organization: active.Organization, Worker: active.Worker,
+				Environment: active.Environment, Created: created, State: "succeeded",
+			}
+			key := active.Worker + "/" + active.Environment
+			st.Workers.Histories[key] = append(st.Workers.Histories[key], WorkerHistory{
+				Revision: i + 1, Version: active.ID, Operation: id, Kind: "publish", Time: created,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 5 {
+		payload := fmt.Sprintf(`{"name":"sample-%d","expected_configuration_revision":1,"idempotency_key":"save-%d"}`, i, i)
+		configurationRequest(t, server, "POST", base+"/environments/production/configurations", payload, 201, nil)
+	}
+
+	type historyPage struct {
+		Items []struct {
+			ID        string `json:"id"`
+			Operation string `json:"operation_id"`
+		} `json:"items"`
+		Next string `json:"next_after"`
+	}
+
+	for _, endpoint := range []string{"/builds", "/environments/production/history", "/environments/production/configurations"} {
+		read := func(query string, count int) historyPage {
+			t.Helper()
+			response := request(server, "GET", base+endpoint+query, "krun_cli_admin", "")
+			var page historyPage
+			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != 200 || len(page.Items) != count {
+				t.Fatalf("%s%s: %d %s", endpoint, query, response.Code, response.Body)
+			}
+			return page
+		}
+		if read("", 5).Next != "" || read("?q=SAMPLE-2", 1).Next != "" {
+			t.Fatal("unexpected cursor")
+		}
+		after := ""
+		seen := map[string]bool{}
+		for _, count := range []int{2, 2, 1} {
+			page := read("?limit=2&after="+url.QueryEscape(after), count)
+			for _, item := range page.Items {
+				id := item.ID
+				if item.Operation != "" {
+					id = item.Operation
+				}
+				if seen[id] || id == "" {
+					t.Fatalf("%s missing or duplicate item: %+v", endpoint, item)
+				}
+				seen[id] = true
+			}
+			after = page.Next
+		}
+		if after != "" {
+			t.Fatalf("%s: cursor after final item", endpoint)
+		}
+		for _, query := range []string{"?limit=201", "?after=invalid"} {
+			if res := request(server, "GET", base+endpoint+query, "krun_cli_admin", ""); res.Code != 422 {
+				t.Fatalf("%s%s: %d", endpoint, query, res.Code)
+			}
+		}
+	}
+}

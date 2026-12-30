@@ -33,3 +33,30 @@ func (s *Server) cfBuildLogs(st *domain.State, p authorization.Principal, r *htt
 		return out, http.StatusOK, nil
 	}}, http.StatusOK, nil
 }
+
+func (s *Server) cfBuildList(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
+	builds, err := s.Application(r).ReadableBuilds(st, p, workerRef(r))
+	if err != nil {
+		return nil, 0, err
+	}
+	return listPage(r.URL.Query(), len(builds), pageOptions{defaultSize: 50, maxSize: 200}, func(i int) any {
+		b := builds[i]
+		item := map[string]any{"build_uuid": b.ID, "created_on": b.Created}
+		switch b.State {
+		case "queued":
+			item["status"] = "queued"
+		case "fetching":
+			item["status"] = "initializing"
+		case "succeeded", "failed":
+			item["status"] = "stopped"
+			item["stopped_on"] = b.Finished
+			item["build_outcome"] = "success"
+			if b.State == "failed" {
+				item["build_outcome"] = "fail"
+			}
+		default:
+			item["status"] = "running"
+		}
+		return item
+	})
+}

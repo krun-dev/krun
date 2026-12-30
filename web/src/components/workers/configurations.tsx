@@ -1,3 +1,4 @@
+import { HistoryPagination, useHistoryPage } from "./history-pagination";
 import { useEffect, useRef, useState } from "react";
 import { Copy, Plus, RefreshCw, Rocket } from "lucide-react";
 import { api, type List } from "@/lib/api";
@@ -70,7 +71,12 @@ export function ConfigurationsPanel({
   const [deployError, setDeployError] = useState("");
   const submitting = useRef(false);
   const current = confirmedConfigurationVersion(env, data.versions);
-  const selected = configurations.find((c) => c.id === selectedId) || configurations[0];
+  const selectedIndex = configurations.findIndex((c) => c.id === selectedId);
+  const selected = configurations[Math.max(selectedIndex, 0)];
+  const page = useHistoryPage(configurations.length, {
+    index: selectedIndex,
+    select: (index) => select(configurations[index]),
+  });
   const currentConfiguration = configurations.find((c) => c.id === current?.configuration_id);
   const builds = data.builds.filter((build) => build.state === "succeeded");
   const stale =
@@ -253,7 +259,11 @@ export function ConfigurationsPanel({
             className="grid content-start gap-2"
             aria-label={t("配置历史")}
           >
-            {configurations.map((c) => (
+            <HistoryPagination
+              label={t("配置历史")}
+              page={page}
+            />
+            {configurations.slice(page.start, page.end).map((c) => (
               <button
                 key={c.id}
                 type="button"

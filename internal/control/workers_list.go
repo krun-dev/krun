@@ -31,6 +31,19 @@ func workerListOptions(r *http.Request) (workerListQuery, error) {
 	return query, nil
 }
 
+// Older clients consume the full list. Opt in to cursor pagination explicitly.
+func workerHistoryOptions(r *http.Request) ([]workerapp.VersionPageOptions, error) {
+	values := r.URL.Query()
+	if !values.Has("limit") && !values.Has("after") && !values.Has("q") {
+		return nil, nil
+	}
+	query, err := workerListOptions(r)
+	if err != nil {
+		return nil, err
+	}
+	return []workerapp.VersionPageOptions{{Limit: query.limit, After: query.after, Search: query.search}}, nil
+}
+
 func (query workerListQuery) matches(id string, names ...string) bool {
 	search := strings.ToLower(query.search)
 	if strings.Contains(strings.ToLower(id), search) {

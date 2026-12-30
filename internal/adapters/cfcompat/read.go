@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -98,20 +97,6 @@ func (s *Server) cfWorkersList(st *domain.State, p authorization.Principal, r *h
 	if err = s.Require(st, p, r, "worker.list", t); err != nil {
 		return nil, 0, err
 	}
-	query := r.URL.Query()
-	page, perPage := 1, 20
-	if query.Has("page") {
-		page, err = strconv.Atoi(query.Get("page"))
-	}
-	if err != nil || page < 1 {
-		return nil, 0, domain.Invalid("INVALID_PAGE", "page must be a positive integer")
-	}
-	if query.Has("per_page") {
-		perPage, err = strconv.Atoi(query.Get("per_page"))
-	}
-	if err != nil || perPage < 1 || perPage > 100 {
-		return nil, 0, domain.Invalid("INVALID_PAGE_SIZE", "per_page must be between 1 and 100")
-	}
 	scripts, _ := r.Context().Value(cfScriptsContext{}).([]domain.Resource)
 	visible := []any{}
 	for _, script := range scripts {
@@ -128,15 +113,9 @@ func (s *Server) cfWorkersList(st *domain.State, p authorization.Principal, r *h
 			"subdomain": s.cfSubdomain(r, service, env),
 		})
 	}
-	total := len(visible)
-	out := versionPage{items: []any{}, page: page, perPage: perPage, total: total}
-	if page-1 <= total/perPage {
-		start := (page - 1) * perPage
-		for i := start; i < min(start+perPage, total); i++ {
-			out.items = append(out.items, visible[i])
-		}
-	}
-	return out, 200, nil
+	return listPage(r.URL.Query(), len(visible), pageOptions{defaultSize: 20, maxSize: 100}, func(i int) any {
+		return visible[i]
+	})
 }
 func (s *Server) cfCurrent(st *domain.State, p authorization.Principal, r *http.Request) (domain.Worker, domain.WorkerEnvironment, error) {
 	ref := workerRef(r)
@@ -284,21 +263,26 @@ func (s *Server) cfVersions(st *domain.State, p authorization.Principal, r *http
 	if err != nil {
 		return nil, 0, err
 	}
-	items := []any{}
-	for i, v := range versions {
+	render := func(i int) any {
+		v := versions[i]
 		v.VersionURL = len(v.PreviewHosts) > 0
-		if id := r.PathValue("version"); id != "" {
-			if id == v.ID {
-				return cfVersion(v, len(versions)-i), 200, nil
-			}
-			continue
-		}
-		items = append(items, cfVersion(v, len(versions)-i))
+		return cfVersion(v, len(versions)-i)
 	}
-	if r.PathValue("version") != "" {
+	if id := r.PathValue("version"); id != "" {
+		for i, version := range versions {
+			if version.ID == id {
+				return render(i), http.StatusOK, nil
+			}
+		}
 		return nil, 0, domain.NotFound()
 	}
-	return map[string]any{"items": items}, 200, nil
+	query := r.URL.Query()
+	if query.Get("deployable") == "true" {
+		// Wrangler must see every candidate when preparing a deployment.
+		query.Del("page")
+		query.Del("per_page")
+	}
+	return listPage(query, len(versions), pageOptions{key: "items", defaultSize: 10, maxSize: 100}, render)
 }
 func cfDeployment(d domain.WorkerDeployment) map[string]any {
 	versions := []any{map[string]any{"version_id": d.Version, "percentage": float64(domain.WorkerFullWeight-d.CandidateWeight) / 1000}}
@@ -323,21 +307,23 @@ func (s *Server) cfDeployments(st *domain.State, p authorization.Principal, r *h
 			items = append(items, d)
 		}
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Created.After(items[j].Created) })
-	out := []any{}
-	for _, d := range items {
-		if id := r.PathValue("deployment"); id != "" {
-			if id == d.ID {
-				return cfDeployment(d), 200, nil
+	if id := r.PathValue("deployment"); id != "" {
+		for _, deployment := range items {
+			if deployment.ID == id {
+				return cfDeployment(deployment), http.StatusOK, nil
 			}
-			continue
 		}
-		out = append(out, cfDeployment(d))
-	}
-	if r.PathValue("deployment") != "" {
 		return nil, 0, domain.NotFound()
 	}
-	return map[string]any{"deployments": out}, 200, nil
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Created.Equal(items[j].Created) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].Created.After(items[j].Created)
+	})
+	return listPage(r.URL.Query(), len(items), pageOptions{key: "deployments", defaultSize: 10, maxSize: 100}, func(i int) any {
+		return cfDeployment(items[i])
+	})
 }
 func (s *Server) cfSecrets(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
 	_, env, err := s.cfCurrent(st, p, r)

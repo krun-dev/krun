@@ -30,7 +30,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -39,13 +38,14 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { ReleaseHistory } from "./workers/release-history";
 import { BuildHistory } from "./workers/build-history";
 import { isActivating, trafficPercentage } from "@/lib/build-groups";
 import { Field, Loading, PageHeader, SelectField } from "@/components/common";
 import { cn } from "@/lib/utils";
 import { RepositoryBuild, RepositorySettings } from "@/components/workers-repository";
 
-import { idempotency, operationLabel, workerURL } from "./workers/shared";
+import { idempotency, workerURL } from "./workers/shared";
 import { VersionConfiguration } from "./workers/version-configuration";
 import { OperationPanel } from "./workers/version";
 import { WorkerDomains } from "./workers/domains";
@@ -1014,6 +1014,7 @@ function WorkerDetail({
             {tab === "delivery" ? (
               <>
                 <BuildHistory
+                  key={"builds-" + env.name}
                   data={data}
                   env={env}
                   inspectingBuild={inspectingBuild}
@@ -1031,46 +1032,13 @@ function WorkerDetail({
                     select={setSelectedOperation}
                   />
                 ) : null}
-                <Card className="py-0 shadow-none">
-                  <CardContent className="p-5">
-                    <h3 className="mb-4 font-medium">
-                      {env.name} · {t("发布历史")}
-                    </h3>
-                    {(data.histories[env.name] || []).length === 0 ? (
-                      <p className="text-sm text-muted-foreground">{t("尚无成功生效的发布。")}</p>
-                    ) : (
-                      (data.histories[env.name] || []).map((h) => (
-                        <div
-                          key={h.operation_id}
-                          className="flex flex-wrap items-center justify-between gap-3 border-t py-3 first:border-0"
-                        >
-                          <div>
-                            <span
-                              className="break-all text-sm font-medium"
-                              title={h.version_id}
-                            >
-                              {data.versions[h.version_id]?.tag || shortID(h.version_id)}
-                            </span>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {operationLabel(h.kind)} ·{" "}
-                              <time dateTime={h.time}>{new Date(h.time).toLocaleString()}</time>
-                            </p>
-                          </div>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={
-                              rollbackBusy || !env.enabled || env.version_id === h.version_id
-                            }
-                            onClick={() => setRollback(h.version_id)}
-                          >
-                            {t("回滚到此版本")}
-                          </Button>
-                        </div>
-                      ))
-                    )}
-                  </CardContent>
-                </Card>
+                <ReleaseHistory
+                  key={"releases-" + env.name}
+                  data={data}
+                  env={env}
+                  busy={rollbackBusy}
+                  onRollback={setRollback}
+                />
               </>
             ) : null}
           </TabsContent>

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupBuilds } from "./build-groups.ts";
+import { buildGroupsOnPage, groupBuilds } from "./build-groups.ts";
 
 const env = { name: "production", enabled: true, version_id: "v1", confirmed_version_id: "v1" };
 const data = {
@@ -75,4 +75,19 @@ test("a committed split change is pending even when the stable ID does not chang
   );
   assert.equal(groups[0].deployments[0].status, "生效中");
   assert.ok(groups.every((group) => group.deployments.every((d) => d.percentage === undefined)));
+});
+
+test("row pages retain labels and group totals without duplicating builds", () => {
+  const { groups } = groupBuilds(data, env);
+  const first = buildGroupsOnPage(groups, 0, 1);
+  const middle = buildGroupsOnPage(groups, 1, 4);
+  const last = buildGroupsOnPage(groups, 4, 7);
+  assert.equal(first[0].count, 2);
+  assert.equal(middle[0].count, 2);
+  assert.deepEqual(middle[0].deployments, first[0].deployments);
+  assert.deepEqual(
+    [...first, ...middle, ...last].flatMap((group) => group.builds.map((build) => build.id)),
+    ["new", "repeat", "other", "failed", "building"],
+  );
+  assert.deepEqual(buildGroupsOnPage(groups, 5, 6), []);
 });

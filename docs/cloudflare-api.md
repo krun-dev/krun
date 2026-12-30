@@ -65,6 +65,14 @@ npx --yes --package=cf@1.1.0 cf workers versions list --worker-id hello-worker -
 npx --yes --package=cf@1.1.0 cf workers versions get VERSION_ID --worker-id hello-worker
 ```
 
+使用上面的环境变量和具备 `worker.version.read` 权限的 krun API Key，查询 [Worker 构建列表](https://developers.cloudflare.com/api/builds/methods/list/)。将 `WORKER_ID` 替换为 `krun workers list` 输出的 Worker ID（即脚本的 `tag`）。返回的 `build_uuid` 是 krun 构建 ID，可用于读取构建日志。
+
+```sh
+npx --yes --package=cf@1.1.0 cf builds list --worker WORKER_ID --page 1 --per-page 10
+```
+
+构建列表按可见环境过滤后分页，默认每页 50 条，最多 200 条。`workers/scripts/{script}/versions` 和 `workers/scripts/{script}/deployments` 显式传入 `page` 或 `per_page` 时从第 1 页开始计数，默认每页 10 条，最多 100 条。结果分别保留在 `result.items` 和 `result.deployments`，分页统计在顶层 `result_info`。为了兼容 Wrangler，不带分页参数或查询 `versions?deployable=true` 时仍返回完整可见列表。
+
 使用同一组环境变量和具备对应 Worker 环境 `log.read` 权限的 krun API Key，可直接查看构建详情中的 ID：
 
 ```sh
@@ -112,6 +120,7 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `GET .../tokens/permission_groups`、`GET .../tokens/verify`、`PUT .../tokens/{token}/value` | 查可用权限组、使用当前机器 Key 验证、轮换 |
 | `GET/POST /accounts/{account}/r2/buckets`、`GET .../buckets/{name}`、`GET .../buckets/{name}/objects` | Workspace 的 R2 桶目录、创建和对象列表 |
 | `GET/POST /accounts/{account}/hyperdrive/configs`、`GET/PATCH/DELETE .../configs/{id}` | PostgreSQL 托管配置管理 |
+| `GET /accounts/{account}/builds/workers/{external_script_id}/builds` | 用 Worker ID 分页查看构建 ID、创建时间、状态和构建结果 |
 | `GET /accounts/{account}/builds/builds/{build}/logs` | 使用 krun 构建 ID 和游标查询日志，按构建所属环境鉴权 |
 | `GET /accounts/{account}/workers/subdomain` | Wrangler 所需的账户子域元数据 |
 | `GET /accounts/{account}/workers/scripts` | 已登记且有权读取的 Script |

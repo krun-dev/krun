@@ -68,6 +68,38 @@ krun build groups --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env
 
 在 `items` 里查找包含目标构建 ID 的 `build_ids`，再将同组的 `version_ids` 与 `confirmed_version_id` 和 `traffic` 对照。结果只包含当前可见的构建和可关联的部署版本。发布已提交但还未确认时，控制台显示“生效中”，CLI 的 `activating` 为 `true`，暂不返回 `traffic`。灰度时按各版本的 `percentage` 核对流量分配，0% 的灰度版本仍可用于定向验证。
 
+### 分页查看构建、发布和配置
+
+在 **工作空间 → Workers → 目标 Worker** 选择环境。以下三个列表各自翻页，超过 10 条时显示图中橙框内的控件。默认每页 10 条，也可选 20、50 或 100 条。
+
+1. 在 **构建 → 构建记录** 点击「下一页」。每次构建占一行。同一制品跨页时，每页都会显示关联的部署版本和流量，产物相同的次数按整组统计。
+
+   ![构建记录右上角的每页条数和翻页按钮](/docs/screenshots/worker-builds/builds.png)
+
+2. 在同一页下方的 **发布历史** 独立翻页，按生效时间查找要回滚的版本。切换环境会重置两个列表，构建记录仍由各环境共用。
+
+   ![发布历史右上角的独立分页控件和行末的回滚按钮](/docs/screenshots/worker-builds/releases.png)
+
+3. 在 **配置版本** 翻页会选中新一页的第一份配置。点击某份配置可查看与当前版本的差异。复制地址栏链接再次打开时，会直接显示所选配置所在页。
+
+   ![配置历史上方的分页控件和选中的配置详情](/docs/screenshots/worker-builds/configs.png)
+
+使用上文的 krun CLI 登录方式和 ID，凭证需要目标环境的 `worker.version.read` 权限。以下命令分别读取第一页。
+
+```sh
+krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --limit 10
+krun workers environments history --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --limit 10
+krun workers configurations list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --limit 10
+```
+
+每条命令的 `items` 最多返回 10 条。若 `next_after` 非空，将下例中的 `CURSOR` 替换为该列表返回的值。继续翻页时保持相同的环境和搜索条件。
+
+```sh
+krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --limit 10 --after CURSOR
+```
+
+三条命令都支持 `--q`，可分别搜索构建 ID 或提交、发布版本 ID、配置名称。CLI 按时间列出构建，按制品分组请用上文的 `krun build groups`。省略 `--limit`、`--after` 和 `--q` 时返回全部可见记录。原生 API 对应参数为 `limit`（1–200）、`after` 和 `q`。
+
 ### 灰度发布
 
 同一个 Worker 环境可以让两个版本按百分比分担同一域名的流量。先保存候选版本，再从 0% 定向验证开始，确认后逐步加量。控制台、krun CLI 和 Wrangler 共用发布记录。[灰度发布操作指南](/docs/guides/workers-gradual-deployments.html)

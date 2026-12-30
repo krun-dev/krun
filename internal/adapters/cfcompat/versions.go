@@ -2,19 +2,11 @@ package cfcompat
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
 )
-
-// The workers/workers API returns a paged array with flat version fields.
-// Wrangler still reads the scripts API's unpaged result.items representation.
-type versionPage struct {
-	items                []any
-	page, perPage, total int
-}
 
 func (s *Server) workerVersion(v domain.WorkerVersion, number int) map[string]any {
 	urls := make([]string, 0, len(v.PreviewHosts))
@@ -72,26 +64,7 @@ func (s *Server) cfWorkerVersions(st *domain.State, p authorization.Principal, r
 		}
 		return s.workerVersion(versions[i], total-i), http.StatusOK, nil
 	}
-	page, perPage := 1, 10
-	if query.Has("page") {
-		page, err = strconv.Atoi(query.Get("page"))
-	}
-	if err != nil || page < 1 {
-		return nil, 0, domain.Invalid("INVALID_PAGE", "page must be a positive integer")
-	}
-	if query.Has("per_page") {
-		perPage, err = strconv.Atoi(query.Get("per_page"))
-	}
-	if err != nil || perPage < 1 || perPage > 100 {
-		return nil, 0, domain.Invalid("INVALID_PAGE_SIZE", "per_page must be between 1 and 100")
-	}
-	out := versionPage{items: []any{}, page: page, perPage: perPage, total: total}
-	// Bound the page before computing its offset, including for very large input.
-	if page-1 <= total/perPage {
-		start := (page - 1) * perPage
-		for i := start; i < min(start+perPage, total); i++ {
-			out.items = append(out.items, s.workerVersion(versions[i], total-i))
-		}
-	}
-	return out, http.StatusOK, nil
+	return listPage(query, total, pageOptions{defaultSize: 10, maxSize: 100}, func(i int) any {
+		return s.workerVersion(versions[i], total-i)
+	})
 }

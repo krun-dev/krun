@@ -14,7 +14,7 @@ import (
 
 const buildHelp = `Usage: krun build COMMAND [--org ID] --worker ID
   start   Start a build from the configured repository, a source file or an uploaded bundle
-  list    List builds
+  list    List builds [--limit N] [--after CURSOR] [--q TEXT]
   groups  Group builds by artifact and show deployed versions (--env NAME)
   get     Inspect a build
   wait    Wait for a build to succeed
@@ -42,7 +42,10 @@ func (c *Client) build(ctx context.Context, args []string) error {
 		target := c.workerFlags(f)
 		var id string
 		var timeout time.Duration
-		if action != "list" {
+		var page historyFlags
+		if action == "list" {
+			page.register(f)
+		} else {
 			f.StringVar(&id, "build", "", "Build ID")
 		}
 		if action == "wait" {
@@ -54,7 +57,7 @@ func (c *Client) build(ctx context.Context, args []string) error {
 		}
 		path := base + "/builds"
 		if action == "list" {
-			return c.call(ctx, "GET", path, nil)
+			return c.listHistory(ctx, path, f, page)
 		}
 		if err := requireID(id, "build"); err != nil {
 			return err
