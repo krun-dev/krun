@@ -94,15 +94,11 @@ func (s *Service) AssetCredentials(ctx context.Context, version, poolID string) 
 	if err != nil {
 		return domain.StorageReadGrant{}, err
 	}
-	pool, ok := s.Config.RuntimePool(poolID)
+	_, ok := s.Config.RuntimePool(poolID)
 	if !ok || artifact.StorageLocation != s.Config.ArtifactStorage.LocationID || artifact.Bucket != s.Config.ArtifactStorage.Bucket {
 		return domain.StorageReadGrant{}, domain.NotFound()
 	}
-	prefix := "int"
-	if appconfig.RuntimePoolHasAccess(pool, "public") {
-		prefix = "pub"
-	}
-	key := workerapp.WorkerAssetObjectKey(prefix, rel.Organization, rel.Worker, artifact.ArchiveDigest, "")
+	key := workerapp.WorkerAssetPrefixKey(rel.Organization, rel.Worker, artifact.ArchiveDigest)
 	return s.Controller.ReadGrant(ctx, rel.Organization, artifact.ID, key)
 }
 
@@ -119,29 +115,29 @@ func (s *Service) OverrideRoute(ctx context.Context, host, pool string) (string,
 	return epoch, projection, err
 }
 
-// StaticAssetCredentials authorizes the same pub/int visibility as the static
-// origin. Its read-only scope includes one immutable site's asset directory.
+// StaticAssetCredentials checks the requested origin before granting access to
+// the shared private directory. The pub/int wire values only select visibility.
 func (s *Service) StaticAssetCredentials(
 	ctx context.Context,
-	organization, worker, digest, prefix string,
+	organization, worker, digest, origin string,
 	pool appconfig.WorkerRuntimePool,
 ) (domain.StorageReadGrant, error) {
-	invalidPrefix := prefix != "pub" && prefix != "int"
+	invalidOrigin := origin != "pub" && origin != "int"
 	invalidDigest := len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != ""
 	invalidOwner := organization == "" || worker == "" || strings.ContainsAny(organization+worker, "/\\")
-	if invalidPrefix || invalidDigest || invalidOwner {
+	if invalidOrigin || invalidDigest || invalidOwner {
 		return domain.StorageReadGrant{}, domain.NotFound()
 	}
 	access := "private"
-	if prefix == "pub" {
+	if origin == "pub" {
 		access = "public"
 	}
 	if !appconfig.RuntimePoolHasAccess(pool, access) {
 		return domain.StorageReadGrant{}, domain.Forbidden()
 	}
-	// Builds create both asset copies. A public grant requires an active public
-	// route for this digest, even if the same pool also serves private routes.
-	if prefix == "pub" {
+	// A public grant requires an active public route for this digest, even
+	// if the same pool also serves private routes.
+	if origin == "pub" {
 		hosts, err := s.Store.PublishedAssetHosts(ctx, organization, worker, digest, pool.ID)
 		if err != nil {
 			return domain.StorageReadGrant{}, err
@@ -157,6 +153,6 @@ func (s *Service) StaticAssetCredentials(
 			return domain.StorageReadGrant{}, domain.NotFound()
 		}
 	}
-	key := workerapp.WorkerAssetObjectKey(prefix, organization, worker, digest, "")
+	key := workerapp.WorkerAssetPrefixKey(organization, worker, digest)
 	return s.Controller.ReadGrant(ctx, organization, worker+"/"+digest, key)
 }

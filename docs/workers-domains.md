@@ -43,7 +43,7 @@ Gateway。DNS 与 TLS 由部署侧提供，单层证书 `*.<domain-suffix>` 只�
 | HTTPRoute | 目标 |
 | --- | --- |
 | 每个后缀的共享业务路由 | 该后缀运行池的 serving Runtime Service；纯 Worker 自定义域名也走这里 |
-| 每个 `worker_default` 后缀的静态资产路由 | 对象存储静态 Service 的 `pub/` 或 `int/` 前缀 |
+| 每个 `worker_default` 后缀的静态资产路由 | 该后缀运行池的 serving Runtime Service，获准后从 `int/` 读取 |
 | 含静态站点或 HTTP 服务路由的主机名 | 精确 Host；按路径选择登记的 Service 或该后缀的 serving Runtime Service |
 
 Worker 发布、灰度和回滚更新 Runtime 的版本配置。流量入口不携带版本。每个后缀只指向一个

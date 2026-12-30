@@ -148,8 +148,10 @@ func WorkerAssetsUploadKey(b domain.WorkerBuild) string {
 	return "uploads/" + b.Organization + "/" + b.ID + "/assets.tar"
 }
 
-func WorkerAssetObjectKey(prefix, organization, worker, archiveDigest, name string) string {
-	return prefix + "/" + organization + "/" + worker + "/" + archiveDigest + "/" + name
+// WorkerAssetPrefixKey is the private storage directory for all static origins.
+// The origin's visibility is checked separately when issuing a read grant.
+func WorkerAssetPrefixKey(organization, worker, archiveDigest string) string {
+	return "int/" + organization + "/" + worker + "/" + archiveDigest + "/"
 }
 
 func WorkerAssetCacheControl(name string) string {
@@ -169,7 +171,7 @@ func (w *Controller) ArchiveLimits() workerartifact.ArchiveLimits {
 }
 
 // AssetSourceRef points to an already-staged object in ArtifactStorage that can
-// be streamed directly into pub/ and int/ without buffering the whole site in RAM.
+// be streamed directly into the asset directory without buffering the whole site in RAM.
 type AssetSourceRef struct {
 	ObjectKey   string
 	Size        int64
@@ -177,50 +179,39 @@ type AssetSourceRef struct {
 	ContentType string
 }
 
-func WorkerAssetPrefixKey(prefix, organization, worker, archiveDigest string) string {
-	return prefix + "/" + organization + "/" + worker + "/" + archiveDigest + "/"
+// Register the directory before the first write so GC can collect partial uploads.
+func (w *Controller) registerAssetPrefix(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact) (string, error) {
+	prefix := WorkerAssetPrefixKey(b.Organization, b.Worker, a.ArchiveDigest)
+	return prefix, w.Service.Store.RegisterAssetObjects(ctx, a.ID, []string{prefix})
 }
 
-// pub/ is the public static origin, int/ the internal one. Both copies come from
-// the same immutable archive; the private v1/ artifact key is never anonymous.
-// Only the two prefix markers are registered in worker_asset_objects (O(1) DB rows).
 func (w *Controller) PutAssetObjects(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, code workerartifact.WorkerCode) error {
 	if len(code.AssetBytes) == 0 {
 		return nil
 	}
-	prefixes := []string{
-		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
-		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
-	}
-	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+	prefix, err := w.registerAssetPrefix(ctx, b, a)
+	if err != nil {
 		return err
 	}
-	keys := make([]string, 0, len(code.AssetBytes)*2)
+	tasks := make(chan string, len(code.AssetBytes))
 	for name := range code.AssetBytes {
-		for _, prefix := range []string{"pub", "int"} {
-			keys = append(keys, WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name))
-		}
-	}
-	tasks := make(chan string, len(keys))
-	for _, key := range keys {
-		tasks <- key
+		tasks <- name
 	}
 	close(tasks)
 	var wg sync.WaitGroup
-	errs := make(chan error, len(keys))
+	errs := make(chan error, len(code.AssetBytes))
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for key := range tasks {
-				_, tail, _ := strings.Cut(key, "/"+a.ArchiveDigest+"/")
-				meta := code.AssetFiles[tail]
+			for name := range tasks {
+				meta := code.AssetFiles[name]
 				options := objectstore.PutObjectOptions{
 					ContentType:  meta.ContentType,
-					CacheControl: WorkerAssetCacheControl(tail),
+					CacheControl: WorkerAssetCacheControl(name),
 					UserMetadata: map[string]string{"krun-sha256": meta.Digest},
 				}
-				if err := w.PutBytes(ctx, key, code.AssetBytes[tail], options); err != nil {
+				if err := w.PutBytes(ctx, prefix+name, code.AssetBytes[name], options); err != nil {
 					errs <- err
 				}
 			}
@@ -236,7 +227,7 @@ func (w *Controller) PutAssetObjects(ctx context.Context, b domain.WorkerBuild, 
 }
 
 // PutAssetObjectsFromSources streams each staged asset directly from object
-// storage into pub/ and int/ without holding all asset bytes in memory.
+// storage into the asset directory without holding all asset bytes in memory.
 func (w *Controller) PutAssetObjectsFromSources(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, sources map[string]AssetSourceRef) error {
 	if len(sources) == 0 {
 		return nil
@@ -244,43 +235,37 @@ func (w *Controller) PutAssetObjectsFromSources(ctx context.Context, b domain.Wo
 	if w.PutObject == nil || w.S3 == nil {
 		return errors.New("object storage unavailable")
 	}
-	prefixes := []string{
-		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
-		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
-	}
-	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+	prefix, err := w.registerAssetPrefix(ctx, b, a)
+	if err != nil {
 		return err
 	}
-	type job struct {
-		name   string
-		dstKey string
-		src    AssetSourceRef
-	}
-	jobs := make(chan job, len(sources)*2)
-	for name, src := range sources {
-		for _, prefix := range []string{"pub", "int"} {
-			jobs <- job{name: name, dstKey: WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name), src: src}
-		}
+	jobs := make(chan string, len(sources))
+	for name := range sources {
+		jobs <- name
 	}
 	close(jobs)
 	var wg sync.WaitGroup
-	errs := make(chan error, len(sources)*2)
+	errs := make(chan error, len(sources))
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for item := range jobs {
-				obj, err := w.S3.GetObject(ctx, w.Config.ArtifactStorage.Bucket, item.src.ObjectKey, objectstore.GetObjectOptions{})
+			for name := range jobs {
+				src := sources[name]
+				obj, err := w.S3.GetObject(ctx, w.Config.ArtifactStorage.Bucket, src.ObjectKey, objectstore.GetObjectOptions{})
 				if err != nil {
 					errs <- err
 					continue
 				}
 				options := objectstore.PutObjectOptions{
-					ContentType:  item.src.ContentType,
-					CacheControl: WorkerAssetCacheControl(item.name),
-					UserMetadata: map[string]string{"krun-sha256": item.src.Digest},
+					ContentType:  src.ContentType,
+					CacheControl: WorkerAssetCacheControl(name),
+					UserMetadata: map[string]string{"krun-sha256": src.Digest},
 				}
-				_, putErr := w.PutObject(ctx, w.Config.ArtifactStorage.Bucket, item.dstKey, io.LimitReader(obj, item.src.Size), item.src.Size, options)
+				_, putErr := w.PutObject(
+					ctx, w.Config.ArtifactStorage.Bucket, prefix+name,
+					io.LimitReader(obj, src.Size), src.Size, options,
+				)
 				_ = obj.Close()
 				if putErr != nil {
 					errs <- putErr
@@ -298,7 +283,7 @@ func (w *Controller) PutAssetObjectsFromSources(ctx context.Context, b domain.Wo
 }
 
 // PutAssetObjectsFromTar streams an uncompressed USTAR assets.tar uploaded by
-// the builder one file at a time into pub/ and int/, keeping control-plane RAM
+// the builder one file at a time into the asset directory, keeping control-plane RAM
 // bounded to a single file instead of the entire site.
 func (w *Controller) PutAssetObjectsFromTar(ctx context.Context, b domain.WorkerBuild, a domain.WorkerArtifact, code workerartifact.WorkerCode, tarKey string) error {
 	if len(code.AssetFiles) == 0 {
@@ -307,11 +292,8 @@ func (w *Controller) PutAssetObjectsFromTar(ctx context.Context, b domain.Worker
 	if w.PutObject == nil || w.S3 == nil {
 		return errors.New("object storage unavailable")
 	}
-	prefixes := []string{
-		WorkerAssetPrefixKey("pub", b.Organization, b.Worker, a.ArchiveDigest),
-		WorkerAssetPrefixKey("int", b.Organization, b.Worker, a.ArchiveDigest),
-	}
-	if err := w.Service.Store.RegisterAssetObjects(ctx, a.ID, prefixes); err != nil {
+	prefix, err := w.registerAssetPrefix(ctx, b, a)
+	if err != nil {
 		return err
 	}
 	obj, err := w.S3.GetObject(ctx, w.Config.ArtifactStorage.Bucket, tarKey, objectstore.GetObjectOptions{})
@@ -351,11 +333,8 @@ func (w *Controller) PutAssetObjectsFromTar(ctx context.Context, b domain.Worker
 			CacheControl: WorkerAssetCacheControl(name),
 			UserMetadata: map[string]string{"krun-sha256": meta.Digest},
 		}
-		for _, prefix := range []string{"pub", "int"} {
-			key := WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name)
-			if err := w.PutBytes(ctx, key, data, options); err != nil {
-				return err
-			}
+		if err := w.PutBytes(ctx, prefix+name, data, options); err != nil {
+			return err
 		}
 	}
 	if len(seen) != len(code.AssetFiles) {

@@ -126,6 +126,13 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 	if len(recorder.scopes) != before {
 		t.Fatal("invalid resource reached issuer")
 	}
+	c.RuntimePools[0].Access = []string{"public"}
+	out := invoke(http.MethodPost, "/versions/"+version.ID+"/assets/credentials", pool.RuntimeToken, pool.ID)
+	want := "installation/dev/int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/"
+	if out.Code != http.StatusOK || len(recorder.scopes) != before+1 || recorder.scopes[before].Prefix != want {
+		t.Fatalf("public pool did not receive the version's int/ directory: status %d, scopes %v", out.Code, recorder.scopes)
+	}
+	c.RuntimePools[0].Access = pool.Access
 	for _, path := range []string{
 		"/versions/" + version.ID + "/assets/index.html",
 		"/static-assets/int/" + workerTestWS + "/svc-a/" + version.ArchiveDigest + "/index.html",
@@ -135,7 +142,7 @@ func TestRuntimeReadCredentialsScopeAndTransport(t *testing.T) {
 		}
 	}
 	recorder.fail = true
-	out := invoke(http.MethodPost, "/versions/"+version.ID+"/assets/credentials", pool.RuntimeToken, pool.ID)
+	out = invoke(http.MethodPost, "/versions/"+version.ID+"/assets/credentials", pool.RuntimeToken, pool.ID)
 	if out.Code != http.StatusServiceUnavailable || strings.Contains(out.Body.String(), "session-secret") {
 		t.Fatal("credential failure did not fail closed")
 	}
@@ -199,5 +206,9 @@ func TestPostgresPublicStaticGrantRequiresPublicRoute(t *testing.T) {
 	}
 	if status := requestGrant(); status != http.StatusOK || len(recorder.scopes) != 1 {
 		t.Fatalf("public artifact did not receive a scoped read grant: %d", status)
+	}
+	want := cfg.S3Key("int/" + workerTestWS + "/svc-a/" + digest + "/")
+	if got := recorder.scopes[0].Prefix; got != want {
+		t.Fatalf("public static grant prefix = %q, want %q", got, want)
 	}
 }

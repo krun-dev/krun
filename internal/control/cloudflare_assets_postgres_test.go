@@ -291,33 +291,85 @@ func TestPostgresBuilderExternalizedAssetsTarAndPrefixGC(t *testing.T) {
 	if err := controller.PutAssetObjectsFromTar(ctx, b, a, code, tarKey); err != nil {
 		t.Fatalf("PutAssetObjectsFromTar failed: %v", err)
 	}
-	pool := postgresTestPool(store)
-	var rows int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_asset_objects WHERE artifact_id=$1`, a.ID).Scan(&rows); err != nil || rows != 2 {
-		t.Fatalf("expected 2 prefix rows in worker_asset_objects, got %d (%v)", rows, err)
+	checkSingleAssetDirectory(t, controller, a, map[string][]byte{"index.html": html, "app.css": css})
+}
+
+func TestPostgresSingleAssetDirectoryForMemoryAndStagedUploads(t *testing.T) {
+	store := postgresTestStore(t)
+	ctx := t.Context()
+	cfg, s3 := newTestAssetS3(t)
+	controller := &workerapp.Controller{
+		Service:   &workerapp.Service{Store: store},
+		Config:    cfg,
+		S3:        s3,
+		PutObject: s3.PutObject,
 	}
-	for _, prefix := range []string{"pub", "int"} {
-		for _, name := range []string{"index.html", "app.css"} {
-			key := workerapp.WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name)
-			if _, err := s3.StatObject(ctx, "test", key, objectstore.StatObjectOptions{}); err != nil {
-				t.Fatalf("expected published asset %s: %v", key, err)
-			}
+	const name = "nested/index.html"
+	data := []byte("<p>single copy</p>")
+	meta := workerartifact.WorkerAsset{Digest: workerartifact.BytesDigest(data), Size: len(data), ContentType: "text/html"}
+	files := map[string][]byte{name: data}
+	b := domain.WorkerBuild{Organization: "org-a", Worker: "svc-a"}
+	a := domain.WorkerArtifact{ID: "art-1", Organization: b.Organization, Bucket: "test", ArchiveDigest: strings.Repeat("b", 64)}
+
+	t.Run("memory", func(t *testing.T) {
+		code := workerartifact.WorkerCode{
+			AssetFiles: map[string]workerartifact.WorkerAsset{name: meta},
+			AssetBytes: files,
 		}
+		if err := controller.PutAssetObjects(ctx, b, a, code); err != nil {
+			t.Fatal(err)
+		}
+		checkSingleAssetDirectory(t, controller, a, files)
+	})
+	t.Run("staged", func(t *testing.T) {
+		const key = "uploads/staged/index.html"
+		if err := controller.PutBytes(ctx, key, data, objectstore.PutObjectOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		sources := map[string]workerapp.AssetSourceRef{
+			name: {ObjectKey: key, Size: int64(len(data)), Digest: meta.Digest, ContentType: meta.ContentType},
+		}
+		if err := controller.PutAssetObjectsFromSources(ctx, b, a, sources); err != nil {
+			t.Fatal(err)
+		}
+		checkSingleAssetDirectory(t, controller, a, files)
+	})
+}
+
+func checkSingleAssetDirectory(t *testing.T, controller *workerapp.Controller, a domain.WorkerArtifact, files map[string][]byte) {
+	t.Helper()
+	ctx := t.Context()
+	store := controller.Service.Store
+	prefix := "int/org-a/svc-a/" + a.ArchiveDigest + "/"
+	keys, err := store.ArtifactAssetObjects(ctx, a.ID, 2)
+	if err != nil || len(keys) != 1 || keys[0] != prefix {
+		t.Fatalf("expected only %s in inventory, got %v (%v)", prefix, keys, err)
+	}
+	for name, want := range files {
+		raw, err := controller.GetObject(ctx, prefix+name)
+		if err != nil || !bytes.Equal(raw, want) {
+			t.Fatalf("published asset %s = %q, want %q (%v)", name, raw, want, err)
+		}
+		legacy := "pub/org-a/svc-a/" + a.ArchiveDigest + "/" + name
+		assertAssetMissing(t, controller, a.Bucket, legacy)
 	}
 	complete, err := controller.CollectArtifactAssets(ctx, a)
 	if err != nil || !complete {
 		t.Fatalf("CollectArtifactAssets failed: complete=%v err=%v", complete, err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_asset_objects WHERE artifact_id=$1`, a.ID).Scan(&rows); err != nil || rows != 0 {
-		t.Fatalf("expected 0 rows after prefix GC, got %d (%v)", rows, err)
+	if keys, err := store.ArtifactAssetObjects(ctx, a.ID, 1); err != nil || len(keys) != 0 {
+		t.Fatalf("inventory after GC: %v (%v)", keys, err)
 	}
-	for _, prefix := range []string{"pub", "int"} {
-		for _, name := range []string{"index.html", "app.css"} {
-			key := workerapp.WorkerAssetObjectKey(prefix, b.Organization, b.Worker, a.ArchiveDigest, name)
-			if _, err := s3.StatObject(ctx, "test", key, objectstore.StatObjectOptions{}); err == nil {
-				t.Fatalf("expected GC to delete %s", key)
-			}
-		}
+	for name := range files {
+		assertAssetMissing(t, controller, a.Bucket, prefix+name)
+	}
+}
+
+func assertAssetMissing(t *testing.T, controller *workerapp.Controller, bucket, key string) {
+	t.Helper()
+	_, err := controller.S3.StatObject(t.Context(), bucket, key, objectstore.StatObjectOptions{})
+	if err == nil || objectstore.ToErrorResponse(err).Code != "NoSuchKey" {
+		t.Fatalf("expected NoSuchKey for %s, got %v", key, err)
 	}
 }
 
@@ -339,7 +391,7 @@ func TestPostgresCollectWorkerObjectsBlocksAbnormalPrefixesAndAllowsSharedArtifa
 	oldTime := time.Now().UTC().Add(-40 * 24 * time.Hour)
 	liveDigest := strings.Repeat("1", 64)
 	liveBundleKey := "v1/org-a/sha256/" + liveDigest + "/bundle.tar.gz"
-	liveAssetKey := workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-live", liveDigest, "index.html")
+	liveAssetKey := "pub/org-a/svc-live/" + liveDigest + "/index.html"
 	put := func(key string) {
 		t.Helper()
 		if _, err := s3.PutObject(ctx, "test", key, strings.NewReader("data"), 4, objectstore.PutObjectOptions{}); err != nil {
@@ -396,14 +448,18 @@ func TestPostgresCollectWorkerObjectsBlocksAbnormalPrefixesAndAllowsSharedArtifa
 	sharedManifestKey := "v1/org-a/sha256/" + sharedDigest + "/manifest.json"
 	put(sharedBundleKey)
 	put(sharedManifestKey)
-	sharedAssetKeys := []string{
-		workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-1", sharedDigest, "a.js"),
-		workerapp.WorkerAssetObjectKey("int", "org-a", "svc-1", sharedDigest, "a.js"),
-		workerapp.WorkerAssetObjectKey("pub", "org-a", "svc-2", sharedDigest, "a.js"),
-		workerapp.WorkerAssetObjectKey("int", "org-a", "svc-2", sharedDigest, "a.js"),
+	// Pre-upgrade builds registered both directories. GC still owns both.
+	sharedPrefixes := []string{
+		"pub/org-a/svc-1/" + sharedDigest + "/",
+		"int/org-a/svc-1/" + sharedDigest + "/",
+		"pub/org-a/svc-2/" + sharedDigest + "/",
+		"int/org-a/svc-2/" + sharedDigest + "/",
 	}
-	for _, k := range sharedAssetKeys {
-		put(k)
+	var sharedAssetKeys []string
+	for _, prefix := range sharedPrefixes {
+		key := prefix + "a.js"
+		sharedAssetKeys = append(sharedAssetKeys, key)
+		put(key)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO krun_worker_artifacts
 		(artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at)
@@ -411,12 +467,7 @@ func TestPostgresCollectWorkerObjectsBlocksAbnormalPrefixesAndAllowsSharedArtifa
 		sharedID, sharedDigest, sharedBundleKey, oldTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RegisterAssetObjects(ctx, sharedID, []string{
-		workerapp.WorkerAssetPrefixKey("pub", "org-a", "svc-1", sharedDigest),
-		workerapp.WorkerAssetPrefixKey("int", "org-a", "svc-1", sharedDigest),
-		workerapp.WorkerAssetPrefixKey("pub", "org-a", "svc-2", sharedDigest),
-		workerapp.WorkerAssetPrefixKey("int", "org-a", "svc-2", sharedDigest),
-	}); err != nil {
+	if err := store.RegisterAssetObjects(ctx, sharedID, sharedPrefixes); err != nil {
 		t.Fatal(err)
 	}
 

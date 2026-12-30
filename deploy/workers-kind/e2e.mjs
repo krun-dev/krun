@@ -408,7 +408,6 @@ await check('static domains authorize reads while the artifact bucket stays priv
   assert.equal(staticResponse.headers['access-control-allow-origin'], '*');
 
   const privateObjects = [
-    '/pub' + path,
     '/int' + path,
     '/v1/' + workspace + '/sha256/' + assetArtifact.archive_sha256 + '/bundle.tar.gz',
   ];
@@ -506,8 +505,11 @@ await check('background GC removes indexed artifact files and preserves live ass
  const upload=await api(target+'/source-uploads','POST',{},201);testerPut(upload.upload_url,input.toString('base64'));
  const b=await buildAt(target,{source_type:'upload',entrypoint:'index.ts',source_upload:upload.source_upload,assets:{directory:'public',run_worker_first:[],not_found_handling:'none',html_handling:'none'}});
  const artifact=await api(target+'/artifacts/'+b.artifact_id);
- const objectURL=storage+'/pub/'+workspace+'/'+doomed.id+'/'+artifact.archive_sha256+'/index.html';assert.equal(controlStorageGet(objectURL).status,200);
- assert.equal(Number(sql(`SELECT count(*) FROM worker_asset_objects WHERE artifact_id='${artifact.id}'`)),2);
+ const assetPath = '/' + workspace + '/' + doomed.id + '/' + artifact.archive_sha256 + '/index.html';
+ const objectURL = storage + '/int' + assetPath;
+ assert.equal(controlStorageGet(objectURL).status, 200);
+ assert.equal(controlStorageGet(storage + '/pub' + assetPath).status, 404);
+ assert.equal(Number(sql(`SELECT count(*) FROM worker_asset_objects WHERE artifact_id='${artifact.id}'`)), 1);
  sql(`WITH private AS(DELETE FROM krun_worker_build_private WHERE build_id='${b.id}') DELETE FROM krun_worker_builds WHERE build_id='${b.id}'`);
  sql(`UPDATE krun_worker_artifacts SET created_at=now()-interval '31 days' WHERE artifact_id='${artifact.id}'`);
  let removed=false;
@@ -516,7 +518,7 @@ await check('background GC removes indexed artifact files and preserves live ass
  }
  assert(removed,'artifact GC did not converge');assert.equal(Number(sql(`SELECT count(*) FROM worker_asset_objects WHERE artifact_id='${artifact.id}'`)),0);assert.equal(controlStorageGet(objectURL).status,404);
  const live=await invoke('static.workers.test','/'+workspace+'/'+service.id+'/'+assetArtifact.archive_sha256+'/index.html');assert.equal(live.status,200);
- return {removed_artifact:artifact.id,removed_files:2,live_assets:live.status};
+ return {removed_artifact:artifact.id,removed_files:1,live_assets:live.status};
 });
 let savedVersion,previewDeployment,pinnedHost;
 await check('Previews Base config and secrets seed a new unpublished Preview',async()=>{

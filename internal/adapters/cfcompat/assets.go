@@ -235,7 +235,7 @@ func (s *Server) cfUploadedAssets(r *http.Request, meta UploadMetadata, in worke
 			manifest.Files = append(manifest.Files, artifact.WorkerManifestFile{Path: name, Digest: f.Digest, Size: f.Size, ContentType: f.ContentType})
 			if len(code.AssetBytes) == 0 {
 				sources[name] = workerapp.AssetSourceRef{
-					ObjectKey:   workerapp.WorkerAssetObjectKey("int", ref.RuntimeNamespace(), ref.Worker, art.ArchiveDigest, name),
+					ObjectKey:   workerapp.WorkerAssetPrefixKey(ref.RuntimeNamespace(), ref.Worker, art.ArchiveDigest) + name,
 					Size:        int64(f.Size),
 					Digest:      f.Digest,
 					ContentType: f.ContentType,

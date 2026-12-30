@@ -45,7 +45,7 @@ builder、MinIO、Version、配置分发、kgateway 和 workerd 发布。验收�
 2. `/api/health` 与 `POST /api/echo` 进入业务 Worker；
 3. `/dashboard` 的浏览器导航回落到 `index.html`；
 4. ETag/304、带 hash 资产的 immutable cache、HTML 307 规范化；
-5. 静态域可匿名读取 `pub/`，但不能匿名读取含业务代码的 `v1/` 归档。
+5. 静态域经 Runtime 授权后可读取资产。对象存储拒绝匿名读取 `int/` 资产和 `v1/` 代码归档。
 6. Secret 新增和删除各自自动发布新 Version，复用同一个 Artifact，且公开 API 不泄漏值。
 
 完整独立环境运行方式见 [`deploy/workers-kind/README.md`](../../deploy/workers-kind/README.md)。

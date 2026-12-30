@@ -131,12 +131,11 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	s.workers = controller
 	objects := map[string][]byte{artifact.ObjectKey: archive, workerapp.WorkerArtifactManifestKey(artifact): code.ManifestRaw}
 	metadata := map[string]objectstore.PutObjectOptions{}
-	for _, prefix := range []string{"int", "pub"} {
-		for _, name := range []string{"index.html", "about.html"} {
-			key := workerapp.WorkerAssetObjectKey(prefix, version.Organization, version.Worker, code.ArchiveDigest, name)
-			objects[key] = html
-			metadata[key] = objectstore.PutObjectOptions{ContentType: "text/html; charset=utf-8", UserMetadata: map[string]string{"krun-sha256": workerartifact.BytesDigest(html)}}
-		}
+	assetPrefix := workerapp.WorkerAssetPrefixKey(version.Organization, version.Worker, code.ArchiveDigest)
+	for _, name := range []string{"index.html", "about.html"} {
+		key := assetPrefix + name
+		objects[key] = html
+		metadata[key] = objectstore.PutObjectOptions{ContentType: "text/html; charset=utf-8", UserMetadata: map[string]string{"krun-sha256": workerartifact.BytesDigest(html)}}
 	}
 	epoch, _, err := store.RuntimeGenerations(ctx, nil)
 	if err != nil {
@@ -245,7 +244,7 @@ func TestConfiguredRuntimeReads(t *testing.T) {
 	if err != nil || grant.Credentials.SessionToken == "" {
 		t.Fatal("artifact did not use temporary credentials")
 	}
-	adjacentAsset := workerapp.WorkerAssetObjectKey("int", version.Organization, version.Worker, version.ArchiveDigest, "index.html")
+	adjacentAsset := assetPrefix + "index.html"
 	verifyLiveReadRestrictions(t, ctx, &w, grant, adjacentAsset)
 	payload := map[string]any{"version": version, "artifact": map[string]any{"object_key": "bundle.tar.gz", "size": artifact.Size, "archive_sha256": artifact.ArchiveDigest, "storage": runtimeclient.ReadGrantPayload(grant)}}
 	validateLiveReadCandidate(t, ctx, management, w.RuntimePools[0].ManagementToken, payload)
