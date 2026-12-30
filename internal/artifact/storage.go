@@ -86,8 +86,9 @@ func (l ArchiveLimits) archiveMaxBytes() int64 {
 const WorkerProfile = "workerd-bundle-v2"
 
 type BindingRequirement struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	Entrypoint string `json:"entrypoint,omitempty"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
 }
 
 type WorkerManifest struct {
@@ -366,7 +367,8 @@ func ParseWorkerArchiveWithLimits(raw []byte, limits ArchiveLimits) (WorkerCode,
 		return out, "", errors.New("too many binding requirements")
 	}
 	for _, req := range m.Requirements {
-		if !WorkerCompatibilityFlag.MatchString(req.Kind) || !bindingRequirementName.MatchString(req.Name) {
+		if !WorkerCompatibilityFlag.MatchString(req.Kind) || !bindingRequirementName.MatchString(req.Name) ||
+			(req.Entrypoint != "" && (req.Kind != "services" || !domain.ValidServiceEntrypoint(req.Entrypoint))) {
 			return out, "", errors.New("invalid binding requirement")
 		}
 	}

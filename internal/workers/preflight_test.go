@@ -35,3 +35,24 @@ func TestWranglerPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestServiceEntrypointPreflight(t *testing.T) {
+	for _, tc := range []struct {
+		want, actual string
+		ready        bool
+	}{
+		{"", "Billing", true}, {"default", "", true}, {"Billing", "Billing", true},
+		{"Billing", "", false}, {"Billing", "Orders", false}, {"default", "Billing", false},
+	} {
+		req := []artifact.BindingRequirement{{Kind: "services", Name: "PAY", Entrypoint: tc.want}}
+		bindings := map[string]domain.WorkerServiceBinding{"PAY": {Entrypoint: tc.actual}}
+		got := Preflight(req, domain.WorkerEnvironment{ServiceBindings: bindings})
+		if got.Ready != tc.ready || (!tc.ready && got.Checks[0].Status != "mismatch") {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+		err := checkVersionBindings(artifact.WorkerCode{Requirements: req}, domain.WorkerVersion{ServiceBindings: bindings})
+		if (err == nil) != tc.ready || err != nil && !strings.Contains(err.Error(), "services.PAY (mismatch)") {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

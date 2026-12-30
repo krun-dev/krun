@@ -82,7 +82,7 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 krun workers preflight --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID --env production
 ~~~
 
-构建器从最终配置提取名称与类型，不复制变量值或资源 ID。预检比对 `vars`（可用同名 Secret）、R2、Hyperdrive、服务和版本元数据。`missing` 或已识别的 `unsupported`（如 KV、D1、Queues、Durable Objects 和定时触发器）会阻止发布，CLI 返回非零。发布控制器还会核对冻结版本。`env` 分段提示 `manual`，请自行核对映射。旧构建可能没有清单，请重新构建。通过检查只说明声明的名称与类型匹配，仍需验证目标资源、权限与实际请求。
+构建器从最终配置提取名称、类型和服务入口名，不复制变量值或资源 ID。预检比对 `vars`（可用同名 Secret）、R2、Hyperdrive、服务和版本元数据。服务入口不一致（`mismatch`）、`missing` 或已识别的 `unsupported`（如 KV、D1、Queues、Durable Objects 和定时触发器）会阻止发布，CLI 返回非零。发布控制器还会核对冻结版本。`env` 分段提示 `manual`，请自行核对映射。旧构建可能没有清单，请重新构建。通过检查只说明声明的名称、类型和入口匹配，仍需验证目标资源、权限与实际请求。
 
 ### 脚本设置
 

@@ -98,13 +98,18 @@ test("validateArtifactManifest rejects out-of-range dates, duplicate flags, and 
   );
 });
 
-test("manifest accepts only binding names and kinds and unambiguous navigation flags", () => {
+test("manifest accepts binding names, kinds, service entrypoints and unambiguous navigation flags", () => {
   const row = { kind: "vars", name: "MODE" };
-  const good = validManifest({ binding_requirements: [row] });
+  const good = validManifest({
+    binding_requirements: [row, { kind: "services", name: "PAY", entrypoint: "Billing" }],
+  });
   validateArtifactManifest(good, good, helpers);
   for (const extra of [
     { binding_requirements: [{ ...row, value: "not allowed" }] },
     { binding_requirements: [null] },
+    { binding_requirements: [{ ...row, entrypoint: "Billing" }] },
+    { binding_requirements: [{ kind: "services", name: "PAY", entrypoint: "KrunValidation" }] },
+    { compatibility_date: "2026-02-30" },
     {
       compatibility_flags: [
         "assets_navigation_has_no_effect",

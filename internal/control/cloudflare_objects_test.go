@@ -17,6 +17,16 @@ import (
 	"github.com/krun-dev/krun/internal/adapters/storagecredentials"
 )
 
+type objectDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	readDeadline time.Time
+}
+
+func (r *objectDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	r.readDeadline = deadline
+	return nil
+}
+
 func TestCloudflareObjectCommands(t *testing.T) {
 	s, _, _ := cfTestServer(t)
 	enableTestObjectStorage(t, s)
@@ -62,11 +72,18 @@ func TestCloudflareObjectCommands(t *testing.T) {
 		t.Fatal(out.Body.String())
 	}
 	path := base + "/images/objects/nested/file.txt"
-	if out := request(s, "PUT", path, "krun_cli_viewer", "denied"); out.Code != 403 {
-		t.Fatal(out.Code)
+	put := func(actor string) *objectDeadlineRecorder {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader("hello"))
+		req.Header.Set("Authorization", "Bearer "+actor)
+		out := &objectDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		s.ServeHTTP(out, req)
+		return out
 	}
-	if out := request(s, "PUT", path, token, "hello"); out.Code != 200 {
-		t.Fatal(out.Code, out.Body.String())
+	if out := put("krun_cli_viewer"); out.Code != 403 || !out.readDeadline.IsZero() {
+		t.Fatal(out.Code, out.readDeadline)
+	}
+	if out := put(token); out.Code != 200 || time.Until(out.readDeadline) < time.Minute || time.Until(out.readDeadline) > 150*time.Second {
+		t.Fatal(out.Code, out.readDeadline, out.Body.String())
 	}
 	if out := request(s, "GET", path, token, ""); out.Code != 302 || !strings.HasPrefix(out.Header().Get("Location"), backend.URL+"/") {
 		t.Fatal(out.Code)

@@ -204,3 +204,19 @@ func TestConfigurationRestoreReusesLatestCodeAndCodeOnlyPublicationsKeepIdentity
 		t.Fatal("external binding change retained a stale configuration identity")
 	}
 }
+
+func TestConfigurationDeploymentChecksRetainedServiceNames(t *testing.T) {
+	server, store, _ := cfTestServer(t)
+	original := seedPublishedWorker(t, store)
+	path := "/api/v1/orgs/org-a/workspaces/" + workerTestWS + "/workers/svc-a/environments/production/configurations"
+	var saved domain.WorkerConfiguration
+	configurationRequest(t, server, "POST", path, `{"name":"before","variables":{"ORDERS":"old"},"expected_configuration_revision":1,"idempotency_key":"save-before-service"}`, 201, &saved)
+	var target Resource
+	mustWorkspaceRequest(t, server, "POST", "/api/v1/orgs/org-a/workspaces/"+workerTestWS+"/workers", "krun_cli_admin", `{"name":"orders-target"}`, 201, &target)
+	mustWorkspaceRequest(t, server, "PATCH", strings.TrimSuffix(path, "/configurations"), "krun_cli_admin", `{"expected_revision":1,"service_bindings":{"ORDERS":{"service":"orders-target"}}}`, 200, nil)
+	body := `{"code_version_id":"` + original.ID + `","expected_revision":3,"expected_configuration_revision":2,"idempotency_key":"deploy-before-service"}`
+	res := request(server, "POST", path+"/"+saved.ID+"/deployments", "krun_cli_admin", body)
+	if res.Code < 400 || !strings.Contains(res.Body.String(), "WORKER_BINDING_CONFLICT") {
+		t.Fatalf("conflicting service name: %d %s", res.Code, res.Body)
+	}
+}

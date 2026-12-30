@@ -2,6 +2,8 @@ package domain
 
 import (
 	"maps"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -245,6 +247,12 @@ type WorkerStep struct {
 
 // WorkerFullWeight is 100 percent in thousandths of a percentage point.
 const WorkerFullWeight = 100000
+
+var serviceEntryName = regexp.MustCompile("^[A-Za-z_$][A-Za-z0-9_$]{0,127}$")
+
+func ValidServiceEntrypoint(name string) bool {
+	return name == "" || (serviceEntryName.MatchString(name) && !strings.HasPrefix(name, "Krun") && name != "__proto__" && name != "constructor" && name != "prototype")
+}
 
 type WorkerServiceBinding struct {
 	Entrypoint  string       `json:"entrypoint,omitempty"`

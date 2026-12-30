@@ -356,12 +356,21 @@ async function collectAssets(projectRoot,assets){
 // Persist names only. Never copy variable values or resource credentials to the manifest.
 export function bindingRequirements(config) {
   const requirements = [];
-  function add(kind, name) {
+  function add(kind, name, entrypoint) {
     if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
       throw new Error("Invalid Wrangler binding name in " + kind);
     }
     if (requirements.length >= 512) throw new Error("Too many Wrangler binding requirements");
-    requirements.push({ kind, name });
+    if (kind === "services") {
+      if (entrypoint === undefined) entrypoint = "default";
+      if (typeof entrypoint !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(entrypoint) ||
+          entrypoint.startsWith("Krun") || ["__proto__", "constructor", "prototype"].includes(entrypoint)) {
+        throw new Error("Invalid Wrangler service entrypoint");
+      }
+      requirements.push({ kind, name, entrypoint });
+    } else {
+      requirements.push({ kind, name });
+    }
   }
   for (const name of Object.keys(config.vars ?? {})) {
     add("vars", name);
@@ -369,7 +378,7 @@ export function bindingRequirements(config) {
   for (const kind of ["r2_buckets", "hyperdrive", "services", "kv_namespaces", "d1_databases",
     "ratelimits", "workflows", "analytics_engine_datasets", "secrets_store_secrets", "send_email"]) {
     for (const binding of config[kind] ?? []) {
-      add(kind, binding.binding ?? binding.name);
+      add(kind, binding.binding ?? binding.name, binding.entrypoint);
     }
   }
   for (const kind of ["ai", "images", "browser", "media", "email", "version_metadata"]) {

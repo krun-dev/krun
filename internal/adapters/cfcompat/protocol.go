@@ -23,9 +23,14 @@ var cfScriptName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // The adapter preserves the ordinary authentication, CSRF and request-scope
 // machinery. Only the protocol envelope and numeric errors differ.
 type cfBuffer struct {
+	writer http.ResponseWriter
 	header http.Header
 	body   bytes.Buffer
 	status int
+}
+
+func (b *cfBuffer) SetReadDeadline(deadline time.Time) error {
+	return http.NewResponseController(b.writer).SetReadDeadline(deadline)
 }
 
 func (b *cfBuffer) Header() http.Header    { return b.header }
@@ -77,7 +82,7 @@ func (s *Server) cfTransport(fn http.HandlerFunc) http.HandlerFunc {
 		if r.Method != http.MethodGet {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(180 * time.Second))
 		}
-		b := &cfBuffer{header: make(http.Header)}
+		b := &cfBuffer{writer: w, header: make(http.Header)}
 		fn(b, r)
 		if b.status == 0 {
 			b.status = 200

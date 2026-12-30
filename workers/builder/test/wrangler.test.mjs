@@ -35,7 +35,10 @@ async function runBuilder(here,inputPath,work,phase){
 assert.deepEqual(bindingRequirements({
   vars:{MODE:"never-in-manifest"},services:[{binding:"ORDERS",service:"target"}],
   r2_buckets:[{binding:"FILES"}],d1_databases:[{binding:"DB"}],env:{stage:{}},
-}),[{kind:"vars",name:"MODE"},{kind:"r2_buckets",name:"FILES"},{kind:"services",name:"ORDERS"},{kind:"d1_databases",name:"DB"},{kind:"env",name:"environments"}]);
+}),[{kind:"vars",name:"MODE"},{kind:"r2_buckets",name:"FILES"},{kind:"services",name:"ORDERS",entrypoint:"default"},{kind:"d1_databases",name:"DB"},{kind:"env",name:"environments"}]);
+assert.deepEqual(bindingRequirements({services:[{binding:"PAY",service:"orders",entrypoint:"Billing"}]}),
+  [{kind:"services",name:"PAY",entrypoint:"Billing"}]);
+assert.throws(()=>bindingRequirements({services:[{binding:"PAY",entrypoint:"KrunValidation"}]}),/Invalid Wrangler/);
 assert.throws(()=>bindingRequirements({vars:{"bad name":1}}),/Invalid Wrangler/);
 assert.equal(WRANGLER_VERSION,'4.173.1');
 assert.equal(classifyWranglerModule('f572d396fae9206628714fb2ce00f72e94f2258f-message.html',[{type:'Text',globs:['message.html']}]),'text');

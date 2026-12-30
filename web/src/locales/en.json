@@ -1493,6 +1493,7 @@
   "入口留空时调用默认 fetch。保存会替换此环境的服务绑定，发布后生效。": "Leave the entrypoint blank to use the default fetch handler. Saving replaces all service bindings for this environment. Deploy to apply.",
   "添加服务绑定": "Add service binding",
   "保存服务绑定": "Save service bindings",
+  "服务入口不匹配": "Service entrypoint mismatch",
   "已匹配": "Matched",
   "请核对环境映射": "Check environment mapping",
   "缺少绑定": "Missing binding",

@@ -186,6 +186,11 @@ CI 作业日志和 `cf-compat` 产物包含汇总，产物中的 `report.json` �
 
 ## Workers bindings 兼容测试
 
+`bash scripts/ci/check.sh workers` 验证具名服务入口的构建清单、运行时分发、保留名拦截与缺失导出。`go test ./internal/workers -run Preflight` 覆盖默认入口、具名入口和旧清单。浏览器回归见 `tests/ui/worker-versions.spec.mjs`。
+
+`bash scripts/ci/docker-smoke.sh runtime` 会比对镜像实际引擎与清单解析器的日期上限。x64 和自定义引擎还必须返回正值的逐版本 CPU 与 V8 内存指标。标准 arm64 引擎没有这两项扩展，仍执行真实 supervisor、WebSocket、存储和 Access 测试。
+
+
 Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发布到 krun。下表按 binding 列出用例覆盖的行为和复现入口。
 
 | Binding 或 API | 测试覆盖 | 测试与环境 |

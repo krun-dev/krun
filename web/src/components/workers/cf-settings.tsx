@@ -239,7 +239,8 @@ type Report = {
   checks: {
     kind: string;
     name: string;
-    status: "matched" | "manual" | "missing" | "unsupported";
+    entrypoint?: string;
+    status: "matched" | "mismatch" | "manual" | "missing" | "unsupported";
   }[];
 };
 export function BuildPreflight({
@@ -285,6 +286,7 @@ export function BuildPreflight({
     matched: t("已匹配"),
     manual: t("请核对环境映射"),
     missing: t("缺少绑定"),
+    mismatch: t("服务入口不匹配"),
     unsupported: t("暂不支持"),
   };
   return (
@@ -320,10 +322,11 @@ export function BuildPreflight({
               >
                 <code className="break-all">
                   {check.kind}.{check.name}
+                  {check.entrypoint && ` → ${check.entrypoint}`}
                 </code>
                 <span
                   className={
-                    check.status === "missing" || check.status === "unsupported"
+                    check.status !== "matched" && check.status !== "manual"
                       ? "shrink-0 text-destructive"
                       : "shrink-0 text-muted-foreground"
                   }

@@ -70,7 +70,7 @@ func (s *Server) cfObject(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		err = objects.Delete(ctx, bucket, key)
 	case http.MethodPut:
-		err = s.putObject(ctx, r, bucket, key)
+		err = s.putObject(ctx, w, r, bucket, key)
 	}
 	if err != nil {
 		s.WriteError(w, r, err)
@@ -79,7 +79,7 @@ func (s *Server) cfObject(w http.ResponseWriter, r *http.Request) {
 	s.JSON(w, 200, Result(map[string]any{}))
 }
 
-func (s *Server) putObject(ctx context.Context, r *http.Request, bucket domain.WorkerBucket, key string) error {
+func (s *Server) putObject(ctx context.Context, w http.ResponseWriter, r *http.Request, bucket domain.WorkerBucket, key string) error {
 	if r.ContentLength < 0 {
 		return domain.Problem(411, "INVALID_REQUEST", "Content-Length required")
 	}
@@ -112,6 +112,12 @@ func (s *Server) putObject(ctx context.Context, r *http.Request, bucket domain.W
 	grant, err := s.Objects().Access(ctx, bucket, domain.BucketObjectAccessInput{Key: key, Operation: "upload", Size: r.ContentLength, HTTPMetadata: metadata})
 	if err != nil {
 		return err
+	}
+	// The public listener's 20s read timeout is too short for large uploads.
+	// Extend it only after authorization, capacity and grant checks. The
+	// transport context alone cannot interrupt a stalled incoming body read.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	}
 	// Forward only the storage grant's headers. The original Authorization and
 	// cookies must never reach the storage provider. Never follow a redirect.

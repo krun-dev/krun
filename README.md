@@ -35,7 +35,7 @@ krun 基于 workerd 运行模块格式的 JavaScript 和 TypeScript Worker。下
 
 KV、D1、Durable Objects 和 Queues 目前未实现。全局 Cache API 提供 `caches.default`、`caches.open()` 和 `put`、`match`、`delete`，支持 `cf.cacheKey`、条件读取和多段 Range。缓存只在单个运行时进程内生效。 [Cache API](docs/workers-r2.md#cache-api)
 
-控制台从仓库构建时，在 krun 的目标环境里配置变量、Secret、版本元数据、R2 和 Hyperdrive。服务绑定可在环境草稿或 CLI 配置。发布构建时会检查声明的绑定，脚本标签和日志采样可独立修改。Wrangler 未提交服务绑定时保留已有绑定，清空时通过环境 API 显式提交空对象。有效版本预览可在切换生产流量前使用版本绑定。静态资产随构建产物发布。Wrangler 直接部署支持在上传时提交配置中的绑定，Secret 通过 `wrangler secret put` 管理。 [Wrangler 配置兼容范围](user-docs/src/content/docs/guides/wrangler-configuration.md)
+控制台从仓库构建时，在 krun 的目标环境里配置变量、Secret、版本元数据、R2 和 Hyperdrive。服务绑定可在环境草稿或 CLI 配置。发布构建时会检查声明的绑定，并核对服务使用默认入口还是指定的具名入口。脚本标签和日志采样可独立修改。Wrangler 未提交服务绑定时保留已有绑定，清空时通过环境 API 显式提交空对象。有效版本预览可在切换生产流量前使用版本绑定。静态资产随构建产物发布。Wrangler 直接部署支持在上传时提交配置中的绑定，Secret 通过 `wrangler secret put` 管理。 [Wrangler 配置兼容范围](user-docs/src/content/docs/guides/wrangler-configuration.md)
 
 同一 Worker 内支持 `ctx.exports` RPC 和普通 WebSocket 回显。[运行时示例](user-docs/src/content/docs/guides/workers-runtime-compatibility.md) · [Wrangler R2 单对象命令](user-docs/src/content/docs/guides/component-object-storage.md)
 

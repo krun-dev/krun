@@ -18,6 +18,10 @@ type PreflightResult struct {
 	Checks []BindingCheck `json:"checks"`
 }
 
+func (check BindingCheck) blocksPublish() bool {
+	return check.Status != "matched" && check.Status != "manual"
+}
+
 func Preflight(requirements []artifact.BindingRequirement, env domain.WorkerEnvironment) PreflightResult {
 	result := PreflightResult{Ready: true, Checks: []BindingCheck{}}
 	for _, req := range requirements {
@@ -33,7 +37,19 @@ func Preflight(requirements []artifact.BindingRequirement, env domain.WorkerEnvi
 		case "r2_buckets":
 			_, ok = env.R2Bindings[name]
 		case "services":
-			_, ok = env.ServiceBindings[name]
+			binding, found := env.ServiceBindings[name]
+			ok = found
+			// Older manifests only declared a binding name. New builds explicitly
+			// identify the default export so a named target cannot pass by mistake.
+			if found && req.Entrypoint != "" {
+				actual := binding.Entrypoint
+				if actual == "" {
+					actual = "default"
+				}
+				if actual != req.Entrypoint {
+					status = "mismatch"
+				}
+			}
 		case "version_metadata":
 			ok = env.VersionMetadata == name
 		case "env":
@@ -47,10 +63,11 @@ func Preflight(requirements []artifact.BindingRequirement, env domain.WorkerEnvi
 				status = "matched"
 			}
 		}
-		if status == "missing" || status == "unsupported" {
+		check := BindingCheck{req, status}
+		if check.blocksPublish() {
 			result.Ready = false
 		}
-		result.Checks = append(result.Checks, BindingCheck{req, status})
+		result.Checks = append(result.Checks, check)
 	}
 	return result
 }
@@ -66,7 +83,7 @@ func checkVersionBindings(code artifact.WorkerCode, v domain.WorkerVersion) erro
 	}
 	var failures []string
 	for _, check := range report.Checks {
-		if check.Status == "missing" || check.Status == "unsupported" {
+		if check.blocksPublish() {
 			failures = append(failures, check.Kind+"."+check.Name+" ("+check.Status+")")
 			if len(failures) == 6 {
 				break

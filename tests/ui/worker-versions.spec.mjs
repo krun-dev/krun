@@ -1054,6 +1054,7 @@ for (const mode of ["light", "dark", "mobile"]) {
         { kind: "vars", name: "MODE", status: "matched" },
         { kind: "r2_buckets", name: "FILES", status: "matched" },
         { kind: "services", name: "ORDERS", status: "missing" },
+        { kind: "services", name: "PAY", entrypoint: "Billing", status: "mismatch" },
       ],
     };
     await page.goto(origin + location);
@@ -1061,6 +1062,8 @@ for (const mode of ["light", "dark", "mobile"]) {
     await page.getByRole("button", { name: "发布", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "发布构建版本" });
     await expect(dialog.getByText("缺少绑定")).toBeVisible();
+    await expect(dialog.getByText("services.PAY → Billing")).toBeVisible();
+    await expect(dialog.getByText("服务入口不匹配")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "确认发布" })).toBeDisabled();
     expect(state.deploys).toHaveLength(0);
   });

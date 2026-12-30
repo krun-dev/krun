@@ -682,15 +682,21 @@ const config :W.Config = (
   assert.equal((await requestWorker("/run", { host: activeHost })).status, 200);
   assert.equal((await requestWorker("/rpc")).body, "hi krun");
   console.log("PASS local RPC with props");
-  const named = await fetch("http://127.0.0.1:" + managementPort + "/service-invoke-named", {
-    headers: {
-      authorization: "Bearer management-token",
-      "x-krun-service-host": fixtureHost,
-      "x-krun-service-url": "https://orders.example/named",
-      "x-krun-service-entrypoint": "Named",
-    },
-  });
+  const callNamed = (entrypoint) =>
+    fetch("http://127.0.0.1:" + managementPort + "/service-invoke-named", {
+      headers: {
+        authorization: "Bearer management-token",
+        "x-krun-service-host": fixtureHost,
+        "x-krun-service-url": "https://orders.example/named",
+        "x-krun-service-entrypoint": entrypoint,
+      },
+    });
+  const named = await callNamed("Named");
+  assert.equal(named.status, 200, output);
   assert.equal(await named.text(), "named HTTP", output);
+  assert.equal((await callNamed("KrunValidation")).status, 400, output);
+  const missing = await callNamed("Missing");
+  assert.ok(missing.status >= 400, "missing entrypoint must not invoke the default handler");
   console.log("PASS named HTTP Service Binding");
   assert.equal((await requestWorker("/background", { host: untracedHost })).body, "scheduled");
   const navigation = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };

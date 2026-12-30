@@ -166,7 +166,7 @@ func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, e
 			}
 			(*in.R2Buckets)[name] = b.BucketName
 		case "service":
-			if b.Service == "" || !workerapp.ValidServiceEntrypoint(b.Entrypoint) {
+			if b.Service == "" || !domain.ValidServiceEntrypoint(b.Entrypoint) {
 				return domain.Invalid("UNSUPPORTED_BINDING", "Service binding requires a Worker and a valid HTTP entrypoint")
 			}
 			if in.ServiceBindings == nil {

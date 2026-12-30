@@ -20,6 +20,9 @@ export function validateArtifactManifest(manifest, descriptor, helpers) {
     !/^\d{4}-\d{2}-\d{2}$/.test(manifest.compatibility_date) ||
     manifest.compatibility_date < COMPATIBILITY_DATE_MIN ||
     manifest.compatibility_date > COMPATIBILITY_DATE_MAX ||
+    !Number.isFinite(Date.parse(manifest.compatibility_date)) ||
+    new Date(manifest.compatibility_date).toISOString().slice(0, 10) !==
+      manifest.compatibility_date ||
     (manifest.compatibility_flags !== undefined &&
       (!Array.isArray(manifest.compatibility_flags) ||
         manifest.compatibility_flags.length > 32 ||
@@ -34,7 +37,13 @@ export function validateArtifactManifest(manifest, descriptor, helpers) {
         manifest.binding_requirements.length > 512 ||
         manifest.binding_requirements.some(
           (item) =>
-            !exactKeys(item, ["kind", "name"]) ||
+            !exactKeys(item, ["kind", "name", "entrypoint"]) ||
+            (item.entrypoint !== undefined &&
+              (item.kind !== "services" ||
+                typeof item.entrypoint !== "string" ||
+                !/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(item.entrypoint) ||
+                item.entrypoint.startsWith("Krun") ||
+                ["__proto__", "constructor", "prototype"].includes(item.entrypoint))) ||
             typeof item.kind !== "string" ||
             !/^[a-z][a-z0-9_]{0,63}$/.test(item.kind) ||
             typeof item.name !== "string" ||

@@ -92,7 +92,7 @@ npx wrangler@4.173.1 logout
 
 使用现有 krun 登录页和独立授权确认页；同意后回到 Wrangler 的 localhost 回调。
 Token 自动刷新、退出撤销、scope 和用户当前权限取交集。Wrangler 默认申请其全部产品
-scopes，krun 只签发已支持的子集；`whoami` 对未签发的其他产品权限可能显示提示。Wrangler 的 `login --device`
+scopes，krun 只签发已支持的子集。Wrangler 4.173.1 默认请求的 `billing:write` 会被过滤，未知 scope 仍会触发 `invalid_scope`。`whoami` 对未签发的其他产品权限可能显示提示。Wrangler 的 `login --device`
 将授权端点固定在根级 `/oauth2/device/auth`，当前没有绕过 `/api/` 路由契约提供该路径；
 krun CLI 自身的 `login --device` 使用同一 issuer 的规范 `/api/auth/` 接口。
 
@@ -340,9 +340,9 @@ is_truncated、per_page；列表不逐项 HEAD，不包含对象 version 或 HTT
 
 ## 分批升级
 
-从 0009 升级先执行 `krun-server migrate --online-only --config "$KRUN_CONFIG"` 应用 0010。先升级所有目标池 runtime、supervisor 和 validator，再升级控制面，最后启用新 builder。旧解析器无法加载含 `binding_requirements` 的新产物，旧运行时也没有 `/service-invoke-named`。升级前请核对池里的实际引擎，仓库运行时测试锁定 workerd 1.20261225.1，较早的自建镜像可能不支持新日期或开关。公开 Dockerfile 默认在 x64 和 arm64 均使用锁文件指定的标准引擎。依赖定制 CPU 或内存指标的部署应在构建时提供同日期的 `KRUN_WORKERD_URL` 和解压后文件的 `KRUN_WORKERD_SHA256`，先在测试池验证指标和资源限制。
+从 0009 升级先执行 `krun-server migrate --online-only --config "$KRUN_CONFIG"` 应用 0010。先升级所有目标池 runtime、supervisor 和 validator，再升级控制面，最后启用新 builder。旧解析器无法加载含 `binding_requirements` 的新产物，旧运行时也没有 `/service-invoke-named`。升级前请核对池里的实际引擎，仓库运行时测试锁定 workerd 1.20261225.1，较早的自建镜像可能不支持新日期或开关。公开 Dockerfile 的 x64 默认镜像保留带逐版本 CPU 和内存指标的定制引擎，镜像内的校验上限为 `2026-11-16`。arm64 默认使用标准引擎，支持至 `2026-12-25`，没有这两项扩展指标。启用新日期或 `fetch_redirect_error` 前，请统一升级目标池。自建新版定制引擎时传入 `KRUN_WORKERD_URL` 和解压后文件的 `KRUN_WORKERD_SHA256`，构建会核对引擎日期为 `2026-12-25`。
 
-原生 `GET .../workers/{worker}/builds/{build}/preflight?environment=production` 要求构建读取和目标发布权限，返回 `ready` 与 `checks`。生成清单只保存最终配置的类型和名称。[预检与设置示例](../user-docs/src/content/docs/guides/wrangler-configuration.md)
+原生 `GET .../workers/{worker}/builds/{build}/preflight?environment=production` 要求构建读取和目标发布权限，返回 `ready` 与 `checks`。生成清单仅保存最终配置的类型、名称与服务入口名。[预检与设置示例](../user-docs/src/content/docs/guides/wrangler-configuration.md)
 
 ## 控制台配置版本与兼容接口
 
