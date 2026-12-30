@@ -280,7 +280,7 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 	}
 	if ids := groups["scope"]; len(ids) > 0 {
-		// Traffic listeners span 0009 through 0011. Project the optional key
+		// Traffic listeners span 0010 and 0011. Project the optional key
 		// without naming a missing column or changing the prepared result type.
 		rows, err := tx.Query(ctx, `SELECT w.worker_id,w.org_id,COALESCE(to_jsonb(w)->'script_settings','{}'::jsonb) FROM krun_workers w JOIN krun_resources r ON r.resource_id=w.worker_id AND r.workspace_id=w.org_id AND r.kind='worker'
 			JOIN krun_organizations o ON o.org_id=r.org_id WHERE w.worker_id=ANY($1) AND EXISTS(SELECT 1 FROM krun_worker_placements p

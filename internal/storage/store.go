@@ -58,14 +58,8 @@ func OpenTraffic(ctx context.Context, dsn string, keys RepositoryTokenKeys) (*St
 	return openStore(ctx, dsn, keys, true)
 }
 
-const trafficApplication = "krun-traffic-0010"
-
 func openStore(ctx context.Context, dsn string, keys RepositoryTokenKeys, traffic bool) (*Store, error) {
-	name := ""
-	if traffic {
-		name = trafficApplication
-	}
-	pool, err := openNamedPool(ctx, dsn, name)
+	pool, err := openPostgresPool(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -77,19 +71,12 @@ func openStore(ctx context.Context, dsn string, keys RepositoryTokenKeys, traffi
 }
 
 func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	return openNamedPool(ctx, dsn, "")
-}
-
-func openNamedPool(ctx context.Context, dsn, name string) (*pgxpool.Pool, error) {
 	if dsn == "" {
 		return nil, errors.New("PostgreSQL db required")
 	}
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL db connection string")
-	}
-	if name != "" {
-		config.ConnConfig.RuntimeParams["application_name"] = name
 	}
 	// Detect connections invalidated by a database restart after sitting idle,
 	// without adding an extra Ping round trip to every hot-path query.

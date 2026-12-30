@@ -12,9 +12,8 @@ import (
 const (
 	workerBuildColumns    = "build_id, org_id, worker_id, env_name, state, entrypoint, source_digest, profile, compatibility_date, compatibility_flags, job, artifact_id, error, repository, assets, created_at, finished_at, claimed_by, claimed_at"
 	workerArtifactColumns = "artifact_id, org_id, state, profile, archive_digest, manifest_digest, module_digest, compatibility_date, compatibility_flags, size_bytes, object_key, storage_location, bucket, created_at"
-	// Runtime descriptors are keyed by immutable version, independent of
-	// the management-only instance ID. Keep the wire projection stable on
-	// both sides of 0010, including prepared statements opened before DDL.
+	// Runtime descriptors are keyed by immutable version. Keep management-only
+	// environment instance IDs out of both single and batch Runtime reads.
 	versionHead            = "version_id, org_id, worker_id, env_name, "
 	workerVersionColumns   = versionHead + "env_instance_id" + versionTail
 	runtimeVersionColumns  = versionHead + "''::text AS env_instance_id" + versionTail

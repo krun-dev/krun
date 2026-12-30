@@ -40,9 +40,8 @@ func run() (result error) {
 	var poolID string
 	var configOnly bool
 	var roleFlag string
-	var onlineOnly, writersDrained bool
+	var onlineOnly bool
 	if command == "migrate" {
-		flags.BoolVar(&writersDrained, "writers-drained", false, "Upgrade 0009 to 0010 with only Runtime and Access listeners running")
 		flags.BoolVar(&onlineOnly, "online-only", false, localize.Text(lang, "Apply only migrations compatible with the serving schema"))
 	}
 	if command == "render-runtime-pool" {
@@ -92,13 +91,7 @@ func run() (result error) {
 		return control.ServeWithRole(ctx, c, role)
 	}
 	if command == "migrate" {
-		if onlineOnly && writersDrained {
-			return errors.New("--writers-drained and --online-only are mutually exclusive")
-		}
 		migrate := storage.MigrateSchema
-		if writersDrained {
-			migrate = storage.MigrateWithTraffic
-		}
 		if onlineOnly {
 			migrate = storage.MigrateSchemaOnline
 		}

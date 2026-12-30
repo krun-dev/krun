@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -195,6 +196,17 @@ func TestMigration0009To0010MaintenanceBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, traffic := range []bool{false, true} {
+		s, err := openStore(ctx, schema.DSN, RepositoryTokenKeys{}, traffic)
+		if err == nil {
+			s.Close()
+			t.Fatalf("opened 0009 with traffic=%t", traffic)
+		}
+		if !strings.Contains(err.Error(), "pending schema migrations") {
+			t.Fatalf("unexpected 0009 startup error: %v", err)
+		}
+	}
+
 	// 1. Online-only migration must reject 0010_maintenance_*.
 	if applied, err := MigrateSchemaOnline(ctx, schema.DSN); applied || err == nil || !strings.Contains(err.Error(), "requires a maintenance window") {
 		t.Fatalf("MigrateSchemaOnline must reject 0010 maintenance migration: applied=%t err=%v", applied, err)
@@ -322,4 +334,75 @@ func TestCommitOperationRequiresPreviewTargets(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTrafficRequiresInitializedCompatibleSchema(t *testing.T) {
+	ctx := t.Context()
+	dsn := testpgx.NewSchema(t, "krun_traffic").DSN
+	requireRejected := func(reason string) {
+		t.Helper()
+		s, err := OpenTraffic(ctx, dsn, RepositoryTokenKeys{})
+		if err == nil {
+			s.Close()
+			t.Fatalf("traffic listener started despite %q", reason)
+		}
+		if !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected %q, got %v", reason, err)
+		}
+	}
+	requireRejected("require an initialized database")
+	admin, err := Open(ctx, dsn, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	traffic, err := OpenTraffic(ctx, dsn, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	traffic.Close()
+	if _, err := admin.pool.Exec(ctx, "UPDATE krun_schema_migrations SET checksum='bad' WHERE version=1"); err != nil {
+		t.Fatal(err)
+	}
+	requireRejected("migration history does not match")
+}
+
+func TestRuntimeVersionOmitsEnvironmentInstanceID(t *testing.T) {
+	s := seedInstanceTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO krun_worker_placements(worker_id,pool_id,org_id,network_profile,role,state,revision,created_at,updated_at)
+		VALUES('w-inst','default','ws-inst','default','primary','active',1,now(),now());
+		INSERT INTO krun_worker_versions(version_id,org_id,worker_id,env_name,env_instance_id,artifact_id)
+		SELECT 'v-pr','ws-inst',worker_id,env_name,instance_id,'art-1' FROM krun_worker_environments
+		WHERE worker_id='w-inst' AND env_name='pr-1'`); err != nil {
+		t.Fatal(err)
+	}
+	row := s.pool.QueryRow(ctx, "SELECT "+workerVersionColumns+" FROM krun_worker_versions WHERE version_id='v-pr'")
+	managed, err := scanWorkerVersion(row)
+	if err != nil || managed.EnvInstanceID == "" {
+		t.Fatalf("management version missing instance ID: %v", err)
+	}
+	v, a, err := s.RuntimeVersion(ctx, managed.ID, "default")
+	if err != nil || v.ID != managed.ID || v.EnvInstanceID != "" || a.ID != "art-1" {
+		t.Fatalf("unexpected Runtime version %q instance %q artifact %q: %v", v.ID, v.EnvInstanceID, a.ID, err)
+	}
+	ref := domain.ResourceRef{Kind: "version", ID: managed.ID}
+	_, resources, err := s.RuntimeResources(ctx, "default", []domain.ResourceRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range resources {
+		if r.Key() == ref.Key() && !r.Deleted {
+			var descriptor domain.WorkerVersion
+			if err := json.Unmarshal(r.Payload, &descriptor); err != nil {
+				t.Fatal(err)
+			}
+			if descriptor.ID != managed.ID || descriptor.EnvInstanceID != "" || strings.Contains(string(r.Payload), "env_instance_id") {
+				t.Fatal("invalid Runtime version descriptor")
+			}
+			return
+		}
+	}
+	t.Fatal("missing Runtime version descriptor")
 }
