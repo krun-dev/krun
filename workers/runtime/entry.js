@@ -1693,7 +1693,11 @@ export class IsolateActivity extends WorkerEntrypoint {
     }
 
     const host = extractTailHost(onset);
-    const trace = workerLogTrace(this.env, onset, entry.metricVersion);
+    const rate = entry.logSampleRate ?? 1;
+    const trace =
+      rate >= 1 || (rate > 0 && Math.random() < rate)
+        ? workerLogTrace(this.env, onset, entry.metricVersion)
+        : null;
     const stream = { startedAt: Date.now() };
     if (!entry.inFlightStreams) {
       entry.inFlightStreams = new Set();
@@ -2256,12 +2260,19 @@ export * from ${main};
           mainModule = wrapper;
         }
 
-        if (entry?.observeCompletion && manifest.compatibility_flags.length) {
+        // Navigation is decided before entering the isolate. Keep router flags
+        // in the frozen manifest but do not forward them to the engine.
+        const engineFlags = manifest.compatibility_flags.filter(
+          (flag) =>
+            flag !== "assets_navigation_has_no_effect" &&
+            flag !== "assets_navigation_prefers_asset_serving",
+        );
+        if (entry?.observeCompletion && engineFlags.length) {
           // Streaming tails require allowExperimental. Validate the requested
           // flags first through workerd with experimental flags disabled.
           env.LOADER.load({
             compatibilityDate: manifest.compatibility_date,
-            compatibilityFlags: manifest.compatibility_flags,
+            compatibilityFlags: engineFlags,
             mainModule: "compatibility.js",
             modules: { "compatibility.js": { js: "export default {};" } },
             globalOutbound: null,
@@ -2270,7 +2281,7 @@ export * from ${main};
 
         return {
           compatibilityDate: manifest.compatibility_date,
-          compatibilityFlags: manifest.compatibility_flags,
+          compatibilityFlags: engineFlags,
           mainModule,
           modules: loaded.modules,
           env: childEnv,
@@ -2603,7 +2614,7 @@ async function serveWorkerRequest(
   request,
   route,
   epoch,
-  { directVersion, internalCall = false } = {},
+  { directVersion, internalCall = false, entrypoint } = {},
 ) {
   const url = new URL(request.url);
   let descriptors = routeDescriptors.get(route);
@@ -2728,6 +2739,7 @@ async function serveWorkerRequest(
     };
     const forwarded = new Request(request, { headers, signal: request.signal, cf: requestCF });
     const entry = recordWorkerRequest(d, ctx, manifest);
+    entry.logSampleRate = route.log_sample_rate ?? 1;
     let finished = false;
     const finish = () => {
       if (!finished) {
@@ -2748,7 +2760,8 @@ async function serveWorkerRequest(
     try {
       stub = await worker(env, ctx, d, { entry, epoch });
       requireConfigView(epoch);
-      const response = await stub.getEntrypoint().fetch(forwarded);
+      const target = entrypoint ? stub.getEntrypoint(entrypoint) : stub.getEntrypoint();
+      const response = await target.fetch(forwarded);
       const responseClass = `${Math.floor(response.status / 100)}xx`;
       statusClass = Object.hasOwn(requestsByStatusClass, responseClass) ? responseClass : "other";
       return response;
@@ -2776,9 +2789,10 @@ async function serveWorkerRequest(
   const immutable = staticRequest && immutableAssetName(path || "");
   let response;
   let asset = false;
-  const hit = manifest.config
-    ? assetDecision(request, manifest.config, manifest.index, manifest.rules)
-    : {};
+  const hit =
+    manifest.config && !entrypoint
+      ? assetDecision(request, manifest.config, manifest.index, manifest.rules, false, d)
+      : {};
   const fallback = !hit.file || hit.fallback === true;
   if (
     !hit.redirect &&
@@ -2791,7 +2805,7 @@ async function serveWorkerRequest(
     response = await historicalAssetResponse(env, route, d, request, url, epoch, descriptors);
     asset = Boolean(response);
   }
-  if (!response && manifest.config) {
+  if (!response && manifest.config && !entrypoint) {
     const assetRequest =
       showBar && !immutable && request.headers.has("if-none-match")
         ? new Request(request, {
@@ -3011,7 +3025,7 @@ export class Management extends WorkerEntrypoint {
           version_id: descriptor.id,
         });
       }
-      if (path === "/service-invoke") {
+      if (path === "/service-invoke" || path === "/service-invoke-named") {
         if (validatorOnly) {
           return json({ error: "denied" }, 403);
         }
@@ -3046,10 +3060,22 @@ export class Management extends WorkerEntrypoint {
             return json({ error: "service version unavailable" }, 404);
           }
         }
+        const entrypoint = request.headers.get("x-krun-service-entrypoint") || undefined;
+        if ((path === "/service-invoke-named") !== Boolean(entrypoint))
+          return json({ error: "service entrypoint mismatch" }, 400);
+        if (
+          entrypoint &&
+          (!/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(entrypoint) ||
+            entrypoint.startsWith("Krun") ||
+            magicBindings.has(entrypoint))
+        ) {
+          return json({ error: "invalid service entrypoint" }, 400);
+        }
         const forwarded = serviceRequest(request);
         return await serveWorkerRequest(this.env, this.ctx, forwarded, route, epoch, {
           directVersion,
           internalCall: true,
+          entrypoint,
         });
       }
 

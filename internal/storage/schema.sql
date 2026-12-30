@@ -314,6 +314,7 @@ CREATE TABLE IF NOT EXISTS krun_workers (
 	repository_revision integer NOT NULL DEFAULT 0,
 	domains_revision    integer NOT NULL DEFAULT 0,
 	site_bar_revision   integer NOT NULL DEFAULT 0,
+ script_settings jsonb NOT NULL DEFAULT '{}'::jsonb,
 	preview_revision    integer NOT NULL DEFAULT 0,
 	workers_dev_disabled boolean NOT NULL DEFAULT false,
 	site_bar_disabled boolean NOT NULL DEFAULT false,

@@ -200,6 +200,10 @@ Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发�
 | 服务绑定（`service`） | 同池及跨池的固定版本与跟随发布、并行调用、HTTP 请求透传、分桶键传递、授权撤销与目标删除。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) · [运行时传输测试](../workers/runtime/test/service.test.mjs) |
 | Cache API（`caches`） | 运行时覆盖 `put`、`match`、`delete`、缓存策略、`cf.cacheKey`、`Vary`、条件和多段 Range 请求，以及不同组织和命名缓存之间的隔离。 | [运行时缓存测试](../workers/runtime/test/cache.test.mjs) |
 
+[构建预检](../internal/workers/preflight_test.go)覆盖已匹配、缺失、暂不支持、人工核对和旧清单。[原版 Wrangler 产物](../workers/runtime/test/wrangler-artifact-smoke.mjs)验证同一 Worker 的 RPC、具名 HTTP 入口和 WebSocket 空闲回显。kind 测试通过实际 Gateway 检查握手、回显与关闭，需先安装 runtime 依赖。运行时套件还验证导航日期与开关、重定向的日期边界和显式启用。
+
+[脚本设置](../internal/control/cloudflare_test.go)检查 PATCH、读回和拒绝不支持的设置。[单对象操作](../internal/control/cloudflare_objects_test.go)用签名存储替身验证对象授权、流式上传及原版 Wrangler 往返。Hyperdrive 覆盖 [MySQL 默认端口](../internal/cli/hyperdrive_test.go)和[控制台创建](../tests/ui/navigation.spec.mjs)，实际数据库连通性仍取决于运行池出网与源库证书。
+
 补充回归覆盖版本地址未部署时的 Hyperdrive、R2 和服务调用权限，路由过期、跨池及禁用拒绝，以及未声明服务绑定的上传保留原授权。见 [Hyperdrive](../internal/control/hyperdrive_postgres_test.go)、[运行时授权](../internal/storage/worker_storage_test.go) 和 [Wrangler 上传](../internal/control/cloudflare_bindings_test.go)。[真实 workerd 测试](../workers/runtime/test/wrangler-artifact-smoke.mjs)在同一实例上模拟首次获取 Hyperdrive 连接信息返回 404，断言请求先返回 503，依赖恢复后同版本重试返回 200。
 
 Wrangler 部署用例按上方[端到端步骤](#端到端与-ui)运行。运行时用例使用 `npm ci --prefix workers/runtime` 安装依赖，再执行 `npm test --prefix workers/runtime`。Hyperdrive 集成测试需要专用 PostgreSQL 测试库，原版 Wrangler 用例还需要 `npm ci --prefix workers/builder`。

@@ -69,8 +69,9 @@ func TestPostgresServiceBindingUsesPublishedRuntimeRoute(t *testing.T) {
 		t.Fatalf("service target: %+v %v", target, err)
 	}
 	binding.Version = "version-b"
+	binding.Entrypoint = "Billing"
 	target, err = store.ServiceBindingTarget(ctx, "tenant", "ws-tenant", binding)
-	if err != nil || target.Version != binding.Version || target.Host != host {
+	if err != nil || target.Version != binding.Version || target.Host != host || target.Entrypoint != "Billing" {
 		t.Fatalf("fixed service target: %+v %v", target, err)
 	}
 	if _, err := store.ServiceBindingTarget(ctx, "another-tenant", "", binding); err == nil {

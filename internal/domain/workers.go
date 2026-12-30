@@ -111,7 +111,26 @@ type WorkerEnvironment struct {
 	Confirmed          string            `json:"confirmed_version_id,omitempty"`
 }
 
+// Script settings are mutable across deployments. A nil switch or rate keeps
+// the existing runtime default (enabled, sampling every invocation).
+type WorkerScriptSettings struct {
+	Tags         []string `json:"tags,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+	SamplingRate *float64 `json:"sampling_rate,omitempty"`
+}
+
+func (s WorkerScriptSettings) LogRate() float64 {
+	if s.Enabled != nil && !*s.Enabled {
+		return 0
+	}
+	if s.SamplingRate != nil {
+		return *s.SamplingRate
+	}
+	return 1
+}
+
 type Worker struct {
+	ScriptSettings      WorkerScriptSettings    `json:"-"`
 	AddressName         string                  `json:"address_name,omitempty"`
 	SiteBarDisabled     bool                    `json:"-"`
 	WorkersDevDisabled  bool                    `json:"-"`
@@ -228,6 +247,7 @@ type WorkerStep struct {
 const WorkerFullWeight = 100000
 
 type WorkerServiceBinding struct {
+	Entrypoint  string       `json:"entrypoint,omitempty"`
 	GrantedBy   *WorkerActor `json:"granted_by,omitempty"`
 	Worker      string       `json:"worker_id"`
 	Service     string       `json:"service,omitempty"`

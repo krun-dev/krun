@@ -175,6 +175,7 @@ function normalizeCompatibility(input,config){
  const date=input.compatibility_date||config.compatibility_date,flags=input.compatibility_flags??config.compatibility_flags??[];
  if(!validDate(date))throw new Error('Valid supported compatibility_date required');
  if(!Array.isArray(flags)||flags.length>32||flags.some(flag=>typeof flag!=='string'||!/^[a-z][a-z0-9_]{0,63}$/.test(flag))||new Set(flags).size!==flags.length)throw new Error('Invalid compatibility_flags');
+ if(flags.includes("assets_navigation_has_no_effect")&&flags.includes("assets_navigation_prefers_asset_serving"))throw new Error("Conflicting static asset navigation flags");
  return {date,flags:[...flags]};
 }
 
@@ -352,6 +353,49 @@ async function collectAssets(projectRoot,assets){
  return Promise.all(included.map(async file=>{const type=contentType(file.name);if(!type)throw new Error('Unsupported asset type: '+file.name);const data=await readFile(file.path);return {...file,data,content_type:type};}));
 }
 
+// Persist names only. Never copy variable values or resource credentials to the manifest.
+export function bindingRequirements(config) {
+  const requirements = [];
+  function add(kind, name) {
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) {
+      throw new Error("Invalid Wrangler binding name in " + kind);
+    }
+    if (requirements.length >= 512) throw new Error("Too many Wrangler binding requirements");
+    requirements.push({ kind, name });
+  }
+  for (const name of Object.keys(config.vars ?? {})) {
+    add("vars", name);
+  }
+  for (const kind of ["r2_buckets", "hyperdrive", "services", "kv_namespaces", "d1_databases",
+    "ratelimits", "workflows", "analytics_engine_datasets", "secrets_store_secrets", "send_email"]) {
+    for (const binding of config[kind] ?? []) {
+      add(kind, binding.binding ?? binding.name);
+    }
+  }
+  for (const kind of ["ai", "images", "browser", "media", "email", "version_metadata"]) {
+    if (config[kind]?.binding) add(kind, config[kind].binding);
+  }
+  for (const kind of ["vectorize", "dispatch_namespaces", "pipelines", "mtls_certificates"]) {
+    for (const entry of config[kind] ?? []) add(kind,entry.binding);
+  }
+  for (const binding of config.durable_objects?.bindings ?? []) {
+    add("durable_objects", binding.name);
+  }
+  for (const producer of config.queues?.producers ?? []) {
+    add("queues", producer.binding);
+  }
+  if (config.queues?.consumers?.length) {
+    add("queues","consumers");
+  }
+  if (config.triggers?.crons?.length) {
+    add("triggers","crons");
+  }
+  if (Object.keys(config.env ?? {}).length) {
+    add("env", "environments");
+  }
+  return requirements;
+}
+
 export async function packWranglerProject(input,workRoot){
  if(!input.upload_url)throw new Error('Artifact upload URL missing');
  const canonicalWorkRoot=await realpath(workRoot),projectRoot=path.join(canonicalWorkRoot,'src'),outputRoot=path.join(canonicalWorkRoot,'wrangler-output'),metafile=path.join(canonicalWorkRoot,'wrangler-metafile.json'),{absolute:configPath,relative:effectiveConfigPath,config}=await resolveWranglerConfig(projectRoot,input.config_path);
@@ -364,6 +408,10 @@ export async function packWranglerProject(input,workRoot){
  else{const main=rawModules.find(module=>module.name===mainName);if(!main)throw new Error('Wrangler main module is missing');if(main.type!=='esm')throw new Error('Legacy Service Worker/CommonJS entrypoints are not supported');const directory=path.posix.dirname(mainName),userBase='__krun_user_'+path.posix.basename(mainName),userName=directory==='.'?userBase:directory+'/'+userBase;if(!safeRelative(userName,240)||rawModules.some(module=>module.name===userName))throw new Error('Unable to reserve the platform wrapper module name');main.name=userName;modules=[{name:wrapperName,type:'esm',data:wrapperFor(userName)},...rawModules];}
  if(modules.length>MODULES_MAX||modules.reduce((sum,module)=>sum+module.data.length,0)>MODULES_TOTAL_MAX)throw new Error('Wrangler output exceeds module limits');modules.sort((a,b)=>a.name===wrapperName?-1:b.name===wrapperName?1:a.name.localeCompare(b.name));
  const assetFiles=await collectAssets(projectRoot,assets),manifest={schema_version:2,profile:'workerd-bundle-v2',compatibility_date:compatibility.date,compatibility_flags:compatibility.flags,main_module:wrapperName,modules:modules.map(module=>({name:module.name,path:'modules/'+module.name,type:module.type,sha256:hash(module.data),size_bytes:module.data.length}))};
+ const requirements = bindingRequirements(config);
+ if (requirements.length) {
+   manifest.binding_requirements = requirements;
+ }
  if(assets)manifest.assets={...assets,files:assetFiles.map(file=>({path:file.name,sha256:hash(file.data),size_bytes:file.data.length,content_type:file.content_type}))};
  const externalizeAssets=Boolean(input.assets_upload_url);
  const parts=[tarFile('manifest.json',Buffer.from(JSON.stringify(manifest)))];for(const module of modules)parts.push(tarFile('modules/'+module.name,module.data));

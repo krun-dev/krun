@@ -329,6 +329,9 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	add("GET "+base+"/r2/buckets/{bucket}", s.cfProtected(s.cfBucketList), false)
 	add("DELETE "+base+"/r2/buckets/{bucket}", s.cfProtected(s.cfBucketDelete), false)
 	add("GET "+base+"/r2/buckets/{bucket}/objects", s.cfProtected(objects), false)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		add(method+" "+base+"/r2/buckets/{bucket}/objects/{key...}", s.cfTransport(s.cfObject), false)
+	}
 	accessApps := base + "/access/apps"
 	for _, method := range []string{"GET", "POST"} {
 		add(method+" "+accessApps, s.cfProtected(s.cfAccessApps), false)
@@ -400,6 +403,7 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	for _, path := range []string{scripts + "/{script}/settings", scripts + "/{script}/script-settings", base + "/workers/workers/{script}", base + "/workers/services/{script}", scripts + "/{script}/subdomain"} {
 		add("GET "+path, s.cfProtected(s.cfScriptDetails), false)
 	}
+	add("PATCH "+scripts+"/{script}/script-settings", s.cfProtected(s.patchScriptSettings), false)
 	add("POST "+scripts+"/{script}/subdomain", s.cfProtected(s.cfSubdomainUpdate), false)
 	for _, method := range []string{"GET", "PUT"} {
 		add(method+" "+scripts+"/{script}/schedules", s.cfProtected(s.cfSchedules), false)

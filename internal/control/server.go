@@ -149,6 +149,7 @@ func NewServer(ctx context.Context, c appconfig.Config, store *Store) (*Server, 
 
 func (s *Server) initCloudflare() {
 	s.cf = &cfcompat.Server{
+		Objects:     func() *bucketobjects.Client { return s.bucketObjects },
 		Config:      &s.Config,
 		Store:       s.Store,
 		Workers:     s.workers,

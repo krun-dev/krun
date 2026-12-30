@@ -88,3 +88,9 @@ func TestCompatibilityDateBoundsStayInSyncAcrossLanguages(t *testing.T) {
 		}
 	}
 }
+
+func TestWranglerNavigationFlagsConflict(t *testing.T) {
+	if _, _, err := NormalizeWorkerCompatibility(WorkerDefaultCompatibilityDate, []string{"assets_navigation_prefers_asset_serving", "assets_navigation_has_no_effect"}); err == nil {
+		t.Fatal("conflicting navigation flags accepted")
+	}
+}

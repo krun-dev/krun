@@ -443,6 +443,9 @@ impl Agent {
         if scope.wire.deleted || scope.value.get("allowed") != Some(&Value::Bool(true)) {
             return Err(404);
         }
+        if let Some(rate) = scope.value.get("log_sample_rate") {
+            route_object.insert("log_sample_rate".into(), rate.clone());
+        }
         needed.push(scope_key);
         let fixed = binding.get("fixed") == Some(&Value::Bool(true));
         let deployment_key = format!("deployment:{worker}/{environment}");

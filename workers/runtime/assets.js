@@ -327,7 +327,16 @@ export function lookupAsset(files, path, handling, skipRedirects = false) {
   return {};
 }
 
-export function assetDecision(request, config, files, rules, binding = false) {
+function navigationPrefersAssets(version) {
+  const flags = version?.compatibility_flags || [];
+  if (flags.includes("assets_navigation_has_no_effect")) return false;
+  return (
+    flags.includes("assets_navigation_prefers_asset_serving") ||
+    (version?.compatibility_date ?? "2026-09-28") >= "2025-04-01"
+  );
+}
+
+export function assetDecision(request, config, files, rules, binding = false, version) {
   const url = new URL(request.url);
   const path = normalizePath(url.pathname);
 
@@ -462,7 +471,7 @@ export function assetDecision(request, config, files, rules, binding = false) {
     binding ||
     config.assets_only === true ||
     hasStaticRouting ||
-    request.headers.get("sec-fetch-mode") === "navigate";
+    (request.headers.get("sec-fetch-mode") === "navigate" && navigationPrefersAssets(version));
 
   if (keepNotFoundHandling && config.not_found_handling === "404-page") {
     let directory = relative.slice(0, relative.lastIndexOf("/") + 1);

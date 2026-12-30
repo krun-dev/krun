@@ -50,8 +50,16 @@ export type Build = {
   created_at: string;
   job: string;
 };
+export type ServiceBinding = {
+  service?: string;
+  worker_id?: string;
+  environment: string;
+  entrypoint?: string;
+  version_id?: string;
+};
 export type Environment = {
   r2_buckets?: Record<string, R2Binding>;
+  service_bindings?: Record<string, ServiceBinding>;
   hyperdrive_bindings?: Record<string, string>;
   name: string;
   enabled: boolean;
@@ -107,6 +115,7 @@ export type Version = {
   created_by?: string;
   created_by_name?: string;
   r2_buckets?: Record<string, R2Binding>;
+  service_bindings?: Record<string, ServiceBinding>;
   hyperdrive_bindings?: Record<string, string>;
   id: string;
   artifact_id: string;

@@ -280,7 +280,7 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 	}
 	if ids := groups["scope"]; len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT w.worker_id,w.org_id FROM krun_workers w JOIN krun_resources r ON r.resource_id=w.worker_id AND r.workspace_id=w.org_id AND r.kind='worker'
+		rows, err := tx.Query(ctx, `SELECT w.worker_id,w.org_id,w.script_settings FROM krun_workers w JOIN krun_resources r ON r.resource_id=w.worker_id AND r.workspace_id=w.org_id AND r.kind='worker'
 			JOIN krun_organizations o ON o.org_id=r.org_id WHERE w.worker_id=ANY($1) AND EXISTS(SELECT 1 FROM krun_worker_placements p
 			WHERE p.worker_id=w.worker_id AND p.org_id=w.org_id AND p.network_profile=w.network_profile AND p.pool_id=$2 AND p.state IN ('preparing','ready','active'))`, ids, pool)
 		if err != nil {
@@ -288,11 +288,13 @@ func loadRuntimeResources(ctx context.Context, tx pgx.Tx, pool string, refs []do
 		}
 		for rows.Next() {
 			var id, org string
-			if err = rows.Scan(&id, &org); err != nil {
+			var settings domain.WorkerScriptSettings
+			if err = rows.Scan(&id, &org, &settings); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if err = put(domain.ResourceRef{Kind: "scope", ID: id}, domain.RuntimeScope{Allowed: true}, domain.ResourceRef{Kind: "organization", ID: org}); err != nil {
+			rate := settings.LogRate()
+			if err = put(domain.ResourceRef{Kind: "scope", ID: id}, domain.RuntimeScope{Allowed: true, LogRate: &rate}, domain.ResourceRef{Kind: "organization", ID: org}); err != nil {
 				rows.Close()
 				return nil, err
 			}

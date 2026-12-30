@@ -1,10 +1,10 @@
 ---
-title: PostgreSQL 托管接入
-description: 用 Wrangler 绑定 Hyperdrive 配置并发布到 krun，让 Worker 通过标准驱动访问 PostgreSQL。
+title: Hyperdrive 接入 PostgreSQL 和 MySQL
+description: 用 Wrangler 绑定 Hyperdrive 配置并发布到 krun，让 Worker 通过标准驱动访问 PostgreSQL 和 MySQL。
 ---
 
-Hyperdrive 由 krun 加密保存源库凭据。绑定了数据库的 Worker 获取源库连接串，通过 workerd 按池的出网规则直接连接 PostgreSQL。请为 Worker 使用最小权限的数据库账号。
-公网和内网数据库使用同一套流程。**当前只支持 PostgreSQL**，创建配置时须填写源库域名。
+Hyperdrive 由 krun 加密保存源库凭据。绑定了数据库的 Worker 获取源库连接串，通过 workerd 按池的出网规则直接连接 PostgreSQL 或 MySQL。请为 Worker 使用最小权限的数据库账号。
+公网和内网数据库使用同一套流程。创建配置时须填写源库域名。
 
 | 用途 | 怎么填 |
 | --- | --- |
@@ -14,7 +14,45 @@ Hyperdrive 由 krun 加密保存源库凭据。绑定了数据库的 Worker 获�
 
 源库连接串含有源库用户名和密码。Wrangler 在创建配置时解析它，再把源库字段提交给 krun。
 `env.DB.connectionString` 由平台生成，包含源库地址和凭据。Worker 项目保存绑定名和配置 ID。
-源库须支持 TLS，并使用与源库域名匹配、由 workerd 信任的 CA 签发的证书。
+PostgreSQL 源库须支持 TLS，并使用与源库域名匹配、由 workerd 信任的 CA 签发的证书。
+
+## 接入 MySQL
+
+在工作空间的「Hyperdrive」点击创建，数据库类型选择 MySQL，核对默认端口 3306。填写域名、库名、用户名和密码并保存。在 Worker 环境草稿绑定为 `DB` 后发布。已创建配置可更新凭据。请为不同类型的源库分别创建配置。
+
+[![框选创建窗口中的 MySQL 类型](/docs/screenshots/workers-cf/mysql.png)](/docs/screenshots/workers-cf/mysql.png)
+
+或用已登录的 krun CLI 创建，`MYSQL_DSN` 为本地安全注入的 `mysql://用户:密码@域名:3306/库名`，特殊字符需 URL 编码。替换组织、工作空间和配置 ID，更新时传入新的连接串。
+
+~~~sh
+krun hyperdrive create orders --org ORG_ID --workspace WORKSPACE_ID --connection-string "$MYSQL_DSN"
+krun hyperdrive update CONFIG_ID --org ORG_ID --workspace WORKSPACE_ID --connection-string "$MYSQL_DSN"
+~~~
+
+按下文步骤绑定配置。使用 `nodejs_compat` 和 `mysql2@3.27.0` 时，请设置 `disableEval: true`。连接按运行池出网规则直达源库，不提供共享连接池或查询缓存。
+
+:::caution[MySQL 传输限制]
+在 workerd 1.20261225.1 上，mysql2 3.27.0 启用 TLS 会因 `checkServerIdentity` 尚未实现而失败。需要 TLS 的部署请先验证驱动与证书，勿通过关闭证书校验解决。下例仅用于隔离测试网络，固定服务端公钥用于认证，查询和结果仍是明文。不要用于公网或要求加密传输的数据库。
+:::
+
+在隔离测试项目中运行 `npm install mysql2@3.27.0`，将源库管理员提供的可信服务器认证公钥 PEM 配置到 `MYSQL_SERVER_PUBLIC_KEY`。以下代码通过 `DB` 读取连接信息并执行一次测试查询，避免把凭据输出到日志。
+
+~~~js
+import mysql from "mysql2/promise";
+export default {
+  async fetch(request, env) {
+    const { host, port, user, password, database } = env.DB;
+    const db = await mysql.createConnection({
+      host, port, user, password, database, disableEval: true,
+      serverPublicKey: env.MYSQL_SERVER_PUBLIC_KEY
+    });
+    try {
+      const [rows] = await db.query("SELECT 1 AS ok");
+      return Response.json(rows);
+    } finally { await db.end(); }
+  }
+};
+~~~
 
 ## 申请临时 PostgreSQL
 

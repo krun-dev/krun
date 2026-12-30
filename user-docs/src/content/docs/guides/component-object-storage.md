@@ -97,6 +97,20 @@ krun r2 object head BUCKET/KEY --org ORG_ID --workspace WORKSPACE_ID
 krun r2 object get BUCKET/KEY --org ORG_ID --workspace WORKSPACE_ID --file krun-download.bin
 ```
 
+## 用 Wrangler 操作单个对象
+
+控制台从工作空间的「对象存储」打开桶，可上传、下载或删除文件。使用 Wrangler 时，先按[发布说明](/docs/guides/cloudflare-workers.html)配置 krun API 地址、工作空间和凭据。下面假设已有 `images` 桶，请使用未占用的测试键。最后一条命令会删除该测试对象。
+
+~~~sh
+printf 'hello' > sample.txt
+wrangler r2 object put images/demo/sample.txt --file sample.txt --content-type text/plain --remote
+wrangler r2 object get images/demo/sample.txt --file downloaded.txt --remote
+cmp sample.txt downloaded.txt
+wrangler r2 object delete images/demo/sample.txt --remote
+~~~
+
+分别需要 `storage.object.write`、`storage.object.read`、`storage.object.delete`。上传要求已知长度，单次最多 300 MiB，支持 Standard 和默认 jurisdiction。下载需要客户端能访问存储签名域名。控制台和 krun 原生 CLI 仍可使用直传。
+
 ## 官方使用参考
 
 **以下官方文档用于理解绑定关系和代码写法，krun 仅支持本页明确列出的 API、参数及用法。** 不要将 Cloudflare 的完整 R2 能力或部署流程直接套用到 krun。

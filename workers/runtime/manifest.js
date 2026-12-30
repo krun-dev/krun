@@ -11,6 +11,7 @@ export function validateArtifactManifest(manifest, descriptor, helpers) {
       "compatibility_flags",
       "main_module",
       "modules",
+      "binding_requirements",
       "assets",
     ]) ||
     manifest.schema_version !== 2 ||
@@ -25,7 +26,20 @@ export function validateArtifactManifest(manifest, descriptor, helpers) {
         manifest.compatibility_flags.some(
           (flag) => typeof flag !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(flag),
         ) ||
-        new Set(manifest.compatibility_flags).size !== manifest.compatibility_flags.length)) ||
+        new Set(manifest.compatibility_flags).size !== manifest.compatibility_flags.length ||
+        (manifest.compatibility_flags.includes("assets_navigation_has_no_effect") &&
+          manifest.compatibility_flags.includes("assets_navigation_prefers_asset_serving")))) ||
+    (manifest.binding_requirements !== undefined &&
+      (!Array.isArray(manifest.binding_requirements) ||
+        manifest.binding_requirements.length > 512 ||
+        manifest.binding_requirements.some(
+          (item) =>
+            !exactKeys(item, ["kind", "name"]) ||
+            typeof item.kind !== "string" ||
+            !/^[a-z][a-z0-9_]{0,63}$/.test(item.kind) ||
+            typeof item.name !== "string" ||
+            !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(item.name),
+        ))) ||
     !safeModuleName(manifest.main_module) ||
     !Array.isArray(manifest.modules) ||
     manifest.modules.length === 0 ||

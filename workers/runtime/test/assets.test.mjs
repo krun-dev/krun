@@ -205,3 +205,25 @@ assert.deepEqual(multiCookie.headers.getSetCookie(), ["a=1; Path=/", "b=2; Path=
 console.log(
   "Static asset policies: HTML modes, mounts, headers, redirects, rewrites, fallbacks and bindings passed",
 );
+for (const [date, flags, expected] of [
+  ["2025-03-31", [], undefined],
+  ["2025-04-01", [], "/index.html"],
+  ["2025-03-31", ["assets_navigation_prefers_asset_serving"], "/index.html"],
+  ["2026-12-25", ["assets_navigation_has_no_effect"], undefined],
+]) {
+  const config = { not_found_handling: "single-page-application" };
+  const version = { compatibility_date: date, compatibility_flags: flags };
+  const navigation = request("/no-file", { headers: { "sec-fetch-mode": "navigate" } });
+  assert.equal(
+    assetDecision(navigation, config, files, compileRules(config), false, version).file,
+    expected,
+  );
+  assert.equal(
+    assetDecision(request("/api"), config, files, compileRules(config), false, version).file,
+    undefined,
+  );
+  assert.equal(
+    assetDecision(navigation, config, files, compileRules(config), true, version).file,
+    "/index.html",
+  );
+}

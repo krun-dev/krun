@@ -10,8 +10,12 @@ import (
 	appconfig "github.com/krun-dev/krun/internal/config"
 )
 
-func CallService(ctx context.Context, client Doer, pool appconfig.WorkerRuntimePool, podIP, host, version, requestURL, method string, headers http.Header, body io.Reader) (*http.Response, error) {
+func CallService(ctx context.Context, client Doer, pool appconfig.WorkerRuntimePool, podIP, host, version, entrypoint, requestURL, method string, headers http.Header, body io.Reader) (*http.Response, error) {
 	target := "http://" + net.JoinHostPort(podIP, "8083") + "/service-invoke"
+	// Older runtimes must fail closed instead of calling the default export.
+	if entrypoint != "" {
+		target += "-named"
+	}
 	request, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
@@ -48,6 +52,9 @@ func CallService(ctx context.Context, client Doer, pool appconfig.WorkerRuntimeP
 	request.Header.Set("X-Krun-Service-URL", requestURL)
 	if appAuth != "" {
 		request.Header.Set("X-Krun-Service-App-Authorization", appAuth)
+	}
+	if entrypoint != "" {
+		request.Header.Set("X-Krun-Service-Entrypoint", entrypoint)
 	}
 	if version != "" {
 		request.Header.Set("X-Krun-Service-Version", version)

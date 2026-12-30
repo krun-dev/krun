@@ -2,11 +2,19 @@ package workers
 
 import (
 	"context"
+	"regexp"
+	"strings"
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
 	"github.com/krun-dev/krun/internal/storage"
 )
+
+var serviceEntryName = regexp.MustCompile("^[A-Za-z_$][A-Za-z0-9_$]{0,127}$")
+
+func ValidServiceEntrypoint(name string) bool {
+	return name == "" || (serviceEntryName.MatchString(name) && !strings.HasPrefix(name, "Krun") && name != "__proto__" && name != "constructor" && name != "prototype")
+}
 
 func (s *Service) resolveServiceBindings(ctx context.Context, p authorization.Principal, source authorization.Target, input map[string]domain.WorkerServiceBinding) (map[string]domain.WorkerServiceBinding, error) {
 	if len(input) > 16 {
@@ -14,6 +22,12 @@ func (s *Service) resolveServiceBindings(ctx context.Context, p authorization.Pr
 	}
 	resolved := make(map[string]domain.WorkerServiceBinding, len(input))
 	for name, binding := range input {
+		if !ValidServiceEntrypoint(binding.Entrypoint) {
+			return nil, domain.Invalid("WORKER_BINDINGS_INVALID", "Invalid or reserved service entrypoint")
+		}
+		if binding.Entrypoint == "default" {
+			binding.Entrypoint = ""
+		}
 		if binding.Environment == "" {
 			binding.Environment = "production"
 		}
@@ -30,7 +44,7 @@ func (s *Service) resolveServiceBindings(ctx context.Context, p authorization.Pr
 		if err = s.authorizeServiceBinding(ctx, binding); err != nil {
 			return nil, err
 		}
-		if binding.Version != "" {
+		if binding.Version != "" || binding.Entrypoint != "" {
 			if _, err = s.Store.ServiceBindingTarget(ctx, source.Organization, source.Workspace, binding); err != nil {
 				return nil, err
 			}

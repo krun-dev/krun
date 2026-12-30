@@ -163,3 +163,29 @@ func TestCloudflareDoesNotResurrectDeletedWorkerID(t *testing.T) {
 		t.Fatal("deleted Worker identity was resurrected")
 	}
 }
+
+func TestCloudflareScriptSettings(t *testing.T) {
+	s, _, base := cfTestServer(t)
+	path := base + "/script-settings"
+	if res := request(s, "PATCH", path, "krun_cli_viewer", `{"tags":["viewer"]}`); res.Code != http.StatusForbidden {
+		t.Fatalf("viewer PATCH status: %d", res.Code)
+	}
+	patch := func(body string) int {
+		res := request(s, "PATCH", path, "krun_cli_admin", body)
+		if res.Code != 200 {
+			t.Log(res.Body.String())
+		}
+		return res.Code
+	}
+	if patch(`{"tags":["team:demo"],"observability":{"enabled":true,"head_sampling_rate":0.2},"tail_consumers":[],"logpush":false}`) != 200 ||
+		patch(`{"observability":{"logs":{"head_sampling_rate":0}}}`) != 200 {
+		t.Fatal("cannot patch settings")
+	}
+	if patch(`{"tags":["hidden"],"logpush":true}`) != 422 || patch(`{"observability":{"head_sampling_rate":2}}`) < 400 {
+		t.Fatal("invalid settings accepted")
+	}
+	res := request(s, "GET", path, "krun_cli_admin", "")
+	if res.Code != 200 || !strings.Contains(res.Body.String(), `"tags":["team:demo"]`) || !strings.Contains(res.Body.String(), `"head_sampling_rate":0`) {
+		t.Fatal(res.Body.String())
+	}
+}

@@ -56,9 +56,43 @@ if (!response.ok) {
 **krun 只兼容组件文档明确列出的 API、参数及用法。官方参考中的同名 API 不代表所有选项和行为都受支持。** `request.cf` 仅提供最小基础字段（`colo`、`httpProtocol`、`tlsVersion`、`clientTcpRtt`），不包含 GeoIP/ASN 等 Cloudflare 边缘网络扩展。
 
 - **R2**：支持 `head`、`get`、`put`、`delete`、`list`（含 `startAfter`）、`createMultipartUpload`、`resumeMultipartUpload`，以及上传对象的 `uploadPart`、`complete`、`abort`。`list` 每页最多 64 项，批量 `delete` 最多 1000 项；支持读组合条件及非流式 `put` 校验和（`md5`/`sha1`/`sha256`/`sha384`/`sha512`），条件写只支持单个 `etagMatches` 或 `etagDoesNotMatch: "*"`，不支持 SSE-C、流式 PUT 校验和或写组合/日期条件。其他参数及返回值限制见 [对象存储](/docs/guides/component-object-storage.html)。
-- **Hyperdrive**：支持 PostgreSQL。Worker 把 `env.<绑定名>.connectionString` 交给 PostgreSQL 驱动。配置与绑定见 [PostgreSQL 托管接入](/docs/guides/workers-hyperdrive.html)。
+- **Hyperdrive** 支持 PostgreSQL 和 MySQL 直连。配置和驱动示例见 [Hyperdrive 接入](/docs/guides/workers-hyperdrive.html)。
 - **Cache**：支持 `caches.default`、`caches.open` 和 cache 的 `put`、`match`、`delete`。缓存只在单个 runtime 进程内生效；支持 `cf.cacheKey`、条件读取、多段 Range 及 `match` 的 `ignoreSearch` 和 `ignoreVary`，不支持 SWR 或 Cloudflare CDN 缓存语义，详见 [Workers](/docs/guides/component-workers.html)。
 - **绑定与发布**：绑定名称需与代码中的 `env` 属性一致，桶名是实际资源名称。控制台仓库构建需要在目标环境手动配置桶绑定，保存后发布；仓库配置不会自动创建桶或修改环境绑定。
+
+## 同一 Worker 内的 RPC 与 WebSocket
+
+在兼容日期 `2026-09-28` 下可使用 `ctx.exports` 调用同一模块的具名入口并传入 `props`。下例同时演示普通 WebSocket 回显。把代码保存为项目入口，从控制台上传并发布，或在配置好 krun 的项目目录运行 `wrangler deploy`。
+
+~~~js
+import { WorkerEntrypoint } from "cloudflare:workers";
+export class Greeting extends WorkerEntrypoint {
+  hello(name) { return this.ctx.props.prefix + name; }
+}
+export default {
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).pathname === "/socket") {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+        return new Response("Upgrade required", { status: 426 });
+      const [client, server] = Object.values(new WebSocketPair());
+      server.accept();
+      server.addEventListener("message", event => server.send(event.data));
+      server.addEventListener("close", () => server.close(1000));
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    const greeting = ctx.exports.Greeting({ props: { prefix: "Hello " } });
+    return new Response(await greeting.hello("krun"));
+  }
+};
+~~~
+
+访问根路径应返回 `Hello krun`。在已打开的 HTTPS 站点浏览器控制台执行以下代码，预期收到 `echo` 后正常关闭。网关需允许 WebSocket Upgrade，空闲超时和重连由部署环境及应用决定。这里不提供 Durable Objects 休眠或跨 Worker RPC。
+
+~~~js
+const socket = new WebSocket("wss://" + location.host + "/socket");
+socket.onopen = () => socket.send("echo");
+socket.onmessage = event => { console.log(event.data); socket.close(1000); };
+~~~
 
 ## 请求重定向
 
@@ -68,7 +102,7 @@ if (!response.ok) {
 | --- | --- |
 | `"follow"` | 自动跟随跳转。直接传入 URL 时默认为此模式。 |
 | `"manual"` | 返回原始 302，`response.ok` 为 `false`，由调用方决定如何处理。 |
-| `"error"` | 请求尚未发出。`new Request` 抛出 `TypeError: Invalid redirect value`，`fetch` 返回拒绝的 Promise。 |
+| `"error"` | 启用后收到跳转即拒绝请求。旧日期未启用时，构造 Request 就会抛出 TypeError。 |
 
 如果只接受 2xx，显式指定 `manual` 并检查 `ok`。下面的 `SERVICE` 是已配置的[服务绑定](/docs/guides/component-workers.html)，不需要公网出站权限。
 
@@ -87,14 +121,14 @@ export default {
 };
 ```
 
-[Cloudflare 的重定向说明](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling)适用于已实现该功能的版本。krun 当前的兼容日期上限是 `2026-09-28`，锁定的 workerd 不识别 `fetch_redirect_error`。启用 `nodejs_compat` 也不会改变这个限制。
+[Cloudflare 的重定向说明](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling)适用于支持该模式的引擎。请核对运行池实际镜像，旧版镜像可能不识别新开关。
 
 ### 在本地检查请求参数
 
-准备 Node.js 24 和 npm，在空目录执行以下命令。安装依赖后，测试只构造请求，不访问示例域名。将 `redirect` 改成 `"error"` 可复现异常，进程应以非零状态退出。
+准备 Node.js 24 和 npm，在空目录执行以下命令。安装依赖后，测试只构造请求，不访问示例域名。将 `redirect` 改成 `"error"` 可复现旧日期的异常。保持 `"error"` 并将日期改为 `2026-12-22`，或在 flags 中追加 `"fetch_redirect_error"`，测试应再次通过。
 
 ```sh
-npm install --no-save workerd@1.20261116.1
+npm install --no-save workerd@1.20261225.1
 cat > redirect.capnp <<'CAPNP'
 using W = import "/workerd/workerd.capnp";
 const config :W.Config = (
@@ -154,9 +188,9 @@ JS
 
 - 以 krun 组件文档明确列出的 binding、方法和参数范围为准；官方文档用于查询写法，不代表 krun 支持其中全部能力。
 - 先检查项目实际配置的 binding 名称、compatibility date 和 flags；不要自行升级兼容日期或添加未经验证的 flags。
-- 当前 Request 和 fetch 支持 redirect 为 follow 或 manual。禁止跟随跳转时使用 `redirect: "manual"` 并检查 `response.ok`。使用 `redirect: "error"` 会在发出请求前失败。
+- 跳转可用 follow 和 manual。redirect 为 error 时需要日期至少 2026-12-22 或 fetch_redirect_error。旧版兼容方案是用 `redirect: "manual"` 并检查状态。
 - 业务 Worker 没有默认的公网出站权限，不要依赖全局 fetch(url) 访问外部服务；它与接收请求的 fetch handler 不同。
-- 服务绑定使用 `env.SERVICE.fetch(request)`，调用同一组织内目标 Worker 的默认 HTTP 入口。只使用项目已配置的绑定。
+- 服务绑定使用 `env.SERVICE.fetch(request)`，调用同一组织内目标 Worker 的默认或具名 HTTP 入口。只使用项目已配置的绑定。
 - 不要假设支持 GeoIP/ASN 等完整 request.cf 字段、KV、D1、Durable Objects、Queues 或定时触发器。
 - R2 列表处理分页，对象读取处理 null 和无 body；Cache miss 必须有回退，不能依赖跨实例共享或持久化缓存。
 - R2 list 每页最多 64 项，批量 delete 最多 1000 项；支持 `startAfter`、读组合条件及非流式 PUT checksum，条件写只支持单个 `etagMatches` 或 `etagDoesNotMatch: "*"`，不支持 SSE-C、流式 PUT checksum 或写组合/日期条件，不因官方文档列出某个参数就假设 krun 支持。

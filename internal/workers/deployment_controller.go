@@ -144,8 +144,12 @@ func (w *Controller) validateOperation(ctx context.Context, op domain.WorkerOper
 		if !ok {
 			return fail("Artifact unavailable")
 		}
-		if _, err := w.ArtifactCode(ctx, artifact); err != nil {
+		code, err := w.ArtifactCode(ctx, artifact)
+		if err != nil {
 			return fail("Artifact validation failed: " + err.Error())
+		}
+		if err := checkVersionBindings(code, version); err != nil {
+			return fail(err.Error())
 		}
 		if len(version.HyperdriveBindings) != 0 {
 			needsServingCheck = true

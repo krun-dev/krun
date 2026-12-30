@@ -1052,38 +1052,45 @@ test("system administrators can read runtime pool configuration without an organ
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`Hyperdrive can create a configuration in ${theme} mode`, async ({ page }) => {
-    await page.addInitScript((value) => localStorage.setItem("krun.theme", value), theme);
-    await fixture(page, createFixture);
-    const items = [];
-    await page.route("**/api/v1/cloudflare/client/v4/accounts/ws-a/hyperdrive/configs", async (route) => {
-      if (route.request().method() === "POST") {
-        const body = route.request().postDataJSON();
-        expect(body.origin.password).toBe("fixture-password");
-        const { password, ...origin } = body.origin;
-        expect(route.request().headers()["x-csrf-token"]).toBe("ui-fixture");
-        items.push({ id: "a".repeat(32), name: body.name, origin });
-        await route.fulfill({ json: { success: true, result: items.at(-1) } });
-      } else {
-        await route.fulfill({ json: { success: true, result: items } });
-      }
+  for (const scheme of ["mysql", "postgresql"]) {
+    test(`Hyperdrive can create a configuration for ${scheme} in ${theme} mode`, async ({ page }) => {
+      await page.addInitScript((value) => localStorage.setItem("krun.theme", value), theme);
+      await fixture(page, createFixture);
+      const items = [];
+      await page.route("**/api/v1/cloudflare/client/v4/accounts/ws-a/hyperdrive/configs", async (route) => {
+        if (route.request().method() === "POST") {
+          const body = route.request().postDataJSON();
+          expect(body.origin.scheme).toBe(scheme);
+          expect(body.origin.port).toBe(scheme === "mysql" ? 3306 : 5432);
+          expect(body.origin.password).toBe("fixture-password");
+          const { password, ...origin } = body.origin;
+          expect(route.request().headers()["x-csrf-token"]).toBe("ui-fixture");
+          items.push({ id: "a".repeat(32), name: body.name, origin });
+          await route.fulfill({ json: { success: true, result: items.at(-1) } });
+        } else {
+          await route.fulfill({ json: { success: true, result: items } });
+        }
+      });
+      await page.goto(origin + "/?page=workspaces&workspace=org-a&workspace_resource=hyperdrive");
+      await expect(page.getByRole("heading", { name: "Hyperdrive", exact: true })).toBeVisible();
+      await expect
+        .poll(() => page.locator("html").evaluate((element) => element.classList.contains("dark")))
+        .toBe(theme === "dark");
+      await chooseCreationWorkspace(page, "创建 Hyperdrive 配置");
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("名称").fill("orders");
+      await expect(dialog.getByLabel("端口")).toHaveValue("5432");
+      await dialog.getByLabel("数据库类型").selectOption(scheme);
+      await expect(dialog.getByLabel("端口")).toHaveValue(scheme === "mysql" ? "3306" : "5432");
+      await dialog.getByLabel("源库域名").fill("orders.example.test");
+      await dialog.getByLabel("库名").fill("orders");
+      await dialog.getByLabel("源库用户名").fill("app");
+      await dialog.getByLabel("源库密码").fill("fixture-password");
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(page.getByRole("cell", { name: "orders", exact: true })).toBeVisible();
+      await expect(page.getByText("fixture-password")).toHaveCount(0);
     });
-    await page.goto(origin + "/?page=workspaces&workspace=org-a&workspace_resource=hyperdrive");
-    await expect(page.getByRole("heading", { name: "Hyperdrive", exact: true })).toBeVisible();
-    await expect
-      .poll(() => page.locator("html").evaluate((element) => element.classList.contains("dark")))
-      .toBe(theme === "dark");
-    await chooseCreationWorkspace(page, "创建 Hyperdrive 配置");
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("名称").fill("orders");
-    await dialog.getByLabel("源库域名").fill("orders.example.test");
-    await dialog.getByLabel("库名").fill("orders");
-    await dialog.getByLabel("源库用户名").fill("app");
-    await dialog.getByLabel("源库密码").fill("fixture-password");
-    await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByRole("cell", { name: "orders", exact: true })).toBeVisible();
-    await expect(page.getByText("fixture-password")).toHaveCount(0);
-  });
+  }
 }
 
 for (const mode of ["light", "dark", "mobile"]) {

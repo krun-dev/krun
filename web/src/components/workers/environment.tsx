@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
 import { shortID, type Environment, type WorkerData, type WorkerDomain } from "@/lib/workers";
+import { ServiceEditor, serviceRows, servicePayload } from "./cf-settings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { workerURL } from "./shared";
@@ -43,17 +44,20 @@ export function EnvironmentSettings({
     setHyperdriveBindings,
     reset,
   } = draft;
+  const [services, setServices] = useState(() => serviceRows(env));
   const [revision, setRevision] = useState(env.configuration_revision);
   const [busy, setBusy] = useState(false);
   const domainLabel = (id: string) =>
     domains.find((d) => d.id === id)?.label || domains.find((d) => d.id === id)?.domain || id;
   const current = env.version_id ? data.versions[env.version_id] : undefined;
   const stale = revision !== env.configuration_revision;
-  async function save(section: ConfigSection) {
+  async function save(section: ConfigSection | "services") {
     setBusy(true);
     try {
       const result = await api<Environment>(base + "/environments/" + env.name, "PATCH", {
-        ...environmentConfigPatch(section, env, draft),
+        ...(section === "services"
+          ? { service_bindings: servicePayload(services) }
+          : environmentConfigPatch(section, env, draft)),
         expected_revision: revision,
       });
       setRevision(result.configuration_revision);
@@ -174,6 +178,12 @@ export function EnvironmentSettings({
           disabled={busy || active || stale}
           onSave={() => void save("hyperdrive")}
         />
+        <ServiceEditor
+          rows={services}
+          change={setServices}
+          disabled={busy || active || stale}
+          save={() => void save("services")}
+        />
         {stale ? (
           <p
             role="alert"
@@ -188,6 +198,7 @@ export function EnvironmentSettings({
             disabled={busy || active}
             onClick={() => {
               reset(env);
+              setServices(serviceRows(env));
               setRevision(env.configuration_revision);
             }}
           >

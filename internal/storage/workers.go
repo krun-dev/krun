@@ -122,9 +122,9 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			}
 			if !existed {
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_workers
-					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
-					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.SiteBarRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled)
+					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled,script_settings)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
+					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.SiteBarRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled, svc.ScriptSettings)
 				if err != nil {
 					return err
 				}
@@ -170,6 +170,16 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 			}
 			if tag.RowsAffected() != 1 {
 				return domain.Conflict("REVISION_CONFLICT", "Domain configuration changed")
+			}
+		}
+		if existed && !reflect.DeepEqual(old.ScriptSettings, svc.ScriptSettings) {
+			tag, err := tx.Exec(ctx, `UPDATE krun_workers SET script_settings=$2, updated_at=now()
+ WHERE worker_id=$1 AND script_settings=$3`, id, svc.ScriptSettings, old.ScriptSettings)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return domain.Conflict("REVISION_CONFLICT", "Worker script settings changed")
 			}
 		}
 		if siteBarChanged {

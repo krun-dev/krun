@@ -30,9 +30,11 @@
 STS 云端会话仍限制到当前逻辑桶的固定 prefix
 及本次 read/write/delete/list 操作。禁用桶、跨组织请求不能签发新链接。
 
-所有 API 保持同源 `/api/*`、现有 Session/CSRF 或 Bearer 鉴权。控制面只处理列表、
+所有 API 保持同源 `/api/*`、现有 Session/CSRF 或 Bearer 鉴权。对于原生接口，控制面只处理列表、
 HEAD、删除和签名，不接收文件内容。网络调用在状态快照和授权完成之后执行，不持有
 状态锁或数据库事务。列表、签名和详情不产生逐对象数据库记录。
+
+Wrangler 兼容入口的单对象 PUT 由 Go 服务流式转发，因为客户端的上传流无法通过跳转重放。上限 300 MiB，要求 Content-Length，每进程最多并发 16 次，超出容量返回 503，转发上下文超时 150 秒。网关需按实际容量设置请求体上限和超时，核对服务到签名域名的网络路径及带宽。GET 跳转到短期签名地址，客户端也要能访问该域名。请勿记录签名查询串。原生 CLI 和控制台的文件直传保持不变。
 
 列表 cursor 带 HMAC，绑定组织、bucket ID/revision、store、prefix、delimiter 和
 start_after，一小时失效。不是 S3 continuation token 的透传；不要自行解析或修改。
