@@ -94,6 +94,14 @@ func TestAccessUsesSeparateTransferEndpoint(t *testing.T) {
 			t.Fatalf("unexpected %s signing endpoint", op)
 		}
 	}
+	relay, err := client.RelayUpload(t.Context(), b, "file.txt", 5, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(relay.URL)
+	if err != nil || u.Host != "example-worker-data.tos-s3-cn-beijing.ivolces.com" || u.Query().Get("X-Amz-Signature") == "" || relay.Method != "PUT" {
+		t.Fatal("internal upload must be signed for the storage endpoint")
+	}
 	sdk, _, _, _, err := client.connect(context.Background(), b, domain.StorageList)
 	if err != nil {
 		t.Fatal(err)

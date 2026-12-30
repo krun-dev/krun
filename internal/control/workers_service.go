@@ -49,7 +49,7 @@ func (s *Server) workerRuntimeServiceInvoke(w http.ResponseWriter, r *http.Reque
 	}
 	member := members[serviceInvocationCount.Add(1)%uint64(len(members))]
 	body := http.MaxBytesReader(w, r.Body, 32<<20)
-	response, err := runtimeclient.CallService(r.Context(), s.workers.Http, targetPool, member.IP, target.Host, target.Version, requestURL, r.Method, r.Header, body)
+	response, err := runtimeclient.CallService(r.Context(), s.workers.Http, targetPool, member.IP, target.Host, target.Version, target.Entrypoint, requestURL, r.Method, r.Header, body)
 	if err != nil {
 		s.writeError(w, r, problem(503, "WORKER_UNAVAILABLE", "Service invocation failed"))
 		return

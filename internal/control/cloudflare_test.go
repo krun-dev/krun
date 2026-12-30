@@ -163,3 +163,97 @@ func TestCloudflareDoesNotResurrectDeletedWorkerID(t *testing.T) {
 		t.Fatal("deleted Worker identity was resurrected")
 	}
 }
+
+func TestCloudflareScriptSettings(t *testing.T) {
+	s, _, base := cfTestServer(t)
+	path := base + "/script-settings"
+	if res := request(s, "PATCH", path, "krun_cli_viewer", `{"tags":["viewer"]}`); res.Code != http.StatusForbidden {
+		t.Fatalf("viewer PATCH status: %d", res.Code)
+	}
+	patch := func(body string) int {
+		res := request(s, "PATCH", path, "krun_cli_admin", body)
+		if res.Code != 200 {
+			t.Log(res.Body.String())
+		}
+		return res.Code
+	}
+	if patch(`{"tags":["team:demo"],"observability":{"enabled":true,"head_sampling_rate":0.2},"tail_consumers":[],"logpush":false}`) != 200 ||
+		patch(`{"observability":{"logs":{"head_sampling_rate":0}}}`) != 200 {
+		t.Fatal("cannot patch settings")
+	}
+	if patch(`{"tags":["hidden"],"logpush":true}`) != 422 || patch(`{"observability":{"head_sampling_rate":2}}`) < 400 {
+		t.Fatal("invalid settings accepted")
+	}
+	res := request(s, "GET", path, "krun_cli_admin", "")
+	if res.Code != 200 || !strings.Contains(res.Body.String(), `"tags":["team:demo"]`) || !strings.Contains(res.Body.String(), `"head_sampling_rate":0`) {
+		t.Fatal(res.Body.String())
+	}
+}
+
+func TestScriptSettingsFirstWriteConflict(t *testing.T) {
+	s, _ := serverWithFixture(t, func(st *State) {
+		workerFixture(st)
+		res := st.Resources["svc-a"]
+		res.Locator = "fixture"
+		st.Resources[res.ID] = res
+	})
+	s.Config.Workers = testWorkersConfig()
+	s.routes()
+	path := cfPrefix + "/accounts/" + workerTestWS + "/workers/scripts/fixture/script-settings"
+	patch := func(body string) *httptest.ResponseRecorder { return request(s, "PATCH", path, "krun_cli_admin", body) }
+	// The first request has loaded a missing row. Complete a second request
+	// before the first persists its snapshot, without timing either goroutine.
+	decode := s.cf.DecodeBody
+	raced := false
+	s.cf.DecodeBody = func(r *http.Request, v any) error {
+		if !raced {
+			raced = true
+			if out := patch(`{"tags":[]}`); out.Code != 200 {
+				t.Fatalf("default write: %d %s", out.Code, out.Body)
+			}
+		}
+		return decode(r, v)
+	}
+	const change = `{"tags":["first"]}`
+	if out := patch(change); !raced || out.Code != 409 {
+		t.Fatalf("first write: %d %s", out.Code, out.Body)
+	}
+	if out := patch(change); out.Code != 200 {
+		t.Fatal(out.Body)
+	}
+	if out := request(s, "GET", path, "krun_cli_admin", ""); out.Code != 200 || !strings.Contains(out.Body.String(), `"tags":["first"]`) {
+		t.Fatal(out.Body)
+	}
+}
+
+func TestScriptSettingsWranglerDefaults(t *testing.T) {
+	s, store, base := cfTestServer(t)
+	path := base + "/script-settings"
+	patch := func(body string, want int) {
+		t.Helper()
+		if res := request(s, "PATCH", path, "krun_cli_admin", body); res.Code != want {
+			t.Errorf("want %d got %d: %s", want, res.Code, res.Body)
+		}
+	}
+	patch(`{"observability":{"enabled":true,"redact_query_string":false,"logs":{"enabled":true,"invocation_logs":true,"persist":true,"head_sampling_rate":0.25,"destinations":[]},"traces":{"enabled":false,"persist":true,"head_sampling_rate":1,"destinations":[]}}}`, 200)
+	for _, obs := range []string{`"logs":{"destinations":["external"]}`, `"traces":{"destinations":["external"]}`, `"logs":{"invocation_logs":false}`, `"logs":{"persist":false}`, `"redact_query_string":true`, `"traces":{"enabled":true}`} {
+		patch(`{"tags":["unapplied"],"observability":{`+obs+`}}`, 422)
+	}
+	patch(`{"observability":{"traces":{"head_sampling_rate":1.5}}}`, 422)
+	patch(`{"observability":{"logs":{"typo":true}}}`, 400)
+	version := func() string {
+		var xmin string
+		if err := postgresTestPool(store).QueryRow(t.Context(), "SELECT xmin::text FROM krun_workers WHERE worker_id='svc-a'").Scan(&xmin); err != nil {
+			t.Fatal(err)
+		}
+		return xmin
+	}
+	before := version()
+	patch(`{"tags":[]}`, 200)
+	if version() != before {
+		t.Error("empty tags rewrote unchanged settings")
+	}
+	if out := request(s, "GET", path, "krun_cli_admin", ""); out.Code != 200 || !strings.Contains(out.Body.String(), `"head_sampling_rate":0.25`) || !strings.Contains(out.Body.String(), `"tags":[]`) {
+		t.Fatal(out.Body)
+	}
+}

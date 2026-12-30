@@ -212,6 +212,8 @@ const (
 
 var WorkerCompatibilityDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
+var bindingRequirementName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
 var WorkerCompatibilityFlag = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // NormalizeWorkerCompatibility makes runtime semantics immutable build input.
@@ -245,6 +247,9 @@ func NormalizeWorkerCompatibility(date string, flags []string) (string, []string
 		}
 		seen[flag] = true
 		out = append(out, flag)
+	}
+	if seen["assets_navigation_has_no_effect"] && seen["assets_navigation_prefers_asset_serving"] {
+		return "", nil, fmt.Errorf("conflicting static asset navigation flags")
 	}
 	sort.Strings(out)
 	return date, out, nil

@@ -21,7 +21,7 @@ func MigrateWithTraffic(ctx context.Context, dsn string) (bool, error) {
 	}
 	// The execution plan below references individual statements of this exact
 	// migration. It is not a SQL parser or a general maintenance override.
-	if len(ms) != 10 || ms[9].checksum != "083176bd1af1768945e05b6fcf81c9341b4146bfe83a4e5c36fc59816bee8cf6" {
+	if len(ms) != 11 || ms[9].checksum != "083176bd1af1768945e05b6fcf81c9341b4146bfe83a4e5c36fc59816bee8cf6" {
 		return false, errors.New("unsupported traffic migration")
 	}
 	pool, err := openPostgresPool(ctx, dsn)
@@ -140,7 +140,7 @@ func expandInstances(ctx context.Context, c *pgx.Conn, m sqlMigration) error {
 	// Only constant defaults are added here. A volatile UUID default on
 	// ADD COLUMN would rewrite the entire heap with readers locked out.
 	for _, q := range []string{ddl.addEnv, ddl.addVersion} {
-		if err := retryTrafficDDL(ctx, func() error { _, err := c.Exec(ctx, q); return err }); err != nil {
+		if err := retryTrafficDDL(ctx, 100*time.Millisecond, func() error { _, err := c.Exec(ctx, q); return err }); err != nil {
 			return err
 		}
 	}
@@ -214,7 +214,9 @@ func sealInstances(ctx context.Context, tx pgx.Tx, helper uint32, m sqlMigration
 	}
 	// Take both metadata locks before changing either table. On contention
 	// release the first lock at the savepoint and give readers priority.
-	if err := retryTrafficDDL(ctx, func() error {
+	// NOWAIT needs to catch a gap between traffic reads. Poll more often
+	// than the blocking ADD COLUMN step without extending the retry window.
+	if err := retryTrafficDDL(ctx, 10*time.Millisecond, func() error {
 		sub, err := tx.Begin(ctx)
 		if err != nil {
 			return err
@@ -235,17 +237,18 @@ func sealInstances(ctx context.Context, tx pgx.Tx, helper uint32, m sqlMigration
 	return recordMigration(ctx, tx, m)
 }
 
-func retryTrafficDDL(ctx context.Context, run func() error) error {
-	for n := 0; ; n++ {
+func retryTrafficDDL(ctx context.Context, interval time.Duration, run func() error) error {
+	deadline := time.Now().Add(400 * time.Millisecond)
+	for {
 		err := run()
 		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != "55P03" || n == 4 {
+		if !errors.As(err, &pg) || pg.Code != "55P03" || !time.Now().Before(deadline) {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(min(interval, time.Until(deadline))):
 		}
 	}
 }

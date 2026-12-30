@@ -163,7 +163,11 @@ func Bindings(env domain.WorkerEnvironment) []any {
 	}
 	for _, name := range slices.Sorted(maps.Keys(env.ServiceBindings)) {
 		binding := env.ServiceBindings[name]
-		out = append(out, map[string]any{"name": name, "type": "service", "service": binding.Service, "environment": binding.Environment})
+		item := map[string]any{"name": name, "type": "service", "service": binding.Service, "environment": binding.Environment}
+		if binding.Entrypoint != "" {
+			item["entrypoint"] = binding.Entrypoint
+		}
+		out = append(out, item)
 	}
 	for _, name := range slices.Sorted(maps.Keys(env.HyperdriveBindings)) {
 		out = append(out, map[string]any{"name": name, "type": "hyperdrive", "id": env.HyperdriveBindings[name]})
@@ -245,6 +249,7 @@ func (s *Server) cfScriptDetails(st *domain.State, p authorization.Principal, r 
 	workerID := r.PathValue("resource")
 	version := st.Workers.Versions[env.Version]
 	settings := map[string]any{"bindings": Bindings(env), "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "logpush": false, "tail_consumers": []any{}}
+	maps.Copy(settings, scriptSettingsView(service.ScriptSettings))
 	subdomain := s.cfSubdomain(r, service, env)
 	if strings.HasSuffix(r.URL.Path, "/settings") || strings.HasSuffix(r.URL.Path, "/script-settings") {
 		return settings, 200, nil
@@ -260,7 +265,7 @@ func (s *Server) cfScriptDetails(st *domain.State, p authorization.Principal, r 
 	if deployedFrom == "" {
 		deployedFrom = "api"
 	}
-	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "last_deployed_from": deployedFrom, "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
+	return map[string]any{"id": name, "name": name, "tag": workerID, "subdomain": subdomain, "previews_base_config": map[string]any{"env": cfEnvBindings(base)}, "default_environment": map[string]any{"environment": "production", "script": map[string]any{"id": name, "tag": workerID, "tags": settings["tags"], "last_deployed_from": deployedFrom, "compatibility_date": version.CompatibilityDate, "compatibility_flags": version.CompatibilityFlags, "bindings": Bindings(env)}}}, 200, nil
 }
 func versionBindings(v domain.WorkerVersion) []any {
 	return Bindings(domain.EnvironmentBindingsFromVersion(v))

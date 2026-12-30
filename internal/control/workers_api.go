@@ -108,6 +108,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerWorker(worker, "POST", "/environments/{environment}/local-builds", localProjectUploadDeadline(protectWithBodyLimit(false, s.Config.Workers.EffectiveLimits().LocalUploadRequestMaxBytes(), s.workerLocalBuildCreate)))
 	registerWorker(worker, "GET", "/builds", protect(false, s.workerBuildList))
 	registerWorker(worker, "GET", "/builds/{build}", protect(false, s.workerBuildGet))
+	registerWorker(worker, "GET", "/builds/{build}/preflight", protect(false, s.workerBuildPreflight))
 	registerWorker(worker, "GET", "/builds/{build}/logs", protect(false, s.workerBuildLogs))
 	registerWorker(worker, "GET", "/builds/{build}/source", protect(false, s.workerBuildSource))
 	registerWorker(worker, "GET", "/overview", protect(false, s.workerOverview))
@@ -188,6 +189,38 @@ func (s *Server) workerBuildList(st *State, p Principal, r *http.Request) (any, 
 func (s *Server) workerBuildGet(st *State, p Principal, r *http.Request) (any, int, error) {
 	out, outcome, err := s.workerApplication(r).WorkerBuildGet(r.Context(), st, p, workerRef(r))
 	return out, workerHTTPStatus(outcome), err
+}
+
+func (s *Server) workerBuildPreflight(st *State, p Principal, r *http.Request) (any, int, error) {
+	app := s.workerApplication(r)
+	ref := workerRef(r)
+	build, err := app.WorkerGetBuild(st, p, ref, "worker.version.read")
+	if err != nil {
+		return nil, 0, err
+	}
+	name := r.URL.Query().Get("environment")
+	if name == "" {
+		name = build.Environment
+	}
+	target, err := app.WorkerTarget(st, ref, name, "worker.publish", p)
+	if err != nil {
+		return nil, 0, err
+	}
+	env, ok := app.WorkerView(st, target).Environments[name]
+	if !ok {
+		return nil, 0, problem(404, "RESOURCE_NOT_FOUND", "Environment unavailable")
+	}
+	a, ok := st.Workers.Artifacts[build.Artifact]
+	if !ok || a.Organization != build.Organization || a.State != "finalized" || build.State != "succeeded" || s.workers == nil {
+		return nil, 0, problem(409, "BUILD_NOT_READY", "Build must have a finalized artifact")
+	}
+	return deferredResponse{run: func(ctx context.Context) (any, int, error) {
+		code, err := s.workers.ArtifactCode(ctx, a)
+		if err != nil {
+			return nil, 0, problem(503, "ARTIFACT_UNAVAILABLE", "Cannot read build artifact")
+		}
+		return workerapp.Preflight(code.Requirements, env), 200, nil
+	}}, 200, nil
 }
 
 func (s *Server) workerBuildLogs(st *State, p Principal, r *http.Request) (any, int, error) {

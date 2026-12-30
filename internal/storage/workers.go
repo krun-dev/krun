@@ -249,6 +249,7 @@ func writeWorkers(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState) er
 func writeWorkersWithInstances(ctx context.Context, tx pgx.Tx, bw, aw *domain.WorkerState, writtenInstances map[envInstanceKey]string) error {
 	for id, svc := range aw.Workers {
 		old, existed := bw.Workers[id]
+		settingsChanged := !reflect.DeepEqual(old.ScriptSettings, svc.ScriptSettings)
 		repositoryChanged := !existed || old.RepositoryRevision != svc.RepositoryRevision || !reflect.DeepEqual(old.Repository, svc.Repository)
 		domainsChanged := existed && old.DomainsRevision != svc.DomainsRevision
 		siteBarChanged := existed && old.SiteBarRevision != svc.SiteBarRevision
@@ -273,18 +274,18 @@ func writeWorkersWithInstances(ctx context.Context, tx pgx.Tx, bw, aw *domain.Wo
 			}
 			if !existed {
 				tag, err := tx.Exec(ctx, `INSERT INTO krun_workers
-					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
-					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.SiteBarRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled)
+					(worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, preview_urls_disabled, site_bar_disabled,script_settings)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (worker_id) DO NOTHING`, id, svc.Organization,
+					svc.NetworkProfile, repository, domainsJSON, svc.RepositoryRevision, svc.DomainsRevision, svc.SiteBarRevision, svc.PreviewRevision, svc.WorkersDevDisabled, svc.PreviewURLsDisabled, svc.SiteBarDisabled, svc.ScriptSettings)
 				if err != nil {
 					return err
 				}
 				// A default row may be materialised by two otherwise independent
 				// requests (for example, the first two builds). That insert is
-				// idempotent. A repository mutation, however, promises CAS semantics
-				// for expected_revision=0 and only one writer may win.
-				if tag.RowsAffected() == 0 && (svc.RepositoryRevision != 0 || svc.Repository != nil || svc.DomainsRevision != 0 || svc.SiteBarRevision != 0 || svc.PreviewRevision != 0) {
-					return domain.Conflict("REVISION_CONFLICT", "Repository configuration changed")
+				// idempotent. A non-default mutation must report a lost insert,
+				// since only an existing row goes through the UPDATE checks below.
+				if tag.RowsAffected() == 0 && (svc.RepositoryRevision != 0 || svc.Repository != nil || svc.DomainsRevision != 0 || svc.SiteBarRevision != 0 || svc.PreviewRevision != 0 || settingsChanged) {
+					return domain.Conflict("REVISION_CONFLICT", "Worker configuration changed")
 				}
 			} else {
 				if svc.RepositoryRevision != old.RepositoryRevision+1 {
@@ -321,6 +322,16 @@ func writeWorkersWithInstances(ctx context.Context, tx pgx.Tx, bw, aw *domain.Wo
 			}
 			if tag.RowsAffected() != 1 {
 				return domain.Conflict("REVISION_CONFLICT", "Domain configuration changed")
+			}
+		}
+		if existed && settingsChanged {
+			tag, err := tx.Exec(ctx, `UPDATE krun_workers SET script_settings=$2, updated_at=now()
+ WHERE worker_id=$1 AND script_settings=$3`, id, svc.ScriptSettings, old.ScriptSettings)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return domain.Conflict("REVISION_CONFLICT", "Worker script settings changed")
 			}
 		}
 		if siteBarChanged {

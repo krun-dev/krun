@@ -2,6 +2,8 @@ package domain
 
 import (
 	"maps"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -112,7 +114,26 @@ type WorkerEnvironment struct {
 	Confirmed          string `json:"confirmed_version_id,omitempty"`
 }
 
+// Script settings are mutable across deployments. A nil switch or rate keeps
+// the existing runtime default (enabled, sampling every invocation).
+type WorkerScriptSettings struct {
+	Tags         []string `json:"tags,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+	SamplingRate *float64 `json:"sampling_rate,omitempty"`
+}
+
+func (s WorkerScriptSettings) LogRate() float64 {
+	if s.Enabled != nil && !*s.Enabled {
+		return 0
+	}
+	if s.SamplingRate != nil {
+		return *s.SamplingRate
+	}
+	return 1
+}
+
 type Worker struct {
+	ScriptSettings      WorkerScriptSettings    `json:"-"`
 	AddressName         string                  `json:"address_name,omitempty"`
 	SiteBarDisabled     bool                    `json:"-"`
 	WorkersDevDisabled  bool                    `json:"-"`
@@ -283,7 +304,14 @@ type WorkerStep struct {
 // WorkerFullWeight is 100 percent in thousandths of a percentage point.
 const WorkerFullWeight = 100000
 
+var serviceEntryName = regexp.MustCompile("^[A-Za-z_$][A-Za-z0-9_$]{0,127}$")
+
+func ValidServiceEntrypoint(name string) bool {
+	return name == "" || (serviceEntryName.MatchString(name) && !strings.HasPrefix(name, "Krun") && name != "__proto__" && name != "constructor" && name != "prototype")
+}
+
 type WorkerServiceBinding struct {
+	Entrypoint  string       `json:"entrypoint,omitempty"`
 	GrantedBy   *WorkerActor `json:"granted_by,omitempty"`
 	Worker      string       `json:"worker_id"`
 	Service     string       `json:"service,omitempty"`

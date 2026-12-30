@@ -17,7 +17,7 @@ export default {
 
 运行时使用项目配置的 compatibility date 和 flags。业务 Worker 没有默认的公网出站权限，不要依赖全局 `fetch()` 调用外部服务；需要读取静态资源或对象存储时，使用已配置的 binding。
 
-请求的 `redirect` 支持 `follow` 和 `manual`。需要拒绝跳转时，使用 `manual` 并显式检查响应状态，见[请求重定向和本地验证](/docs/guides/workers-runtime-compatibility.html#请求重定向)。
+在 `2026-12-25` 引擎中，请求的 `redirect` 支持 `follow` 和 `manual`。`error` 自兼容日期 `2026-12-22` 起默认可用，旧日期需显式开启 `fetch_redirect_error`。见[请求重定向和本地验证](/docs/guides/workers-runtime-compatibility.html#请求重定向与兼容日期)。
 
 要在业务代码运行前要求访客登录、限制指定成员或允许机器调用，见 [Krun Access](/docs/guides/workers-access.html)。
 
@@ -32,7 +32,7 @@ export default {
 | 版本元数据 | `env.VERSION` | 配置后可读取 `id`、`tag`、`timestamp` |
 | 静态资产 | `env.ASSETS.fetch(request)` | 读取当前版本打包的静态文件；需配置 `assets.binding` |
 | R2 桶 | `env.BUCKET` | 需配置 `r2_buckets` 并绑定已启用的逻辑桶；方法见 [对象存储](/docs/guides/component-object-storage.html) |
-| 服务绑定 | `env.SERVICE.fetch(request)` | 调用同一组织内目标 Worker 的默认 HTTP 入口。Wrangler 使用 `services` 配置并跟随目标部署。 [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html) |
+| 服务绑定 | `env.SERVICE.fetch(request)` | 调用同一组织内目标 Worker 的默认或具名 HTTP 入口。Wrangler 使用 `services` 配置并跟随目标部署。 [Wrangler 配置兼容范围](/docs/guides/wrangler-configuration.html) |
 
 这些名称只是示例，实际名称由项目或环境配置决定。
 

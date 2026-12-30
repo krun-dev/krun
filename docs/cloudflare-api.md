@@ -92,7 +92,7 @@ npx wrangler@4.173.1 logout
 
 使用现有 krun 登录页和独立授权确认页；同意后回到 Wrangler 的 localhost 回调。
 Token 自动刷新、退出撤销、scope 和用户当前权限取交集。Wrangler 默认申请其全部产品
-scopes，krun 只签发已支持的子集；`whoami` 对未签发的其他产品权限可能显示提示。Wrangler 的 `login --device`
+scopes，krun 只签发已支持的子集。Wrangler 4.173.1 默认请求的 `billing:write` 会被过滤，未知 scope 仍会触发 `invalid_scope`。`whoami` 对未签发的其他产品权限可能显示提示。Wrangler 的 `login --device`
 将授权端点固定在根级 `/oauth2/device/auth`，当前没有绕过 `/api/` 路由契约提供该路径；
 krun CLI 自身的 `login --device` 使用同一 issuer 的规范 `/api/auth/` 接口。
 
@@ -111,7 +111,7 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `GET/POST /accounts/{account}/tokens`、`GET/PUT/DELETE .../tokens/{token}` | 查询、创建、改名、收窄策略和撤销 Workspace 机器 Key |
 | `GET .../tokens/permission_groups`、`GET .../tokens/verify`、`PUT .../tokens/{token}/value` | 查可用权限组、使用当前机器 Key 验证、轮换 |
 | `GET/POST /accounts/{account}/r2/buckets`、`GET .../buckets/{name}`、`GET .../buckets/{name}/objects` | Workspace 的 R2 桶目录、创建和对象列表 |
-| `GET/POST /accounts/{account}/hyperdrive/configs`、`GET/PATCH/DELETE .../configs/{id}` | PostgreSQL 托管配置管理 |
+| `GET/POST /accounts/{account}/hyperdrive/configs`、`GET/PATCH/DELETE .../configs/{id}` | PostgreSQL 和 MySQL 托管配置管理 |
 | `GET /accounts/{account}/builds/builds/{build}/logs` | 使用 krun 构建 ID 和游标查询日志，按构建所属环境鉴权 |
 | `GET /accounts/{account}/workers/subdomain` | Wrangler 所需的账户子域元数据 |
 | `GET /accounts/{account}/workers/scripts` | 已登记且有权读取的 Script |
@@ -120,6 +120,7 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `POST /accounts/{account}/workers/assets/upload?base64=true` | 上传 multipart 资产分组；完整上传后取得部署所需 completion token |
 | `POST /accounts/{account}/workers/assets/upload/{hash}` | 上传单个原始资产文件 |
 | `DELETE /accounts/{account}/workers/scripts/{script}` | 删除 Worker 资源，后台清理关联实体 |
+| `PATCH .../scripts/{script}/script-settings` | 需要 `worker.publish`，部分更新 `tags` 和 `observability` 的日志开关、采样率。启用 Logpush、Tail Consumers 或 Traces 返回 422。设置独立于部署和回滚 |
 | `GET .../scripts/{script}/settings`、`.../script-settings` | 配置和脱敏绑定 |
 | `GET/PUT .../scripts/{script}/schedules` | 允许查询空列表和传入 `[]` 清空定时任务，供 Void 静态站点发布使用。krun 不执行 Cron Trigger，非空列表返回 422 |
 | `POST/GET .../scripts/{script}/versions`、`GET .../versions/{id}` | 只上传版本、列出版本、读取版本 |
@@ -142,6 +143,10 @@ Runtime 配置分发和保留期。浏览器会话需要原有 CSRF 校验；CLI
 | `GET/DELETE .../workers/{script}/previews/{name}` | 读取、删除 Preview |
 | `POST .../previews/{name}/deployments` | 上传并部署 Preview |
 | `GET/PATCH .../previews/{name}/deployments/{id}` | 读取或修改 Preview Secret；支持 `latest` |
+
+`PATCH .../script-settings` 只更新传入字段，`tags: []` 清空标签。`observability.logs` 的开关与采样率优先于顶层设置，采样率范围为 0 到 1。首次写入或更新发生冲突时返回 409，重新读取后再提交。
+
+兼容 Wrangler 的默认值 `logs.invocation_logs: true`、`logs.persist: true`、`redact_query_string: false` 和空的 `destinations`。关闭追踪时可以携带 `traces.persist` 和 `traces.head_sampling_rate`，这些字段不会启用追踪。指定非空日志或追踪目标、开启查询串脱敏、单独关闭调用日志或日志持久化会返回 422。未知字段返回 400。
 
 Workspace Token 管理要求 Workspace 管理员 Session。创建请求沿用 `name`、`expires_on` 和
 `policies`。`resources` 使用 `{"com.cloudflare.api.account.<workspace_id>":"*"}`，
@@ -286,12 +291,12 @@ Wrangler 配置中的 `services` 绑定跟随同一组织内目标 Worker 的发
 
 ```json
 {
-  "services": [{ "binding": "CATALOG", "service": "catalog", "environment": "production" }]
+  "services": [{ "binding": "CATALOG", "service": "catalog", "environment": "production", "entrypoint": "Catalog" }]
 }
 ```
 
 krun 原生环境配置的 `service_bindings` 可以指定同一目标环境的 `version_id`，用于固定版本调用。
-默认 HTTP 入口支持同池和跨池。目标被禁用、删除或授权被撤销时，调用失败。需要沿用会话选版时，
+可选 `entrypoint` 对应目标导出的 WorkerEntrypoint 类，缺省调用默认入口。具名入口直接调用该类的 `fetch`，不经目标静态资产路由。仅支持 HTTP 调用，导出名称在请求时解析。默认和具名 HTTP 入口支持同池和跨池。目标被禁用、删除或授权被撤销时，调用失败。需要沿用会话选版时，
 在发给 binding 的 Request 中传入 `Cloudflare-Workers-Version-Key`。
 
 ## 端到端验证
@@ -335,8 +340,13 @@ KRUN_UI_ORIGIN=http://127.0.0.1:4380 \
 `cursor`、`start_after`、`per_page`（1–1000），需要独立 `storage.object.read`。
 返回逻辑 key、size、etag、last_modified，以及 result_info 中的 cursor、delimited 和
 is_truncated、per_page；列表不逐项 HEAD，不包含对象 version 或 HTTP/custom metadata。
-对象内容上传下载使用 [原生直传接口](bucket-objects.md)，不实现经控制面传输对象内容的
-Cloudflare REST GET/PUT 代理。
+`.../objects/{key...}` 支持原版 Wrangler `r2 object put|get|delete --remote`。PUT 按 `storage.object.write` 签名后流式转发，GET 按 `storage.object.read` 返回 302 短期签名地址，DELETE 要求 `storage.object.delete`。仅支持默认 jurisdiction 与 Standard。容量和部署要求见[对象传输](bucket-objects.md)。
+
+## 分批升级
+
+从 0010 升级先执行 `krun-server migrate --online-only --config "$KRUN_CONFIG"` 应用 0011。先升级所有目标池 runtime、supervisor 和 validator，再升级控制面，最后启用新 builder。旧解析器无法加载含 `binding_requirements` 的新产物，旧运行时也没有 `/service-invoke-named`。升级前请核对池里的实际引擎，仓库运行时测试锁定 workerd 1.20261225.1，较早的自建镜像可能不支持新日期或开关。公开 Dockerfile 的 x64 默认镜像保留带逐版本 CPU 和内存指标的定制引擎，镜像内的校验上限为 `2026-11-16`。arm64 默认使用标准引擎，支持至 `2026-12-25`，没有这两项扩展指标。启用新日期或 `fetch_redirect_error` 前，请统一升级目标池。自建新版定制引擎时传入 `KRUN_WORKERD_URL` 和解压后文件的 `KRUN_WORKERD_SHA256`，构建会核对引擎日期为 `2026-12-25`。
+
+原生 `GET .../workers/{worker}/builds/{build}/preflight?environment=production` 要求构建读取和目标发布权限，返回 `ready` 与 `checks`。生成清单仅保存最终配置的类型、名称与服务入口名。[预检与设置示例](../user-docs/src/content/docs/guides/wrangler-configuration.md)
 
 ## 控制台配置版本与兼容接口
 

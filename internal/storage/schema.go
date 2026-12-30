@@ -41,8 +41,8 @@ func initializeStoreForRole(ctx context.Context, pool *pgxpool.Pool, traffic boo
 	if exists {
 		// Only these listeners use the immutable pre-0010 Runtime projection.
 		// Match the entire old ledger, never a prefix of an unknown schema.
-		if traffic && len(migrations) == 10 {
-			if n, e := validateMigrationLedger(ctx, tx, migrations); e == nil && n == 9 {
+		if traffic && len(migrations) == 11 {
+			if n, e := validateMigrationLedger(ctx, tx, migrations); e == nil && (n == 9 || n == 10) {
 				return tx.Commit(ctx)
 			}
 		}

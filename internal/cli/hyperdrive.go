@@ -36,17 +36,17 @@ func (c *Client) hyperdrive(ctx context.Context, args []string) error {
 		operandName = "ID"
 	case "create":
 		operandName = "NAME"
-		f.StringVar(&connStr, "connection-string", "", "PostgreSQL connection string (e.g. postgresql://user:pass@host:5432/db)")
+		f.StringVar(&connStr, "connection-string", "", "PostgreSQL or MySQL connection string (e.g. postgresql://user:pass@host:5432/db)")
 		f.StringVar(&scheme, "scheme", "", "Origin scheme (default: postgresql)")
 		f.StringVar(&host, "host", "", "Origin database host")
-		f.IntVar(&port, "port", 0, "Origin database port (default: 5432)")
+		f.IntVar(&port, "port", 0, "Origin database port (PostgreSQL: 5432, MySQL: 3306)")
 		f.StringVar(&database, "database", "", "Origin database name")
 		f.StringVar(&user, "user", "", "Origin database user")
 		f.StringVar(&password, "password", "", "Origin database password")
 	case "update":
 		operandName = "ID"
 		f.StringVar(&name, "name", "", "Updated configuration name")
-		f.StringVar(&connStr, "connection-string", "", "Updated PostgreSQL connection string")
+		f.StringVar(&connStr, "connection-string", "", "Updated PostgreSQL or MySQL connection string")
 		f.StringVar(&scheme, "scheme", "", "Updated origin scheme")
 		f.StringVar(&host, "host", "", "Updated origin host")
 		f.IntVar(&port, "port", 0, "Updated origin port")
@@ -141,6 +141,9 @@ func buildHyperdriveOrigin(connStr, scheme, host string, port int, database, use
 			originScheme = "postgresql"
 		}
 		originPort := 5432
+		if originScheme == "mysql" {
+			originPort = 3306
+		}
 		if rawPort := u.Port(); rawPort != "" {
 			parsedPort, err := strconv.Atoi(rawPort)
 			if err != nil || parsedPort < 1 || parsedPort > 65535 {

@@ -2,14 +2,17 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/krun-dev/krun/internal/domain"
 )
 
@@ -140,6 +143,24 @@ func TestTrafficUpgrade(t *testing.T) {
 	if err != nil || epoch == "" || len(resources) < 3 {
 		t.Fatalf("legacy route: %v %v", resources, err)
 	}
+	checkScope := func(store *Store, expected string) {
+		t.Helper()
+		_, batch, err := store.RuntimeResources(ctx, "default", []domain.ResourceRef{{Kind: "scope", ID: "w"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range batch {
+			if r.Kind == "scope" && r.ID == "w" {
+				if string(r.Payload) != expected {
+					t.Fatalf("unexpected scope %s, want %s", r.Payload, expected)
+				}
+				return
+			}
+		}
+		t.Fatal("missing worker scope")
+	}
+	original, _ := json.Marshal(domain.RuntimeScope{Allowed: true})
+	checkScope(s, string(original))
 	read := func() error {
 		version, a, e := s.RuntimeVersion(ctx, "v", "default")
 		if e != nil || version.ID != "v" || a.ID != "a" {
@@ -209,11 +230,36 @@ loop:
 	if applied, e := MigrateWithTraffic(ctx, dsn); applied || e != nil {
 		t.Fatal(applied, e)
 	}
+	// Draining writers upgrades only to 0010. Traffic may restart here,
+	// but the new management writer still requires the online migration.
+	if w, e := Open(ctx, dsn, RepositoryTokenKeys{}); e == nil {
+		w.Close()
+		t.Fatal("writer opened 0010")
+	}
+	restarted, err := OpenTraffic(ctx, dsn, RepositoryTokenKeys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	checkScope(restarted, string(original))
+	if applied, e := MigrateSchemaOnline(ctx, dsn); !applied || e != nil {
+		t.Fatalf("0011 online migration: applied=%v err=%v", applied, e)
+	}
+	if err = read(); err != nil {
+		t.Fatal(err)
+	}
 	writer, err := Open(ctx, dsn, RepositoryTokenKeys{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer writer.Close()
+	if _, err = writer.pool.Exec(ctx, `UPDATE krun_workers SET script_settings='{"enabled":false}' WHERE worker_id='w'`); err != nil {
+		t.Fatal(err)
+	}
+	rate := 0.0
+	disabled, _ := json.Marshal(domain.RuntimeScope{Allowed: true, LogRate: &rate})
+	checkScope(s, string(disabled))
+	checkScope(restarted, string(disabled))
 	var ok bool
 	err = writer.pool.QueryRow(ctx, `SELECT
  (SELECT count(*) FROM krun_worker_versions v JOIN krun_worker_environments e USING(worker_id,env_name)
@@ -225,4 +271,30 @@ loop:
 	if err != nil || !ok {
 		t.Fatalf("lost existing state: %v", err)
 	}
+}
+
+func TestTrafficDDLRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		busy := &pgconn.PgError{Code: "55P03"}
+		start := time.Now()
+		err := retryTrafficDDL(t.Context(), 10*time.Millisecond, func() error {
+			// Model a brief gap between continuously arriving traffic reads.
+			elapsed := time.Since(start)
+			if elapsed >= 65*time.Millisecond && elapsed < 85*time.Millisecond {
+				return nil
+			}
+			return busy
+		})
+		if err != nil {
+			t.Fatalf("missed gap between readers: %v", err)
+		}
+		start = time.Now()
+		err = retryTrafficDDL(t.Context(), 10*time.Millisecond, func() error {
+			time.Sleep(3 * time.Millisecond)
+			return busy
+		})
+		if elapsed := time.Since(start); err != busy || elapsed > 403*time.Millisecond {
+			t.Fatalf("long reader: err=%v elapsed=%v", err, elapsed)
+		}
+	})
 }

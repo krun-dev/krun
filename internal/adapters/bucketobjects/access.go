@@ -71,6 +71,17 @@ func metadataHeaders(data envelope) (http.Header, error) {
 }
 
 func (c *Client) Access(ctx context.Context, b domain.WorkerBucket, input domain.BucketObjectAccessInput) (domain.BucketObjectAccess, error) {
+	return c.accessAt(ctx, b, input, c.stores[b.Store].TransferEndpoint())
+}
+
+// RelayUpload signs only the internal PUT made by the control plane. The
+// caller must never return this URL to a client.
+func (c *Client) RelayUpload(ctx context.Context, b domain.WorkerBucket, key string, size int64, metadata map[string]string) (domain.BucketObjectAccess, error) {
+	input := domain.BucketObjectAccessInput{Key: key, Operation: "upload", Size: size, HTTPMetadata: metadata}
+	return c.accessAt(ctx, b, input, c.stores[b.Store].Endpoint)
+}
+
+func (c *Client) accessAt(ctx context.Context, b domain.WorkerBucket, input domain.BucketObjectAccessInput, endpoint string) (domain.BucketObjectAccess, error) {
 	result := domain.BucketObjectAccess{Key: input.Key, Method: http.MethodGet, Headers: map[string]string{}}
 	if !validKey(input.Key, false) {
 		return result, invalid("Invalid object key")
@@ -113,7 +124,7 @@ func (c *Client) Access(ctx context.Context, b domain.WorkerBucket, input domain
 	default:
 		return result, invalid("Unknown object access operation")
 	}
-	sdk, store, prefix, expires, err := c.connectAt(ctx, b, access, c.stores[b.Store].TransferEndpoint())
+	sdk, store, prefix, expires, err := c.connectAt(ctx, b, access, endpoint)
 	if err != nil {
 		return result, err
 	}

@@ -177,14 +177,14 @@ func BindingInput(meta UploadMetadata, preview bool) (workerapp.BindingsInput, e
 			}
 			(*in.R2Buckets)[name] = b.BucketName
 		case "service":
-			if b.Service == "" || (b.Entrypoint != "" && b.Entrypoint != "default") {
-				return domain.Invalid("UNSUPPORTED_BINDING", "Service binding requires a Worker and its default HTTP entrypoint")
+			if b.Service == "" || !domain.ValidServiceEntrypoint(b.Entrypoint) {
+				return domain.Invalid("UNSUPPORTED_BINDING", "Service binding requires a Worker and a valid HTTP entrypoint")
 			}
 			if in.ServiceBindings == nil {
 				service := map[string]domain.WorkerServiceBinding{}
 				in.ServiceBindings = &service
 			}
-			(*in.ServiceBindings)[name] = domain.WorkerServiceBinding{Service: b.Service, Environment: b.Environment}
+			(*in.ServiceBindings)[name] = domain.WorkerServiceBinding{Service: b.Service, Environment: b.Environment, Entrypoint: b.Entrypoint}
 		case "hyperdrive":
 			if b.ID == "" || b.Password != nil || b.ConnectionString != nil {
 				return domain.Problem(422, "UNSUPPORTED_BINDING", "Hyperdrive binding requires a configuration ID")

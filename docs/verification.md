@@ -186,6 +186,11 @@ CI 作业日志和 `cf-compat` 产物包含汇总，产物中的 `report.json` �
 
 ## Workers bindings 兼容测试
 
+`bash scripts/ci/check.sh workers` 验证具名服务入口的构建清单、运行时分发、保留名拦截与缺失导出。`go test ./internal/workers -run Preflight` 覆盖默认入口、具名入口和旧清单。浏览器回归见 `tests/ui/worker-versions.spec.mjs`。
+
+`bash scripts/ci/docker-smoke.sh runtime` 会比对镜像实际引擎与清单解析器的日期上限。x64 和自定义引擎还必须返回正值的逐版本 CPU 与 V8 内存指标。标准 arm64 引擎没有这两项扩展，仍执行真实 supervisor、WebSocket、存储和 Access 测试。
+
+
 Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发布到 krun。下表按 binding 列出用例覆盖的行为和复现入口。
 
 | Binding 或 API | 测试覆盖 | 测试与环境 |
@@ -199,6 +204,10 @@ Wrangler 端到端用例使用仓库固定的 Wrangler 4.173.1，将 Worker 发�
 | 版本灰度 | krun CLI 和原版 Wrangler 验证双版本比例、0% 候选定向验证、调权、发布历史和回滚。真实 Gateway 验证两个分桶 Header 的等价性与优先级、旧资产访问、环境级保留窗口覆盖、缓存隔离和鉴权绕过。 | [krun CLI kind E2E](../deploy/workers-kind/cli.e2e.mjs) · [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) |
 | 服务绑定（`service`） | 同池及跨池的固定版本与跟随发布、并行调用、HTTP 请求透传、分桶键传递、授权撤销与目标删除。 | [Wrangler kind E2E](../deploy/workers-kind/cloudflare.e2e.mjs) · [运行时传输测试](../workers/runtime/test/service.test.mjs) |
 | Cache API（`caches`） | 运行时覆盖 `put`、`match`、`delete`、缓存策略、`cf.cacheKey`、`Vary`、条件和多段 Range 请求，以及不同组织和命名缓存之间的隔离。 | [运行时缓存测试](../workers/runtime/test/cache.test.mjs) |
+
+[构建预检](../internal/workers/preflight_test.go)覆盖已匹配、缺失、暂不支持、人工核对和旧清单。[原版 Wrangler 产物](../workers/runtime/test/wrangler-artifact-smoke.mjs)验证同一 Worker 的 RPC、具名 HTTP 入口和 WebSocket 空闲回显。kind 测试通过实际 Gateway 检查握手、回显与关闭，需先安装 runtime 依赖。运行时套件还验证导航日期与开关、重定向的日期边界和显式启用。
+
+[脚本设置](../internal/control/cloudflare_test.go)检查 PATCH、读回和拒绝不支持的设置。[单对象操作](../internal/control/cloudflare_objects_test.go)用签名存储替身验证对象授权、流式上传及原版 Wrangler 往返。Hyperdrive 覆盖 [MySQL 默认端口](../internal/cli/hyperdrive_test.go)和[控制台创建](../tests/ui/navigation.spec.mjs)，实际数据库连通性仍取决于运行池出网与源库证书。
 
 补充回归覆盖版本地址未部署时的 Hyperdrive、R2 和服务调用权限，路由过期、跨池及禁用拒绝，以及未声明服务绑定的上传保留原授权。见 [Hyperdrive](../internal/control/hyperdrive_postgres_test.go)、[运行时授权](../internal/storage/worker_storage_test.go) 和 [Wrangler 上传](../internal/control/cloudflare_bindings_test.go)。[真实 workerd 测试](../workers/runtime/test/wrangler-artifact-smoke.mjs)在同一实例上模拟首次获取 Hyperdrive 连接信息返回 404，断言请求先返回 503，依赖恢复后同版本重试返回 200。
 

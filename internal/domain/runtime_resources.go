@@ -41,7 +41,8 @@ type RuntimeDeployment struct {
 }
 
 type RuntimeScope struct {
-	Allowed bool `json:"allowed"`
+	LogRate *float64 `json:"log_sample_rate,omitempty"`
+	Allowed bool     `json:"allowed"`
 }
 
 type RuntimePropagation struct {

@@ -268,6 +268,9 @@ func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.Stat
 			return nil, Read, domain.Conflict("STORAGE_BUCKET_UNAVAILABLE", "Bucket is unavailable")
 		}
 	}
+	// Service grants belong to the environment, not the saved configuration.
+	// Validate the combined namespace before changing the draft or version.
+	config.ServiceBindings = current.ServiceBindings
 	if err := ValidateWorkerBindings(config); err != nil {
 		return nil, Read, err
 	}

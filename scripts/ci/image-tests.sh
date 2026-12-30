@@ -18,7 +18,14 @@ case "$1" in
     ;;
   runtime)
     export KRUN_TEST_SUPERVISOR=/usr/local/bin/krun-runtime-supervisor
-    export KRUN_TEST_EXPECT_CPU_METRICS=1 KRUN_TEST_EXPECT_MEMORY_METRICS=1
+    # Compare against the shipped validator, including images on a pinned fork.
+    expected="$(node --input-type=module -e 'import { COMPATIBILITY_DATE_MAX } from "./manifest.js"; console.log(COMPATIBILITY_DATE_MAX)')"
+    node_modules/.bin/workerd --version | grep -Fx "workerd $expected"
+    if [ "$(node -p 'process.arch')" = arm64 ] && [ ! -f /app/.workerd-metrics ]; then
+      echo "Standard ARM64 workerd has no per-version CPU or memory extensions"
+    else
+      export KRUN_TEST_EXPECT_CPU_METRICS=1 KRUN_TEST_EXPECT_MEMORY_METRICS=1
+    fi
     node /app/test/r2-workerd-smoke.mjs
     node /app/test/r2-workerd-smoke.mjs --access
     ;;

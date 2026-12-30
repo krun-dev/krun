@@ -166,7 +166,23 @@ async function fixture(page) {
           },
         ],
       };
+    } else if (path === workerBase + "/environments/production" && request.method() === "PATCH") {
+      state.servicePatch = request.postDataJSON();
+      const bindings = structuredClone(state.servicePatch.service_bindings);
+      for (const binding of Object.values(bindings ?? {})) {
+        binding.environment ||= "production";
+        binding.worker_id ||= "worker-orders";
+        if (binding.entrypoint === "default") delete binding.entrypoint;
+      }
+      Object.assign(production,{ service_bindings:bindings,configuration_revision:production.configuration_revision+1 });
+      data=production;
+    } else if (path.endsWith("/preflight")) {
+      data = state.preflight ?? { ready: true, checks: [] };
+    } else if (path.endsWith("/script-settings")) {
+      if (request.method() === "PATCH") state.settings = request.postDataJSON();
+      data = { success: true, result: state.settings ?? {tags:["team:orders"],observability:{enabled:true,head_sampling_rate:1}} };
     } else if (path === workerBase + "/overview") {
+      state.overviewReads = (state.overviewReads ?? 0) + 1;
       data = {
         builds: state.builds,
         versions: state.omitCreatedFromOverview
@@ -1030,3 +1046,66 @@ test("build history groups identical outputs without changing the selected build
   expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+for (const mode of ["light", "dark", "mobile"]) {
+  async function configure(page) {
+    if (mode === "mobile") await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript((v) => localStorage.setItem("krun.theme", v), mode === "dark" ? "dark" : "light");
+    return fixture(page);
+  }
+  test(`Wrangler preflight blocks a missing binding in ${mode}`, async ({ page }) => {
+    const { state } = await configure(page);
+    state.preflight = {
+      ready: false,
+      checks: [
+        { kind: "vars", name: "MODE", status: "matched" },
+        { kind: "r2_buckets", name: "FILES", status: "matched" },
+        { kind: "services", name: "ORDERS", status: "missing" },
+        { kind: "services", name: "PAY", entrypoint: "Billing", status: "mismatch" },
+      ],
+    };
+    await page.goto(origin + location);
+    await page.getByRole("tab", { name: "构建", exact: true }).click();
+    await page.getByRole("button", { name: "发布", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "发布构建版本" });
+    await expect(dialog.getByText("缺少绑定")).toBeVisible();
+    await expect(dialog.getByText("services.PAY → Billing")).toBeVisible();
+    await expect(dialog.getByText("服务入口不匹配")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "确认发布" })).toBeDisabled();
+    expect(state.deploys).toHaveLength(0);
+  });
+
+  test(`script settings and named service editor in ${mode}`, async ({ page }) => {
+    const { state } = await configure(page);
+    await page.goto(origin + location + "&worker_tab=configurations");
+    await page.getByText("脚本标签与日志采样", { exact: true }).click();
+    const tags = page.getByLabel("脚本标签（每行一个）");
+    await tags.fill("  team:orders  \n\n");
+    await page.getByLabel("日志采样率（0 到 1）").fill("0.25");
+    await page.getByRole("button", { name: "保存脚本设置" }).click();
+    await expect.poll(() => state.settings?.observability.head_sampling_rate).toBe(0.25);
+    await expect(tags).toHaveValue("team:orders");
+    await page.getByText("管理环境草稿", { exact: true }).click();
+    const editor = page.getByRole("region", { name: "服务绑定", exact: true });
+    await editor.getByRole("button", { name: "添加服务绑定" }).click();
+    const before = state.overviewReads;
+    await editor.getByRole("button", { name: "保存服务绑定" }).click();
+    await expect(page.getByText("请填写唯一的绑定名称和目标 Worker。", { exact: true })).toBeVisible();
+    expect(state.servicePatch).toBeUndefined();
+    await editor.getByLabel("绑定名称").fill("ORDERS");
+    await editor.getByLabel("目标 Worker").fill("orders");
+    await editor.getByLabel("HTTP 入口").fill("default");
+    await editor.getByLabel("目标环境").fill("");
+    expect(state.overviewReads).toBe(before);
+    await editor.getByRole("button", { name: "保存服务绑定" }).click();
+    await expect(editor.getByLabel("目标环境")).toHaveValue("production");
+    await expect(editor.getByLabel("HTTP 入口")).toHaveValue("");
+    expect(state.servicePatch.expected_revision).toBe(4);
+    await editor.getByLabel("HTTP 入口").fill("Billing");
+    await editor.getByRole("button", { name: "保存服务绑定" }).click();
+    await expect.poll(() => state.servicePatch?.service_bindings?.ORDERS?.entrypoint).toBe("Billing");
+    expect(state.servicePatch.expected_revision).toBe(5);
+    expect(state.servicePatch.service_bindings.ORDERS.worker_id).toBe("worker-orders");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}

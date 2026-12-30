@@ -9,7 +9,9 @@ package cfcompat
 import (
 	"context"
 	"net/http"
+	"sync"
 
+	"github.com/krun-dev/krun/internal/adapters/bucketobjects"
 	"github.com/krun-dev/krun/internal/authorization"
 	appconfig "github.com/krun-dev/krun/internal/config"
 	"github.com/krun-dev/krun/internal/domain"
@@ -71,10 +73,13 @@ func workerRef(r *http.Request) workerapp.WorkerRef {
 // Server contains the control-plane capabilities the protocol adapter needs.
 // It is assembled by internal/control; cfcompat never imports the HTTP layer.
 type Server struct {
-	Config  *appconfig.Config
-	Store   *storage.Store
-	Workers *workerapp.Controller
-	tails   activeWorkerTails
+	Objects           func() *bucketobjects.Client
+	Config            *appconfig.Config
+	Store             *storage.Store
+	Workers           *workerapp.Controller
+	tails             activeWorkerTails
+	objectUploadOnce  sync.Once
+	objectUploadSlots chan struct{}
 
 	Application func(*http.Request) *workerapp.Service
 	IAM         func() iam.Service

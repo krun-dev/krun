@@ -46,6 +46,7 @@ export default function HyperdrivePage({
   const [error, setError] = useState("");
   const [action, setAction] = useState<FormAction | null>(creation ? { type: "create" } : null);
   const [formError, setFormError] = useState("");
+  const [scheme, setScheme] = useState("postgresql");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export default function HyperdrivePage({
         await cloudflare(path, "POST", {
           name: values.get("name"),
           origin: {
-            scheme: "postgresql",
+            scheme,
             host: values.get("host"),
             port: Number(values.get("port")),
             database: values.get("database"),
@@ -116,7 +117,7 @@ export default function HyperdrivePage({
     <>
       <PageHeader
         title="Hyperdrive"
-        description={t("由 krun 保管 PostgreSQL 源库凭据，为 Worker 提供数据库绑定。")}
+        description={t("为 Worker 配置 PostgreSQL 或 MySQL 直连。")}
       />
       {creation ? null : error ? (
         <p
@@ -149,7 +150,8 @@ export default function HyperdrivePage({
               <TableRow>
                 <TableCell className="font-medium">{item.name}</TableCell>
                 <TableCell>
-                  {item.host}:{item.port}/{item.database}
+                  {item.scheme === "mysql" ? "MySQL" : "PostgreSQL"} · {item.host}:{item.port}/
+                  {item.database}
                 </TableCell>
                 <TableCell>
                   <code>{item.id}</code>
@@ -188,13 +190,13 @@ export default function HyperdrivePage({
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{actionTitle}</DialogTitle>
             <DialogDescription>
               {action?.type === "delete"
                 ? t("删除后，使用此配置的 Worker 无法再建立新的数据库连接。")
-                : t("源库密码由平台保管，Worker 只获得代理接入凭据。")}
+                : t("绑定的 Worker 使用源库凭据直连数据库。")}
             </DialogDescription>
             {creation && (
               <p className="text-sm">
@@ -216,6 +218,17 @@ export default function HyperdrivePage({
                       maxLength={100}
                     />
                   </Field>
+                  <Field label={t("数据库类型")}>
+                    <select
+                      name="scheme"
+                      value={scheme}
+                      onChange={(e) => setScheme(e.target.value)}
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="postgresql">PostgreSQL</option>
+                      <option value="mysql">MySQL</option>
+                    </select>
+                  </Field>
                   <Field label={t("源库域名")}>
                     <Input
                       name="host"
@@ -226,7 +239,8 @@ export default function HyperdrivePage({
                     <Input
                       name="port"
                       type="number"
-                      defaultValue={5432}
+                      key={scheme}
+                      defaultValue={scheme === "mysql" ? 3306 : 5432}
                       min={1}
                       max={65535}
                       required

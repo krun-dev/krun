@@ -1,4 +1,5 @@
 import { readBuildLog } from "../lib/build-logs";
+import { ScriptSettings, BuildPreflight } from "./workers/cf-settings";
 import { BuildInspector, type BuildArtifact } from "./workers/build-inspector";
 import { LocalUpload } from "./workers/local-upload";
 import { AccessPanel } from "./workers/access";
@@ -1136,6 +1137,16 @@ function WorkerDetail({
             value="configurations"
             className="mt-5 grid gap-6"
           >
+            <ScriptSettings
+              key={worker.id}
+              endpoint={
+                cloudflareAccount(organizationBase) +
+                "/workers/scripts/" +
+                encodeURIComponent(worker.locator || worker.name) +
+                "/script-settings"
+              }
+              notify={notify}
+            />
             <ConfigurationsPanel
               key={env.name}
               base={base}
@@ -1304,7 +1315,7 @@ function WorkerDetail({
           if (!v && !busy) setPublish(null);
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t("发布构建版本")}</DialogTitle>
             <DialogDescription>
@@ -1344,14 +1355,17 @@ function WorkerDetail({
               </div>
             </details>
           )}
-          <Button
-            disabled={busy || active || !env?.enabled}
-            onClick={() => {
-              if (publish) void submitVersion(publish);
-            }}
-          >
-            {busy ? t("提交中…") : t("确认发布")}
-          </Button>
+          {publish && env && (
+            <BuildPreflight
+              key={[publish.id, env.name, env.configuration_revision].join("/")}
+              base={base}
+              build={publish.id}
+              environment={env.name}
+              busy={busy}
+              disabled={!!active || !env.enabled}
+              submit={() => void submitVersion(publish)}
+            />
+          )}
         </DialogContent>
       </Dialog>
       <Dialog

@@ -19,6 +19,9 @@ func TestServiceCallRemovesAccessCredentials(t *testing.T) {
 	headers.Add("Cookie", "theme=dark; CF_Authorization=credential")
 	headers.Add("Cookie", "__Host-krun_access_state=state; lang=en")
 	check := serviceCheck(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/service-invoke-named" || r.Header.Get("X-Krun-Service-Entrypoint") != "Named" {
+			t.Fatal("named entrypoint missing")
+		}
 		for k := range headers {
 			if k != "Cookie" && r.Header.Get(k) != "" {
 				t.Errorf("leaked %s", k)
@@ -29,7 +32,7 @@ func TestServiceCallRemovesAccessCredentials(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200}, nil
 	})
-	_, err := CallService(t.Context(), check, config.WorkerRuntimePool{}, "127.0.0.1", "app.test", "", "https://app.test/", "GET", headers, nil)
+	_, err := CallService(t.Context(), check, config.WorkerRuntimePool{}, "127.0.0.1", "app.test", "", "Named", "https://app.test/", "GET", headers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

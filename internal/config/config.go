@@ -176,6 +176,11 @@ func (c *Config) Validate() error {
 	c.PublicURL = strings.TrimSuffix(c.PublicURL, "/")
 	if c.Workers != nil && c.Workers.SiteBarGuideURL == "" {
 		c.Workers.SiteBarGuideURL = c.PublicURL + "/docs/"
+		if c.Development && u.Scheme == "http" {
+			// A loopback URL would refer to the visitor's machine. Match
+			// the runtime fallback and retain HTTPS-only guide validation.
+			c.Workers.SiteBarGuideURL = "https://github.com/krun-dev/krun"
+		}
 	}
 	host := u.Hostname()
 	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()

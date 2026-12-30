@@ -15,6 +15,8 @@ const workersHelp = `Usage: krun workers COMMAND [--org ID] [--workspace ID]
   environments                      Manage production and preview environments
   previews-base                     Configure defaults for new previews
   configurations                    Save and deploy environment configuration snapshots
+  preflight --build ID [--env NAME]  Check Wrangler binding names against the target environment
+  script-settings get|patch NAME    Read or change tags and log sampling (--file JSON)
   site-bar get|enable|disable       Manage the Worker site bar across all environments
   domains                           Inspect and update routing domains
   custom-domains                    Bind or unbind a Worker custom domain
@@ -43,6 +45,34 @@ func (c *Client) workers(ctx context.Context, args []string) error {
 		return c.workerCustomDomains(ctx, rest)
 	case "hostnames":
 		return c.managedHostnames(ctx, rest)
+	case "preflight":
+		f := flags("workers preflight", c.Err)
+		target := c.workerFlags(f)
+		build := f.String("build", "", "Successful build ID")
+		env := f.String("env", "", "Target environment (defaults to build environment)")
+		base, err := target.path(f, rest)
+		if err != nil {
+			return err
+		}
+		if *build == "" {
+			return errors.New("--build is required")
+		}
+		var result struct {
+			Ready  bool                `json:"ready"`
+			Checks []map[string]string `json:"checks"`
+		}
+		if err = c.request(ctx, "GET", base+"/builds/"+url.PathEscape(*build)+"/preflight?environment="+url.QueryEscape(*env), nil, &result, false); err != nil {
+			return err
+		}
+		if err = c.outputJSON(result); err != nil {
+			return err
+		}
+		if !result.Ready {
+			return errors.New("Wrangler preflight failed")
+		}
+		return nil
+	case "script-settings":
+		return c.scriptSettings(ctx, rest)
 	case "site-bar":
 		return c.workerSiteBar(ctx, rest)
 	case "domains", "network":
@@ -277,4 +307,41 @@ func (c *Client) workerSiteBar(ctx context.Context, args []string) error {
 		expected = current.Revision
 	}
 	return c.call(ctx, "PUT", path, map[string]any{"enabled": action == "enable", "expected_revision": expected})
+}
+
+func (c *Client) scriptSettings(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] == "--help" {
+		_, err := fmt.Fprintln(c.Out, "Usage: krun workers script-settings get|patch NAME --workspace ID [--file JSON]")
+		return err
+	}
+	action := args[0]
+	if action != "get" && action != "patch" {
+		return errors.New("expected get or patch")
+	}
+	f := flags("workers script-settings "+action, c.Err)
+	scope := c.resourceFlags(f)
+	file := f.String("file", "", "Settings patch (JSON or YAML)")
+	name, err := parseFlagsWithOperand(f, args[1:], "NAME")
+	if err != nil {
+		return err
+	}
+	account, err := c.resourceAccount(ctx, scope)
+	if err != nil {
+		return err
+	}
+	path := cloudflareAccount(account) + "/workers/scripts/" + url.PathEscape(name) + "/script-settings"
+	if action == "get" {
+		return c.cloudflareCall(ctx, "GET", path, nil)
+	}
+	if *file == "" {
+		return errors.New("--file is required")
+	}
+	var body map[string]any
+	if err := decodeInputFile(*file, &body); err != nil {
+		return err
+	}
+	if body == nil {
+		return errors.New("script settings must be an object")
+	}
+	return c.cloudflareCall(ctx, "PATCH", path, body)
 }

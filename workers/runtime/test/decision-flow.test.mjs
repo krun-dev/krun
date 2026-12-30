@@ -228,7 +228,8 @@ function makeEnv(manifestConfig, fileList, relId = version.id, options = {}) {
       env.__loaderKey = key;
       env.__loaderConfig = loaded;
       return {
-        getEntrypoint() {
+        getEntrypoint(name) {
+          env.__serviceEntry = name;
           return {
             async ping() {
               if (loaded) {
@@ -570,6 +571,39 @@ await check(
     );
   },
 );
+
+await check("zero log sampling keeps invocation accounting but suppresses log export", async () => {
+  const mod = await freshEntry();
+  const local = makeEnv(null, [], version.id, { route: { log_sample_rate: 0 } });
+  let sent = 0;
+  local.LOG_OTLP = {
+    async fetch() {
+      sent++;
+      return new Response(null, { status: 202 });
+    },
+  };
+  const serving = new mod.Private(local, { exports: { IsolateActivity: () => ({}) } });
+  assert.equal((await call(serving, "/api/logs")).status, 200);
+  const tasks = [];
+  const tail = new mod.IsolateActivity(local, {
+    props: { key: local.__loaderKey },
+    waitUntil(p) {
+      tasks.push(p);
+    },
+  });
+  const timestamp = new Date();
+  const capture = tail.tailStream({
+    timestamp,
+    event: {
+      entrypoint: "default",
+      info: { type: "fetch", method: "GET", url: "https://worker.example.test/api/logs" },
+    },
+  });
+  capture({ timestamp, event: { type: "log", level: "log", message: ["probe"] } });
+  capture({ timestamp, event: { type: "outcome", cpuTime: 1, outcome: "ok" } });
+  await Promise.all(tasks);
+  assert.equal(sent, 0);
+});
 
 for (const protocol of ["events", "otlp"]) {
   await check(
@@ -1612,16 +1646,20 @@ await check("service receiver requires management auth and checks fixed target s
   const handler = new mod.Management(env, {});
   const invoke = (headers = {}) =>
     handler.fetch(
-      new Request("http://runtime:8083/service-invoke", {
-        method: "PATCH",
-        body: "service body",
-        headers: {
-          "x-krun-service-host": "w-test.workers.test",
-          "x-krun-service-url": "https://app.example/path?q=a%2Fb",
-          "x-krun-service-app-authorization": "Bearer business",
-          ...headers,
+      new Request(
+        "http://runtime:8083/service-invoke" +
+          (headers["x-krun-service-entrypoint"] ? "-named" : ""),
+        {
+          method: "PATCH",
+          body: "service body",
+          headers: {
+            "x-krun-service-host": "w-test.workers.test",
+            "x-krun-service-url": "https://app.example/path?q=a%2Fb",
+            "x-krun-service-app-authorization": "Bearer business",
+            ...headers,
+          },
         },
-      }),
+      ),
     );
 
   assert.equal((await invoke()).status, 403);
@@ -1639,6 +1677,14 @@ await check("service receiver requires management auth and checks fixed target s
   });
   assert.equal(pinned.status, 200);
   assert.equal(pinned.headers.get("x-krun-version"), fixed.id);
+  const named = await invoke({ authorization: "Bearer m", "x-krun-service-entrypoint": "Billing" });
+  assert.equal(named.status, 200);
+  assert.equal(env.__serviceEntry, "Billing");
+  assert.equal(
+    (await invoke({ authorization: "Bearer m", "x-krun-service-entrypoint": "KrunValidation" }))
+      .status,
+    400,
+  );
   const mismatch = await invoke({
     authorization: "Bearer m",
     "x-krun-service-version": "other",

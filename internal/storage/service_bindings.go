@@ -9,6 +9,7 @@ import (
 )
 
 type WorkerServiceTarget struct {
+	Entrypoint  string
 	Worker      string
 	Environment string
 	Pool        string
@@ -52,7 +53,7 @@ func (s *Store) ServiceBindingCaller(ctx context.Context, id, pool string) (doma
 }
 
 func (s *Store) ServiceBindingTarget(ctx context.Context, organization, workspace string, binding domain.WorkerServiceBinding) (WorkerServiceTarget, error) {
-	result := WorkerServiceTarget{Worker: binding.Worker, Environment: binding.Environment, Version: binding.Version}
+	result := WorkerServiceTarget{Entrypoint: binding.Entrypoint, Worker: binding.Worker, Environment: binding.Environment, Version: binding.Version}
 	err := s.pool.QueryRow(ctx, `SELECT p.pool_id,r.host
 		FROM krun_worker_environments e
 		JOIN krun_resources w ON w.resource_id=e.worker_id AND w.org_id=$1 AND w.kind='worker' AND w.workspace_id=$5

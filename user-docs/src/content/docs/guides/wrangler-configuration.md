@@ -48,6 +48,10 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | `.assetsignore` | 放在资产目录内，构建打包时排除匹配文件 |
 | `_headers`、`_redirects` | 放在资产目录内，随版本冻结，仅作用于静态响应。支持响应头规则、301/302/303/307/308 重定向和站内 200 重写，不代理外部站点 |
 
+### 导航回退
+
+配置 `single-page-application` 或 `404-page` 且未命中文件时，自 `2025-04-01` 起，`Sec-Fetch-Mode: navigate` 导航请求默认优先走静态回退。较早日期可加 `assets_navigation_prefers_asset_serving` 开启，较新日期可加 `assets_navigation_has_no_effect` 关闭，两个 flag 互斥。命中 `run_worker_first` 的请求仍交给 Worker。纯静态项目、显式资产绑定以及路径列表未交给 Worker 的路径保留原有回退规则。
+
 ## krun 构建与 Wrangler 部署的区别
 
 上传项目和连接仓库都由 krun 构建器生成代码、模块、兼容参数和静态资产，运行配置在目标 krun 环境设置。Wrangler 直接部署时可以从项目配置中提交下表支持的绑定。
@@ -58,13 +62,56 @@ Wrangler 是 Cloudflare 的 Workers 开发和部署工具；krun CLI 是管理 k
 | `account_id` | 不据此选择 krun 组织；使用当前控制台组织 | 使用 krun 工作空间 ID，也可通过 `CLOUDFLARE_ACCOUNT_ID` 设置 |
 | `vars` | 不自动注入运行环境；在 krun 目标环境中配置变量 | 支持字符串和 JSON 值，随 Version 冻结 |
 | `r2_buckets` | 不自动创建桶或绑定；在 krun 创建逻辑桶并配置目标环境的 R2 binding | 支持 `binding`、`bucket_name`，引用同工作空间已启用的逻辑桶；不支持非 `default` 的 jurisdiction |
-| `hyperdrive` | 在 krun 的目标环境中选择 PostgreSQL 托管配置并添加绑定 | 支持 `binding` 和 `id`，引用同工作空间的 PostgreSQL 托管配置。见 [PostgreSQL 托管接入](/docs/guides/workers-hyperdrive.html) |
-| `services` | 通过目标 krun 环境的原生 API 配置服务绑定，可指定目标版本 | 支持 `binding`、`service` 和 `environment`，调用同工作空间内目标 Worker 的默认 HTTP 入口，跟随目标部署 |
+| `hyperdrive` | 在目标环境添加数据库绑定 | 支持 `binding` 和 `id`，引用同工作空间的 [PostgreSQL 或 MySQL 配置](/docs/guides/workers-hyperdrive.html) |
+| `services` | 在环境草稿配置目标服务，可固定版本 | 支持 `binding`、`service`、`environment` 和可选的 `entrypoint`，通过 HTTP 跟随同工作空间目标 Worker 的部署 |
 | `version_metadata.binding` | 在 krun 目标环境中配置版本元数据 binding | 支持注入 `id`、`tag`、`timestamp` |
 | `env.<name>` | 构建读取 Wrangler 顶层配置，运行配置来自选定的 krun 环境 | `--env` 由 Wrangler 解析，生成的不同 Script 名称对应不同 krun Worker |
 | `keep_vars` / `--keep-vars` | 不作为仓库产物配置导入 | 支持保留未提交的普通变量，同名新值仍覆盖；普通上传默认替换变量 |
 | `route`、`routes`、`custom_domain`、`zone_name`、`zone_id` | 在 Worker 详情绑定自定义域名，或在组织的应用域名页配置路径 | 使用平台开放的 Zone，见 [应用域名与 Worker 自定义域名](/docs/guides/workers-hostnames.html) |
 | `workers_dev`、`preview_urls` | 不由 krun 构建处理 | 分别控制默认生产地址和平台后缀上的 Preview、Version URL。自定义域名 Preview 单独由 `previews_enabled` 控制 |
+
+### 发布前核对绑定
+
+在 Worker 详情的「构建」里点击成功构建的「发布」，选择目标环境，查看「Wrangler 配置预检」。下图缺少 `ORDERS`。进入「配置」→「管理环境草稿」补齐绑定，保存后重新打开发布窗口。
+
+[![预检框选了缺少的服务绑定](/docs/screenshots/workers-cf/preflight.png)](/docs/screenshots/workers-cf/preflight.png)
+
+用已登录的 krun CLI 执行下列命令。将 `ORG_ID`、`WORKSPACE_ID`、`WORKER_ID`、`BUILD_ID` 替换为组织、工作空间、Worker 和成功构建的 ID，`SCRIPT_NAME` 为 Worker 定位符。
+
+~~~sh
+krun workers preflight --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --build BUILD_ID --env production
+~~~
+
+构建器从最终配置提取名称、类型和服务入口名，不复制变量值或资源 ID。预检比对 `vars`（可用同名 Secret）、R2、Hyperdrive、服务和版本元数据。服务入口不一致（`mismatch`）、`missing` 或已识别的 `unsupported`（如 KV、D1、Queues、Durable Objects 和定时触发器）会阻止发布，CLI 返回非零。发布控制器还会核对冻结版本。`env` 分段提示 `manual`，请自行核对映射。旧构建可能没有清单，请重新构建。通过检查只说明声明的名称、类型和入口匹配，仍需验证目标资源、权限与实际请求。
+
+### 脚本设置
+
+进入 Worker「配置」→「脚本标签与日志采样」，每行填写一个标签，勾选采集并指定 0 到 1 的采样率，点击「保存脚本设置」。例如 `0.25` 表示对约四分之一的调用采集日志。此设置随运行配置传播，作用于所有环境，版本回滚不恢复它。
+
+[![框选日志采样率输入框](/docs/screenshots/workers-cf/settings.png)](/docs/screenshots/workers-cf/settings.png)
+
+~~~sh
+printf '%s\n' '{"tags":["team:orders"],"observability":{"enabled":true,"head_sampling_rate":0.25}}' > settings.json
+krun workers script-settings patch SCRIPT_NAME --org ORG_ID --workspace WORKSPACE_ID --file settings.json
+krun workers script-settings get SCRIPT_NAME --org ORG_ID --workspace WORKSPACE_ID
+~~~
+
+省略字段保留原值，`tags: []` 清空标签。`observability.logs.enabled` 与 `observability.logs.head_sampling_rate` 优先于外层同名字段。Wrangler 的部分部署流程会提交 `enabled: false`，如需日志，请在项目中明确设置 `observability.enabled` 并在发布后读回。仓库构建不会自动修改脚本设置。
+
+### 具名 HTTP 服务入口
+
+先在目标 Worker 发布一个带 `fetch` 的具名导出，例如 `export class Billing extends WorkerEntrypoint`。在来源 Worker 的「配置」→「管理环境草稿」→「添加服务绑定」中填入 `ORDERS`、目标定位符 `orders`、环境 `production` 和入口 `Billing`，保存后发布来源 Worker。入口留空调用默认导出。源代码仍调用 `env.ORDERS.fetch(request)`。目标必须实际导出对应名称，调用时才会验证该导出。跨 Worker 暂只支持 HTTP。
+
+[![框选服务绑定的 HTTP 入口](/docs/screenshots/workers-cf/service.png)](/docs/screenshots/workers-cf/service.png)
+
+下面的命令会**替换该环境的所有服务绑定**，执行前请将要保留的绑定一并写入文件。固定版本可在对应项添加 `version_id`。
+
+~~~sh
+printf '%s\n' '{"ORDERS":{"service":"orders","environment":"production","entrypoint":"Billing"}}' > services.json
+krun workers environments update --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --service-bindings-file services.json
+~~~
+
+Wrangler 直接部署时在 `wrangler.jsonc` 中加入 `"services": [{"binding":"ORDERS","service":"orders","environment":"production","entrypoint":"Billing"}]`，再执行 `wrangler deploy`。
 
 带 `services` 发布时若返回 HTTP 403（兼容 API 错误码 `10000`），请检查发布身份是否对目标 Worker 有 `worker.invoke`。
 工作空间 API Key 目前不支持此动作，直接加入策略会返回 `POLICY_INVALID`。
@@ -102,7 +149,7 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 | --- | --- |
 | `kv_namespaces`、`d1_databases`、`durable_objects`、`queues` | 不支持相应 binding；构建能保留类导出不代表提供 Durable Objects 服务 |
 | `triggers.crons` | 不支持定时触发器，Worker 当前以 HTTP 请求入口运行 |
-| `observability`、`tail_consumers` | 不提供 Cloudflare 日志、tail 或观测服务 |
+| `tail_consumers`、Logpush、Traces | 不支持启用这些服务。脚本日志开关和采样率见下文 |
 | Python、Rust 构建、legacy Service Worker、Containers | 不在当前模块 Worker 构建与运行范围内 |
 
 未列出的字段不构成支持承诺：部分字段会被 Wrangler 读取，但不会进入 krun 产物或运行配置；不支持的 binding 在兼容上传接口会返回错误。不要仅凭配置未报错判断能力已经生效。
@@ -129,7 +176,7 @@ Secret 通过 krun 控制台或 `wrangler secret put` 设置，不写入配置�
 
 ### 验证单页应用的子路由
 
-设置 `single-page-application` 后，未命中静态文件的请求按以下规则决定是否回退到资产根目录的 `index.html`：命中 `run_worker_first` 的路径优先交给 Worker；纯静态项目、配置了 `run_worker_first` 路径数组时的其余路径、以及显式调用 `env.ASSETS.fetch(request)` 都会直接回退到 `index.html`，不要求导航头；有 Worker 入口且未配置 `run_worker_first` 路径数组时，只有带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求会触发回退，普通 curl 或程序 fetch 会交给 Worker 处理。
+设置 `single-page-application` 后，未命中静态文件的请求按以下规则决定是否回退到资产根目录的 `index.html`：命中 `run_worker_first` 的路径优先交给 Worker；纯静态项目、配置了 `run_worker_first` 路径数组时的其余路径、以及显式调用 `env.ASSETS.fetch(request)` 都会直接回退到 `index.html`，不要求导航头；有 Worker 入口且未配置 `run_worker_first` 路径数组时，在启用导航回退时，只有带 `Sec-Fetch-Mode: navigate` 的浏览器导航请求会触发回退，普通 curl 或程序 fetch 会交给 Worker 处理。
 
 对使用上例配置、未启用访问控制的站点，将 `WORKER_URL` 设为实际访问地址。在项目根目录验证一个不存在的子路由，预期 HTTP 200 且正文与首页一致。
 

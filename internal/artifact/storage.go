@@ -85,7 +85,14 @@ func (l ArchiveLimits) archiveMaxBytes() int64 {
 
 const WorkerProfile = "workerd-bundle-v2"
 
+type BindingRequirement struct {
+	Entrypoint string `json:"entrypoint,omitempty"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+}
+
 type WorkerManifest struct {
+	Requirements       []BindingRequirement   `json:"binding_requirements,omitempty"`
 	Schema             int                    `json:"schema_version"`
 	Profile            string                 `json:"profile"`
 	CompatibilityDate  string                 `json:"compatibility_date"`
@@ -139,6 +146,7 @@ type WorkerModule struct {
 }
 
 type WorkerCode struct {
+	Requirements       []BindingRequirement       `json:"-"`
 	ManifestRaw        []byte                     `json:"-"`
 	Profile            string                     `json:"profile"`
 	Digest             string                     `json:"digest"`
@@ -177,7 +185,7 @@ var WorkerReservedBindings = map[string]bool{
 	"POOL_COORDINATOR": true, "POOL_SLOT": true,
 	"MANAGEMENT_TOKEN": true, "POD_NAME": true, "POD_UID": true,
 	"ASSETS_CACHE_MAX": true, "ASSET_FILE_MAX": true, "ASSET_CACHE_FILE_MAX": true,
-	"STATIC_DOMAINS":   true,
+	"STATIC_DOMAINS": true,
 	// These names have special prototype semantics on ordinary JavaScript
 	// objects. Reject them even though the runtime also uses null-prototype envs.
 	"__proto__": true, "prototype": true, "constructor": true,
@@ -355,6 +363,15 @@ func ParseWorkerArchiveWithLimits(raw []byte, limits ArchiveLimits) (WorkerCode,
 	if compatibilityErr != nil || compatibilityDate != m.CompatibilityDate {
 		return out, "", errors.New("unsupported manifest compatibility")
 	}
+	if len(m.Requirements) > 512 {
+		return out, "", errors.New("too many binding requirements")
+	}
+	for _, req := range m.Requirements {
+		if !WorkerCompatibilityFlag.MatchString(req.Kind) || !bindingRequirementName.MatchString(req.Name) ||
+			(req.Entrypoint != "" && (req.Kind != "services" || !domain.ValidServiceEntrypoint(req.Entrypoint))) {
+			return out, "", errors.New("invalid binding requirement")
+		}
+	}
 	m.CompatibilityFlags = compatibilityFlags
 	moduleNames := make(map[string]bool, len(m.Modules))
 	modulePaths := make(map[string]bool, len(m.Modules))
@@ -408,7 +425,7 @@ func ParseWorkerArchiveWithLimits(raw []byte, limits ArchiveLimits) (WorkerCode,
 	if mainDigest == "" {
 		return out, "", errors.New("main module is not declared")
 	}
-	out = WorkerCode{ManifestRaw: append([]byte(nil), files["manifest.json"]...), Profile: m.Profile, Digest: mainDigest, ArchiveDigest: BytesDigest(raw), Size: modulesTotal, CompatibilityDate: m.CompatibilityDate, CompatibilityFlags: append([]string(nil), m.CompatibilityFlags...), MainModule: m.MainModule, Modules: modules}
+	out = WorkerCode{Requirements: m.Requirements, ManifestRaw: append([]byte(nil), files["manifest.json"]...), Profile: m.Profile, Digest: mainDigest, ArchiveDigest: BytesDigest(raw), Size: modulesTotal, CompatibilityDate: m.CompatibilityDate, CompatibilityFlags: append([]string(nil), m.CompatibilityFlags...), MainModule: m.MainModule, Modules: modules}
 	if m.Assets == nil {
 		if len(files) != len(m.Modules)+1 || len(raw) > max {
 			return out, "", errors.New("artifact has unexpected entries")

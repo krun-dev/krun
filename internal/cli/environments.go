@@ -15,6 +15,7 @@ import (
 )
 
 type bindingsFlags struct {
+	services   *string
 	variables  *string
 	buckets    *string
 	hyperdrive *string
@@ -88,6 +89,16 @@ func (b bindingsFlags) input(f *pflag.FlagSet) (map[string]any, error) {
 		}
 		input["hyperdrive_bindings"] = bindings
 	}
+	if flagSet(f, "service-bindings-file") {
+		var bindings map[string]domain.WorkerServiceBinding
+		if err := decodeInputFile(*b.services, &bindings); err != nil {
+			return nil, err
+		}
+		if bindings == nil {
+			return nil, errors.New("--service-bindings-file requires an object")
+		}
+		input["service_bindings"] = bindings
+	}
 	if flagSet(f, "version-metadata") {
 		input["version_metadata"] = *b.metadata
 	}
@@ -124,6 +135,7 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 		revision = revisionFlag(f, "Expected configuration revision")
 		bindings = workerBindingsFlags(f)
 		if !preview {
+			bindings.services = f.String("service-bindings-file", "", "Replace all service bindings, including optional named HTTP entrypoints (JSON or YAML)")
 			f.BoolVar(&enabled, "enabled", true, "Enable or disable the environment")
 		}
 	case "list", "get", "delete":
@@ -181,7 +193,7 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 	}
 	expected := *revision
 	var currentEnv *domain.WorkerEnvironment
-	if expected < 0 || *bindings.buckets != "" || flagSet(f, "hyperdrive-bindings-file") {
+	if expected < 0 || *bindings.buckets != "" || flagSet(f, "hyperdrive-bindings-file") || flagSet(f, "service-bindings-file") {
 		if preview {
 			var current domain.WorkerEnvironment
 			if err := c.request(ctx, "GET", path, nil, &current, false); err != nil {
@@ -205,6 +217,11 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 				fmt.Fprintf(c.Err, "Warning: --r2-bindings-file replaces all R2 bindings; removing existing binding(s): %s\n", strings.Join(removed, ", "))
 			}
 		}
+		if next, ok := input["service_bindings"].(map[string]domain.WorkerServiceBinding); ok {
+			if removed := removedBindingNames(currentEnv.ServiceBindings, next); len(removed) > 0 {
+				fmt.Fprintf(c.Err, "Warning: --service-bindings-file replaces all service bindings; removing existing binding(s): %s\n", strings.Join(removed, ", "))
+			}
+		}
 		if nextHD, ok := input["hyperdrive_bindings"].(map[string]string); ok {
 			if removed := removedBindingNames(currentEnv.HyperdriveBindings, nextHD); len(removed) > 0 {
 				fmt.Fprintf(c.Err, "Warning: --hyperdrive-bindings-file replaces all Hyperdrive bindings; removing existing binding(s): %s\n", strings.Join(removed, ", "))
@@ -215,7 +232,7 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 	return c.call(ctx, "PATCH", path, input)
 }
 
-func removedBindingNames[V any](current map[string]V, next map[string]string) []string {
+func removedBindingNames[V, W any](current map[string]V, next map[string]W) []string {
 	var removed []string
 	for name := range current {
 		if _, exists := next[name]; !exists {

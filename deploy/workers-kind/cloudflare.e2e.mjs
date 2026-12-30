@@ -2,6 +2,8 @@
 // All generated projects, CLI logs and credentials stay under ignored .data/.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { once } from "node:events";
 import { Agent, request as httpRequest } from "node:http";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -441,6 +443,13 @@ await check(
       `export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/socket") {
+      const [client,server]=Object.values(new WebSocketPair());
+      server.accept();
+      server.addEventListener("message", event => server.send(event.data));
+      server.addEventListener("close", () => server.close(1000));
+      return new Response(null,{status:101, webSocket:client});
+    }
     if (url.pathname === "/bound")
       return env.ASSETS.fetch(new Request("https://assets.invalid/readme.txt"));
     return Response.json({
@@ -501,6 +510,27 @@ await check("deployed JSON values and version metadata retain their actual types
   assert(Number.isFinite(Date.parse(value.meta.timestamp)));
   const settings = (await api(scriptPath + "/settings")).result;
   assert.deepEqual(settings.bindings.find((b) => b.name === "CONFIG").json, value.config);
+});
+await check("gateway forwards WebSocket upgrade, echo and normal close", async () => {
+  const gateway = await workerGateway(native, "production", "internal", gatewayOrigin);
+  const WebSocketClient = createRequire(
+    new URL("../../workers/runtime/package.json", import.meta.url),
+  )("ws");
+  const socket = new WebSocketClient(new URL("/api/socket", gateway.origin), {
+    headers: { Host: gateway.host },
+    handshakeTimeout: 10000,
+  });
+  try {
+    await once(socket, "open");
+    const message = once(socket, "message", { signal: AbortSignal.timeout(5000) });
+    socket.send("gateway-echo");
+    assert.equal(String((await message)[0]), "gateway-echo");
+    const closed = once(socket, "close", { signal: AbortSignal.timeout(5000) });
+    socket.close(1000);
+    assert.equal((await closed)[0], 1000);
+  } finally {
+    socket.terminate();
+  }
 });
 await check("official asset uploads serve static files and the ASSETS fetch binding", async () => {
   const root = await invokePath("/");
@@ -962,6 +992,9 @@ async function sampleGradualTraffic(expectedMinimum, expectedMaximum) {
   let candidateCount = 0;
   const pods = new Set();
   for (let offset = 0; offset < 10000; offset += 32) {
+    // Measure distribution on the two one-CPU kind Pods. Pace batches to
+    // stay below 1,000 requests/s without retrying or dropping any response.
+    if (offset > 0) await new Promise((resolve) => setTimeout(resolve, 32));
     const batchSize = Math.min(32, 10000 - offset);
     const batch = await Promise.all(
       Array.from({ length: batchSize }, () => gatewayVersion(gradualGateway)),
@@ -1377,7 +1410,11 @@ await check(
       );
       writeFileSync(
         source,
-        `export default {
+        `import { WorkerEntrypoint } from "cloudflare:workers";
+export class Billing extends WorkerEntrypoint {
+  fetch() { return Response.json({entry: "Billing", version: this.env.META.id}, {status: 201}); }
+}
+export default {
   async fetch(request, env) {
     return Response.json({
       label: env.LABEL,
@@ -1419,6 +1456,7 @@ await check(
         services: [
           { binding: "LOCAL", service: script },
           { binding: "REMOTE", service: targetName },
+          { binding: "BILLING", service: targetName, entrypoint: "Billing" },
         ],
       };
       writeFileSync(config, JSON.stringify(callerConfig));
@@ -1435,6 +1473,7 @@ await check(
     }
     const bindings = {
       "/local": env.LOCAL,
+      "/billing": env.BILLING,
       "/fixed": env.FIXED,
       "/fixed-local": env.FIXED_LOCAL,
     };
@@ -1467,6 +1506,9 @@ await check(
         gradualGateway.origin,
       );
 
+      const named = await callerBinding(gateway, "/billing", "service-billing");
+      assert.equal(named.status, 201, named.body);
+      assert.equal(JSON.parse(named.body).entry, "Billing");
       const samePool = await callerBinding(gateway, "/local", "service-local");
       assert.equal(samePool.status, 200, samePool.body);
       assert.equal(JSON.parse(samePool.body).version, gradualVersions[0]);
@@ -1498,6 +1540,7 @@ await check(
         service_bindings: {
           LOCAL: { service: script },
           REMOTE: { service: targetName },
+          BILLING: { service: targetName, entrypoint: "Billing", version_id: v1.id },
           FIXED: { service: targetName, version_id: v1.id },
           FIXED_LOCAL: { service: script, version_id: gradualVersions[1] },
         },
@@ -1517,7 +1560,7 @@ await check(
         JSON.stringify({
           main_module: "index.js",
           compatibility_date: "2026-09-28",
-          bindings: ["LOCAL", "REMOTE", "FIXED", "FIXED_LOCAL"].map((name) => ({
+          bindings: ["LOCAL", "REMOTE", "FIXED", "FIXED_LOCAL", "BILLING"].map((name) => ({
             name,
             type: "inherit",
           })),
@@ -1540,6 +1583,7 @@ await check(
       await wrangler(["versions", "deploy", v2.id + "@100%", "--yes"]);
       await activeDeployment(targetWorker, targetScript + "/deployments");
       const bindings = [
+        { path: "/billing", status: 201, version: v1.id },
         { path: "/fixed", status: 202, version: v1.id },
         { path: "/remote", status: 202, version: v2.id },
         { path: "/fixed-local", status: 200, version: gradualVersions[1] },

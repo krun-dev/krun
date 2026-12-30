@@ -87,7 +87,11 @@ func run() error {
 			return fmt.Errorf("access fixture requires workers")
 		}
 		cfg.Workers.ObjectStorage = nil
-		// Access management does not need a cluster. Never load real cluster credentials.
+	} else if err := configureFixtureStorage(ctx, &cfg, *endpointFlag); err != nil {
+		return err
+	}
+	// Neither fixture needs a cluster. Never load real cluster credentials.
+	{
 		kube, err := os.CreateTemp("", "krun-access-kubeconfig-*")
 		if err != nil {
 			return err
@@ -110,8 +114,6 @@ clusters: [{name: fixture, cluster: {server: "https://127.0.0.1:1"}}]
 		cfg.Workers.KubernetesTokenFile = ""
 		cfg.Workers.KubernetesContext = ""
 		cfg.Workers.KubernetesKubeconfigFile = kube.Name()
-	} else if err := configureFixtureStorage(ctx, &cfg, *endpointFlag); err != nil {
-		return err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -119,6 +121,7 @@ clusters: [{name: fixture, cluster: {server: "https://127.0.0.1:1"}}]
 	}
 	defer listener.Close()
 	cfg.Listen = listener.Addr().String()
+	cfg.InternalListen = "127.0.0.1:0"
 	cfg.PublicURL = "http://" + cfg.Listen
 	cfg.Development = true
 	cfg.OrganizationSelfService = true
@@ -245,7 +248,6 @@ func configureFixtureAccess(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	cfg.InternalListen = "127.0.0.1:0"
 	cfg.Providers = append(cfg.Providers, config.ProviderConfig{
 		ID: "ui-sso", Source: "ui-sso", Type: "oauth2", Name: "Test SSO",
 		ClientID: "replace-me", ClientSecret: securetoken.Random(),

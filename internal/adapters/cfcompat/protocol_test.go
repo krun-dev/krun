@@ -12,6 +12,29 @@ import (
 	"github.com/krun-dev/krun/internal/domain"
 )
 
+func TestObjectUploadCapacityPerServer(t *testing.T) {
+	a, b := &Server{}, &Server{}
+	slots := a.uploadSlots()
+	if cap(slots) != 16 || cap(b.uploadSlots()) != 16 {
+		t.Fatal("expected 16 upload slots per server")
+	}
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	// Reject metadata before signing to test admission without a storage service.
+	req := httptest.NewRequest(http.MethodPut, "/", nil)
+	req.Header.Set("Expires", "invalid")
+	for server, want := range map[*Server]string{a: "OBJECT_UPLOAD_BUSY", b: "INVALID_REQUEST"} {
+		err := server.putObject(t.Context(), httptest.NewRecorder(), req, domain.WorkerBucket{}, "file")
+		if problem, ok := err.(*domain.APIError); !ok || problem.Code != want {
+			t.Fatalf("want %s, got %v", want, err)
+		}
+	}
+	if len(b.uploadSlots()) != 0 {
+		t.Fatal("failed upload retained a slot")
+	}
+}
+
 func TestCloudflareMergePatchBodies(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"env":{"TOKEN":{"type":"secret_text","text":"fixture"}},"annotations":{"workers/message":"Updated secret"}}`))
 	r.Header.Set("Content-Type", "application/merge-patch+json")

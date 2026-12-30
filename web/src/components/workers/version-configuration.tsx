@@ -3,7 +3,12 @@ import type { Version } from "@/lib/workers";
 
 type Configuration = Pick<
   Version,
-  "variables" | "r2_buckets" | "hyperdrive_bindings" | "version_metadata" | "assets_binding"
+  | "variables"
+  | "service_bindings"
+  | "r2_buckets"
+  | "hyperdrive_bindings"
+  | "version_metadata"
+  | "assets_binding"
 > & { secret_names?: string[]; secret_digest?: string };
 
 export function VersionConfiguration({ config }: { config: Configuration }) {
@@ -47,6 +52,20 @@ export function VersionConfiguration({ config }: { config: Configuration }) {
           <p className="mt-1 text-xs text-muted-foreground">{t("无")}</p>
         )}
       </div>
+      {config.service_bindings && (
+        <div>
+          <p className="font-medium">{t("服务绑定")}</p>
+          {Object.entries(config.service_bindings).map(([name, svc]) => (
+            <p
+              key={name}
+              className="break-all font-mono text-xs"
+            >
+              {name} → {svc.service || svc.worker_id} / {svc.environment} /{" "}
+              {svc.entrypoint || "default"} {svc.version_id}
+            </p>
+          ))}
+        </div>
+      )}
       <div>
         <p className="font-medium">{t("Secrets")}</p>
         <p className="mt-1 break-all text-xs text-muted-foreground">

@@ -22,6 +22,7 @@ export type HyperdriveConfig = {
   id: string;
   created_at?: string;
   name: string;
+  scheme?: string;
   host: string;
   port: number;
   database: string;
@@ -47,13 +48,16 @@ export async function listHyperdrive(
     undefined,
     signal,
   );
-  return configs.map(({ id, name, created_on, origin: { host, port, database, user } }) => ({
-    id,
-    name,
-    created_at: created_on,
-    host,
-    port,
-    database,
-    user,
-  }));
+  return configs.map(
+    ({ id, name, created_on, origin: { scheme, host, port, database, user } }) => ({
+      id,
+      name,
+      created_at: created_on,
+      scheme,
+      host,
+      port,
+      database,
+      user,
+    }),
+  );
 }
