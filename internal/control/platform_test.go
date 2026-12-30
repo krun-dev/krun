@@ -66,6 +66,9 @@ func TestPlatformWorkerLimit(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			w := request(s, "POST", "/api/v1/orgs/org-a/workspaces/"+ws+"/workers", admin, fmt.Sprintf(`{"name":"new-%d"}`, i))
+			if w.Code == http.StatusConflict && !strings.Contains(w.Body.String(), "ORGANIZATION_LIMIT") {
+				t.Errorf("unexpected conflict: %s", w.Body.String())
+			}
 			codes <- w.Code
 		}()
 	}

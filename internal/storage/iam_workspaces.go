@@ -57,6 +57,34 @@ func readWorkspaceInvitations(results pgx.BatchResults, st *domain.State) error 
 	return rows.Err()
 }
 
+// Only the failed workspace UPDATE is safe to replay after persistIAM rolls back.
+// A client-supplied revision mismatch or a commit error must never trigger replay.
+var errWorkspaceCAS = domain.Conflict("REVISION_CONFLICT", "Workspace changed")
+
+// CreateWorker retries only the native catalog operation. Each attempt must
+// authorize and create from the new snapshot, with no external side effects.
+func (s *Store) CreateWorker(ctx context.Context, create func(*domain.State) error) error {
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := s.Update(ctx, PartitionIAM, func(st *domain.State) error {
+			if fence, ok := ctx.Value(workspaceFenceKey{}).(workspaceFence); ok {
+				ws, found := st.Workspaces[fence.id]
+				if !found || ws.Organization != fence.parent || ws.OwnershipRevision != fence.revision {
+					return domain.NotFound()
+				}
+			}
+			return create(st)
+		})
+		if err != errWorkspaceCAS {
+			return err
+		}
+	}
+	return errWorkspaceCAS
+}
+
 func writeWorkspaces(ctx context.Context, tx ormTransaction, before, after *domain.State) error {
 	for id, w := range after.Workspaces {
 		previous, existed := before.Workspaces[id]
@@ -95,9 +123,20 @@ func writeWorkspaces(ctx context.Context, tx ormTransaction, before, after *doma
 			}
 			continue
 		}
-		if err := ormCAS(ctx, "Workspace changed", tx.orm.NewUpdate().Model(&row).
-			Column("name", "org_id", "revision", "ownership_revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").WherePK().Where("revision = ? AND ownership_revision = ?", previous.Revision, previous.OwnershipRevision)); err != nil {
+		result, err := tx.orm.NewUpdate().Model(&row).
+			Column("name", "org_id", "revision", "ownership_revision", "require_org_membership", "disable_personal_keys", "disable_machine_keys").
+			WherePK().
+			Where("revision = ? AND ownership_revision = ?", previous.Revision, previous.OwnershipRevision).
+			Exec(ctx)
+		if err != nil {
+			return ormCASResult(result, err, "Workspace changed")
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
 			return err
+		}
+		if count != 1 {
+			return errWorkspaceCAS
 		}
 	}
 	for id, previous := range before.WorkspaceInvitations {

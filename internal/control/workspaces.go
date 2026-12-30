@@ -43,12 +43,14 @@ func (s *Server) workspaceRoutes(m *recordingMux) {
 	for _, kind := range []string{"workers", "models"} {
 		base := workspace + "/" + kind
 		if kind == "workers" {
+			create := s.protectedHandler(false, PartitionIAM, PartitionIAM, apiJSONBodyMax, s.resourceCreate, s.Store.CreateWorker)
+			none.HandleFunc("POST "+base, create)
 			m.handleFunc(scopeWorkerSummary, "GET "+base, s.protectedWorkersWithBodyLimit(false, apiJSONBodyMax, s.workerList))
 		} else {
+			none.HandleFunc("POST "+base, s.protected(false, s.resourceCreate))
 			org.HandleFunc("GET "+base, s.protected(false, s.resourceList))
 		}
 		org.HandleFunc("GET "+base+"/{resource}", s.protected(false, s.resourceDetail))
-		none.HandleFunc("POST "+base, s.protected(false, s.resourceCreate))
 		none.HandleFunc("PATCH "+base+"/{resource}", s.protected(false, s.resourceUpdate))
 		if kind == "models" {
 			none.HandleFunc("DELETE "+base+"/{resource}", s.protected(false, s.resourceDelete))

@@ -549,8 +549,13 @@ func (s *Server) protectedWorkersWithBodyLimit(sessionOnly bool, bodyLimit int64
 }
 
 func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, bodyLimit int64, fn endpoint) http.HandlerFunc {
+	return s.protectedHandler(sessionOnly, load, persist, bodyLimit, fn, nil)
+}
+
+type mutation func(context.Context, func(*State) error) error
+
+func (s *Server) protectedHandler(sessionOnly bool, load, persist StatePartition, bodyLimit int64, fn endpoint, write mutation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		requestPersist := persist
 		c, e := s.readCredentials(r)
 		if e != nil {
 			s.writeError(w, r, e)
@@ -570,8 +575,9 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 		}
 		// Read the bounded request outside the state transaction; slow clients
 		// must not hold a database transaction open.
+		var raw []byte
 		if r.Body != nil && r.Method != "GET" && r.Method != "HEAD" {
-			raw, e := io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
+			raw, e = io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
 			if e != nil {
 				var timeout net.Error
 				if errors.As(e, &timeout) && timeout.Timeout() {
@@ -585,16 +591,20 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 				s.writeError(w, r, problem(413, "INVALID_REQUEST", "Request body too large"))
 				return
 			}
-			r.Body = io.NopCloser(bytes.NewReader(raw))
 		}
 		// A read must never write, including on authorization denial.
+		requestPersist := persist
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			requestPersist = 0
 		}
 		var out any
 		status := 200
 		var appErr error
-		err := s.Store.Mutate(r.Context(), load, requestPersist, func(st *State) error {
+		apply := func(st *State) error {
+			// A retried creation needs both a fresh principal and the original body.
+			if raw != nil {
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+			}
 			p, e := s.protectedPrincipal(st, c, r, sessionOnly)
 			if e != nil {
 				appErr = e
@@ -610,7 +620,13 @@ func (s *Server) protectedWith(sessionOnly bool, load, persist StatePartition, b
 				}
 			}
 			return appErr
-		})
+		}
+		var err error
+		if write != nil && requestPersist != 0 {
+			err = write(r.Context(), apply)
+		} else {
+			err = s.Store.Mutate(r.Context(), load, requestPersist, apply)
+		}
 		if err != nil {
 			appErr = err
 		}
