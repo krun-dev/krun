@@ -91,7 +91,10 @@ export function accessFixture(descriptor) {
         } else assert.equal(body.token, session);
         const user = body.token === secondSession ? secondUser : identity;
         return send({
-          assertion: jwt(machine ? { sub: "", type: "app", common_name: "ci" } : user, "krun-access-assertion+jwt"),
+          assertion: jwt(
+            machine ? { sub: "", type: "app", common_name: "ci" } : user,
+            "krun-access-assertion+jwt",
+          ),
           expires_at: exp,
         });
       }

@@ -48,16 +48,16 @@ test("CSP detection only blocks policies that disallow inline scripts", () => {
   assert.equal(cspBlocksInlineScript("frame-ancestors 'none'; upgrade-insecure-requests"), false);
   assert.equal(cspBlocksInlineScript("img-src 'self' https:; style-src 'self'"), false);
   assert.equal(cspBlocksInlineScript("default-src 'self' 'unsafe-inline'"), false);
-  assert.equal(cspBlocksInlineScript("default-src 'self'; script-src 'self' 'unsafe-inline'"), false);
+  assert.equal(
+    cspBlocksInlineScript("default-src 'self'; script-src 'self' 'unsafe-inline'"),
+    false,
+  );
   assert.equal(cspBlocksInlineScript("default-src 'self'"), true);
   assert.equal(cspBlocksInlineScript("script-src 'self'"), true);
   assert.equal(cspBlocksInlineScript("script-src 'unsafe-inline' 'nonce-abc123'"), true);
   assert.equal(cspBlocksInlineScript("script-src 'unsafe-inline' 'sha256-xyz'"), true);
   assert.equal(cspBlocksInlineScript("script-src 'unsafe-inline' 'strict-dynamic'"), true);
-  assert.equal(
-    cspBlocksInlineScript("script-src 'unsafe-inline'; script-src-elem 'self'"),
-    true,
-  );
+  assert.equal(cspBlocksInlineScript("script-src 'unsafe-inline'; script-src-elem 'self'"), true);
 });
 
 test("never read protected or over-limit (>25 MiB) responses", async () => {

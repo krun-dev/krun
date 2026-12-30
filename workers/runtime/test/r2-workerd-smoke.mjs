@@ -1294,7 +1294,10 @@ try {
               const chunks = [];
               res.on("data", (c) => chunks.push(c));
               res.on("end", () =>
-                resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }),
+                resolve({
+                  status: res.statusCode,
+                  body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+                }),
               );
             },
           );

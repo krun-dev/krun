@@ -63,6 +63,6 @@ fi
 KRUN_IAM_E2E=1 KRUN_UI_ORIGIN="$origin" npx playwright test \
   tests/ui/permissions.e2e.spec.mjs tests/ui/organization-invitations.e2e.spec.mjs \
   tests/ui/bucket-objects.spec.mjs tests/ui/r2.spec.mjs tests/ui/preview-settings.spec.mjs \
-  tests/ui/worker-configurations.spec.mjs
+  tests/ui/worker-configurations.spec.mjs tests/ui/resource-lists.spec.mjs
 KRUN_UI_ORIGIN="$origin" npx playwright test tests/ui/oauth.spec.mjs \
   --grep-invert 'official Wrangler'

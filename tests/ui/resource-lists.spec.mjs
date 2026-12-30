@@ -30,78 +30,95 @@ test("Workers and R2 lists search across pages and keep details addressable", as
   const run = randomUUID().slice(0, 8);
   const org = await api("/api/v1/orgs", "POST", { name: "List UI " + run });
   const organization = "/api/v1/orgs/" + org.id;
-  const { workspace_id: account } = await api(organization + "/workspaces", "POST", { name: "Worker " + run });
+  const { workspace_id: account } = await api(organization + "/workspaces", "POST", {
+    name: "Worker " + run,
+  });
   const base = organization + "/workspaces/" + account;
   const profiles = await api(base + "/workers/network-profiles");
   const profile = profiles.items.find((item) => item.default)?.id || profiles.items[0].id;
   const resources = { workers: [], buckets: [] };
-  for (let index = 0; index < 23; index++) {
+  for (let index = 0; index < 33; index++) {
     const suffix = String(index).padStart(2, "0");
-    const service = await api(base + "/workers", "POST", { name: "list-worker-" + run + "-" + suffix });
+    const service = await api(base + "/workers", "POST", {
+      name: "list-worker-" + run + "-" + suffix,
+    });
     await api(base + "/workers/" + service.id + "/network-profile", "PUT", {
       network_profile: profile,
       expected_revision: 0,
     });
     resources.workers.push(service);
-    const { result } = await api("/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets", "POST", { name: "list-images-" + suffix });
+    const { result } = await api(
+      "/api/v1/cloudflare/client/v4/accounts/" + account + "/r2/buckets",
+      "POST",
+      { name: "list-images-" + suffix },
+    );
     resources.buckets.push(await api(base + "/buckets/" + result.name));
   }
   for (const kind of ["workers", "buckets"]) {
-    const label = kind === "workers" ? "搜索 Worker 名称或 ID" : "搜索桶名称或 ID";
     const back = kind === "workers" ? "返回Worker列表" : "返回桶列表";
-    await page.goto("/?page=" + kind + "&workspace=" + org.id);
-    await expect(page.locator("tbody tr")).toHaveCount(20);
-    await expect(page.getByRole("columnheader", { name: "创建时间", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
-    await page.getByRole("button", { name: "下一页", exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(3);
-    await expect(page.getByRole("button", { name: "下一页", exact: true })).toBeDisabled();
-
-    const name = await page.locator("tbody tr").first().getByRole("button").first().textContent();
-    const resource = resources[kind].find((item) => item.name === name);
-    expect(resource).toBeTruthy();
-    await page.locator("tbody tr").first().getByRole("button").first().click();
-    await expect(page.locator("main time")).toBeVisible();
-    expect(new Date(await page.locator("main time").getAttribute("datetime")).getTime()).toBe(
-      new Date(resource.created_at).getTime(),
-    );
-    await page.getByRole("button", { name: back, exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(3);
-    await expect(page.getByRole("navigation", { name: "列表分页" })).toContainText("第 2 页");
-
-    // A search issued on page two must reset the cursor and include all pages.
-    const target = resources[kind][0];
-    await page.getByRole("textbox", { name: label, exact: true }).fill(target.id.toUpperCase());
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(1);
-    await expect(page.locator("tbody tr")).toContainText(target.name);
-    await expect(page.getByRole("navigation", { name: "列表分页" })).toContainText("第 1 页");
-    await page.locator("tbody tr").first().getByRole("button").first().click();
-    await page.reload();
-    await expect(page.locator("main time")).toBeVisible();
-    expect(new Date(await page.locator("main time").getAttribute("datetime")).getTime()).toBe(
-      new Date(target.created_at).getTime(),
-    );
-    await page.getByRole("button", { name: back, exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(20);
-
-    await page.getByRole("textbox", { name: label, exact: true }).fill("no-such-resource");
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "没有匹配结果", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "清除", exact: true }).click();
-    await expect(page.locator("tbody tr")).toHaveCount(20);
-    await page.getByRole("combobox", { name: "每页条数", exact: true }).selectOption("50");
-    await expect(page.locator("tbody tr")).toHaveCount(23);
-    await expect(page.getByRole("button", { name: "下一页", exact: true })).toBeDisabled();
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole("textbox", { name: label, exact: true })).toBeVisible();
-    await expect(page.locator("tbody tr").first().getByText(/创建时间/)).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "列表分页" })).toBeVisible();
-    await page.screenshot({
-      path: ".data/ui-resource-lists/" + kind + "-mobile.png",
-      fullPage: true,
+    const rows = page.locator("tbody tr");
+    const search = page.getByRole("textbox", { name: "搜索名称或 ID", exact: true });
+    const previous = page.getByRole("button", { name: "上一页", exact: true });
+    const next = page.getByRole("button", { name: "下一页", exact: true });
+    const list = new URLSearchParams({
+      page: "workspaces",
+      workspace_resource: kind,
+      workspace: org.id,
+      workspace_filter: account,
     });
+    await page.goto("/?" + list);
+    await expect(rows).toHaveCount(30);
+    await expect(page.getByRole("columnheader", { name: "创建时间", exact: true })).toBeVisible();
+    await expect(previous).toBeDisabled();
+    const firstName = await rows.first().getByRole("link").innerText();
+    const first = resources[kind].find((item) => item.name === firstName);
+    expect(first).toBeTruthy();
+
+    await next.click();
+    await expect(rows).toHaveCount(3);
+    await expect(next).toBeDisabled();
+    const lastName = await rows.last().getByRole("link").innerText();
+    const last = resources[kind].find((item) => item.name === lastName);
+    expect(last).toBeTruthy();
+
+    // Search from page two for an ID on page one, then find a page-two item by name.
+    const firstID = kind === "workers" ? first.locator || first.id : first.id;
+    await search.fill(firstID.toUpperCase());
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(first.name);
+    await search.clear();
+    await expect(rows).toHaveCount(30);
+    await expect(previous).toBeDisabled();
+    await search.fill(last.name.toUpperCase());
+    await expect(rows).toHaveCount(1);
+    await rows.getByRole("link", { name: last.name, exact: true }).click();
+    await expect(page.getByRole("heading", { name: last.name, exact: true })).toBeVisible();
+    const detail = new URL(page.url()).searchParams;
+    expect(detail.get("account")).toBe(account);
+    expect(detail.get("resource")).toBe(kind === "workers" ? last.locator || last.id : last.id);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: last.name, exact: true })).toBeVisible();
+    const created = page.locator("main time").first();
+    await expect(created).toBeVisible();
+    expect(Date.parse(await created.getAttribute("datetime"))).toBe(Date.parse(last.created_at));
+    await page.getByRole("button", { name: back, exact: true }).click();
+    await expect(rows).toHaveCount(30);
+    expect(new URL(page.url()).searchParams.get("workspace_filter")).toBe(account);
+
+    await search.fill("no-such-resource");
+    await expect(page.getByText("没有匹配结果", { exact: true })).toBeVisible();
+    await search.clear();
+    await expect(rows).toHaveCount(30);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(search).toBeVisible();
+    await next.click();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.getByRole("link", { name: last.name, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await previous.click();
+    await expect(rows).toHaveCount(30);
     await page.setViewportSize({ width: 1440, height: 1000 });
   }
   expect(errors).toEqual([]);

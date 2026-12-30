@@ -75,7 +75,12 @@ CREATE TABLE votes (
 import postgres from "postgres";
 
 export async function castVote(env, topicId, voterId) {
-  const sql = postgres(env.DB.connectionString, { max: 1 });
+  const connectionString = env.DB?.connectionString;
+  if (!connectionString) {
+    return { error: "database_not_bound" };
+  }
+
+  const sql = postgres(connectionString, { max: 1, connect_timeout: 5 });
   try {
     const rows = await sql`
       INSERT INTO votes (topic_id, voter_id)
@@ -88,14 +93,25 @@ export async function castVote(env, topicId, voterId) {
     await sql.end();
   }
 }
+
+// 在路由完成身份、议题和投票权限校验后调用。
+export async function voteResponse(env, topicId, voterId) {
+  try {
+    const result = await castVote(env, topicId, voterId);
+    return Response.json(result, { status: result.error ? 503 : 200 });
+  } catch {
+    return Response.json({ error: "database_unavailable" }, { status: 503 });
+  }
+}
 ```
 
 使用参数化查询统计该议题的票数。不要先查票数再加一写回。一次请求内的连接在使用后关闭，Hyperdrive 当前提供 PostgreSQL 连接信息，应用仍需控制并发连接数。
 
-用同一议题执行以下测试，每次从数据库核对结果。
+在投票路由中返回 `voteResponse(env, topicId, voterId)`。用同一议题测试，正常请求应返回 HTTP 200，并从数据库核对票数。
 
 1. 同一账号并发提交 10 次，只有一次返回 `recorded: true`，其余为 `false`，总票数为 1。
 2. 再用 10 个不同的新账号并发投票，总票数应为 11。重建客户端后再次查询，结果不变。
-3. 断开绑定或模拟数据库不可达，接口应返回可识别的失败响应。错误日志和响应都不得包含 `connectionString`。
+3. 在测试环境移除 `DB` 绑定，预期 HTTP 503 和 `{"error":"database_not_bound"}`。检查当前版本的 Hyperdrive 绑定名称和配置 ID。
+4. 保留绑定并模拟源库不可达，预期 HTTP 503 和 `{"error":"database_unavailable"}`。检查运行池到源库的连通性、TLS 和数据库权限。不要向客户端返回底层异常，也不要在日志中记录连接串。
 
 完整项目见 [PostgreSQL 待办示例](/docs/guides/examples-postgres-todo.html)。发布后按[验收流程](/docs/guides/agent/release.html)核对绑定和业务响应。

@@ -356,11 +356,14 @@ await check("navigation miss falls back to SPA shell with 200", async () => {
   assert.equal(r.status, 200);
   assert.match(await r.text(), /<title>root<\/title>/);
 });
-await check("non-navigation miss with run_worker_first array falls back to SPA shell with 200", async () => {
-  const r = await call(handler, "/dashboard");
-  assert.equal(r.status, 200);
-  assert.match(await r.text(), /<title>root<\/title>/);
-});
+await check(
+  "non-navigation miss with run_worker_first array falls back to SPA shell with 200",
+  async () => {
+    const r = await call(handler, "/dashboard");
+    assert.equal(r.status, 200);
+    assert.match(await r.text(), /<title>root<\/title>/);
+  },
+);
 await check("non-navigation miss without run_worker_first goes to the worker", async () => {
   const runtime = await freshEntry();
   const site = makeEnv({ ...config, run_worker_first: [] }, fileList, version.id);
@@ -372,25 +375,28 @@ await check("non-navigation miss without run_worker_first goes to the worker", a
   assert.equal(nonNav.status, 200);
   assert.equal((await nonNav.json()).worker, true);
 });
-await check("SPA navigation and API priority with run_worker_first array matches Cloudflare", async () => {
-  const runtime = await freshEntry();
-  const site = makeEnv({ ...config, run_worker_first: ["/api/*"] }, fileList, version.id, {
-    workerResponse: () => new Response("Not Found", { status: 404 }),
-  });
-  const serving = new runtime.Private(site, {});
-  const navigation = { "sec-fetch-mode": "navigate" };
-  const response = await call(serving, "/some/spa/route", navigation);
-  assert.equal(response.status, 200);
-  assert.match(await response.text(), /<title>root<\/title>/);
-  const htmlReq = await call(serving, "/some/spa/route", { accept: "text/html" });
-  assert.equal(htmlReq.status, 200);
-  assert.match(await htmlReq.text(), /<title>root<\/title>/);
-  const jsonReq = await call(serving, "/some/spa/route", { accept: "application/json" });
-  assert.equal(jsonReq.status, 200);
-  assert.match(await jsonReq.text(), /<title>root<\/title>/);
-  assert.equal((await call(serving, "/api/missing", navigation)).status, 404);
-  assert.deepEqual(site.__workerResponses, ["/api/missing"]);
-});
+await check(
+  "SPA navigation and API priority with run_worker_first array matches Cloudflare",
+  async () => {
+    const runtime = await freshEntry();
+    const site = makeEnv({ ...config, run_worker_first: ["/api/*"] }, fileList, version.id, {
+      workerResponse: () => new Response("Not Found", { status: 404 }),
+    });
+    const serving = new runtime.Private(site, {});
+    const navigation = { "sec-fetch-mode": "navigate" };
+    const response = await call(serving, "/some/spa/route", navigation);
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /<title>root<\/title>/);
+    const htmlReq = await call(serving, "/some/spa/route", { accept: "text/html" });
+    assert.equal(htmlReq.status, 200);
+    assert.match(await htmlReq.text(), /<title>root<\/title>/);
+    const jsonReq = await call(serving, "/some/spa/route", { accept: "application/json" });
+    assert.equal(jsonReq.status, 200);
+    assert.match(await jsonReq.text(), /<title>root<\/title>/);
+    assert.equal((await call(serving, "/api/missing", navigation)).status, 404);
+    assert.deepEqual(site.__workerResponses, ["/api/missing"]);
+  },
+);
 await check("assets-only SPA falls back to index.html without navigation header", async () => {
   const runtime = await freshEntry();
   const site = makeEnv(
@@ -1537,7 +1543,9 @@ await check(
       {
         route,
         routeLookup: () => latest,
-        versionAssets: { [candidate.id]: { config: { ...config, run_worker_first: [] }, files: [hashed] } },
+        versionAssets: {
+          [candidate.id]: { config: { ...config, run_worker_first: [] }, files: [hashed] },
+        },
       },
     );
     const handler = new mod.Private(env, {});
@@ -1669,8 +1677,16 @@ await check("Private strips forwarded and aligns x-forwarded-proto with request.
   const handler = new mod.Private(env, {});
 
   for (const [rawURL, headers, expectedProto] of [
-    ["https://w-test.workers.test/api/tokens?s=1", { "x-forwarded-proto": "http", forwarded: "proto=http" }, "https"],
-    ["http://w-test.workers.test/plain", { "x-forwarded-proto": "https", forwarded: "proto=https" }, "http"],
+    [
+      "https://w-test.workers.test/api/tokens?s=1",
+      { "x-forwarded-proto": "http", forwarded: "proto=http" },
+      "https",
+    ],
+    [
+      "http://w-test.workers.test/plain",
+      { "x-forwarded-proto": "https", forwarded: "proto=https" },
+      "http",
+    ],
   ]) {
     const res = await handler.fetch(new Request(rawURL, { method: "POST", headers, body: "{}" }));
     assert.equal(res.status, 200);

@@ -64,6 +64,13 @@ node workers/runtime/test/resource-config.test.mjs
 npx playwright test tests/ui/navigation.spec.mjs
 ```
 
+配置传播测试默认将浅色、深色和移动端截图写到 Playwright 测试产物目录。需要更新用户文档中的三张截图时，在仓库根目录构建控制台后显式执行以下命令，并检查图片差异。
+
+```sh
+KRUN_UPDATE_PROPAGATION_SCREENSHOTS=1 npx playwright test tests/ui/navigation.spec.mjs -g 'configuration propagation'
+git diff --stat -- user-docs/public/images
+```
+
 真实 supervisor + 多 workerd + 资源 WebSocket 的集成测试需要 Linux cgroup。
 下面容器测试使用独立端口和临时目录，不访问业务数据库或对象存储；依赖先运行
 `npm ci --prefix workers/runtime` 安装测试用 WebSocket fixture。容器测试通过只读挂载加载 `ws` 测试依赖。
@@ -116,7 +123,7 @@ bash scripts/test-object-browser.sh .data/dev.yaml
 脚本读取主配置连接 PostgreSQL，仅在新建的测试 schema 中初始化数据，并在退出时
 删除本次 schema 和临时 MinIO。真实浏览器覆盖普通用户创建组织、只读成员菜单、
 直接 URL/API 越权、用户组授权与撤销、定向邀请创建、匿名预览、登录回跳、明确加入、
-已有成员不改角色、邀请撤销与名额竞争、对象上传下载、R2 配置，以及 CLI 的浏览器
+已有成员不改角色、邀请撤销与名额竞争、对象上传下载、R2 配置、Worker 和桶的跨页搜索与详情刷新，以及 CLI 的浏览器
 授权、设备码、取消和失效流程；不使用浏览器 API mock。Wrangler 发布与实际
 workerd 构建发布仍由上述完整 kind 验收覆盖。
 

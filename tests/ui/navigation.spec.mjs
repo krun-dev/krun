@@ -1089,7 +1089,7 @@ for (const theme of ["light", "dark"]) {
 for (const mode of ["light", "dark", "mobile"]) {
   test(`configuration propagation distinguishes availability and unknown members (${mode})`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await fixture(page, { actions: { "org-a": { ...admin, "worker.read": true } } });
     if (mode === "mobile") await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(
@@ -1177,8 +1177,11 @@ for (const mode of ["light", "dark", "mobile"]) {
         "font: 12px sans-serif; line-height: 1.6; margin-top: 12px; color: #2563eb";
       element.append(note);
     });
+    const filename = `workers-propagation-${mode}.png`;
     await propagation.locator("xpath=../..").screenshot({
-      path: `user-docs/public/images/workers-propagation-${mode}.png`,
+      path: process.env.KRUN_UPDATE_PROPAGATION_SCREENSHOTS === "1"
+        ? resolve("user-docs/public/images", filename)
+        : testInfo.outputPath(filename),
     });
   });
 }

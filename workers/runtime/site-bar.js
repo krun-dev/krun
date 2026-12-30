@@ -175,7 +175,11 @@ function mountSiteBar(seconds, guide, secureCookie, plainCookie) {
         for (const el of document.elementsFromPoint(x, y)) {
           if (!el || el === document.documentElement || el === document.body) continue;
           const style = getComputedStyle(el);
-          if (style.pointerEvents === "none" || style.visibility === "hidden" || style.opacity === "0")
+          if (
+            style.pointerEvents === "none" ||
+            style.visibility === "hidden" ||
+            style.opacity === "0"
+          )
             continue;
           if (el.matches?.(interactiveSelector) || el.closest?.(interactiveSelector)) return true;
           if (style.position === "fixed" || style.position === "sticky") {
@@ -449,7 +453,8 @@ export function siteBarResponse(env, response, size, policy = {}) {
     headers.set("cache-control", hadNoStore ? "private, no-store" : "private, no-cache");
     const vary = headers.get("vary");
     if (!vary) headers.set("vary", "Cookie");
-    else if (!/(?:^|,)\s*(?:\*|cookie)\s*(?:,|$)/i.test(vary)) headers.set("vary", `${vary}, Cookie`);
+    else if (!/(?:^|,)\s*(?:\*|cookie)\s*(?:,|$)/i.test(vary))
+      headers.set("vary", `${vary}, Cookie`);
 
     let blocked = false;
     let bodies = 0;
