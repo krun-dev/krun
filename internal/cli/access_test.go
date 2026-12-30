@@ -26,7 +26,7 @@ import (
 
 func TestAccessManagement(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(file, []byte(`{"mode":"restricted","policy_version":2,"service_tokens":[],"can_manage":true,"domains":["qun.workers.test"],"primary_domains":["qun.workers.test"],"fixed_domains":["d-0a3770f8baeb9f1297a7-qun.workers.test"],"allow":[{"type":"user","value":"alice"}],"exclude":[{"type":"group","value":"guest"}]}`), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(`{"mode":"restricted","policy_version":2,"service_tokens":[],"can_manage":true,"domains":["app.workers.test"],"primary_domains":["app.workers.test"],"fixed_domains":["d-0123456789abcdef0123-app.workers.test"],"allow":[{"type":"user","value":"alice"}],"exclude":[{"type":"group","value":"guest"}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	token := securetoken.Random()

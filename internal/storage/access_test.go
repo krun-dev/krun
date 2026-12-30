@@ -145,13 +145,13 @@ func TestAccessTokenRotationAndCleanup(t *testing.T) {
 func TestAccessDomainsAll(t *testing.T) {
 	domains := AccessDomains{
 		Primary: []string{"app.workers.test", "app.workers-office.test"},
-		Fixed:   []string{"d-0a3770f8baeb9f1297a7-app.workers.test", "app.workers.test"},
+		Fixed:   []string{"d-0123456789abcdef0123-app.workers.test", "app.workers.test"},
 	}
 	got := domains.All()
 	want := []string{
 		"app.workers.test",
 		"app.workers-office.test",
-		"d-0a3770f8baeb9f1297a7-app.workers.test",
+		"d-0123456789abcdef0123-app.workers.test",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
