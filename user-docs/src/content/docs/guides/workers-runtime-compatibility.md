@@ -60,6 +60,65 @@ if (!response.ok) {
 - **Cache**：支持 `caches.default`、`caches.open` 和 cache 的 `put`、`match`、`delete`。缓存只在单个 runtime 进程内生效；支持 `cf.cacheKey`、条件读取、多段 Range 及 `match` 的 `ignoreSearch` 和 `ignoreVary`，不支持 SWR 或 Cloudflare CDN 缓存语义，详见 [Workers](/docs/guides/component-workers.html)。
 - **绑定与发布**：绑定名称需与代码中的 `env` 属性一致，桶名是实际资源名称。控制台仓库构建需要在目标环境手动配置桶绑定，保存后发布；仓库配置不会自动创建桶或修改环境绑定。
 
+## 请求重定向
+
+在当前 krun 运行时中，`new Request(url, init)` 和 `fetch(url, init)` 的 `redirect` 有以下限制。构建成功和 Node.js 测试通过都不能证明 Worker 能发出请求。
+
+| `redirect` | 上游返回带 `Location` 的 302 时 |
+| --- | --- |
+| `"follow"` | 自动跟随跳转。直接传入 URL 时默认为此模式。 |
+| `"manual"` | 返回原始 302，`response.ok` 为 `false`，由调用方决定如何处理。 |
+| `"error"` | 请求尚未发出。`new Request` 抛出 `TypeError: Invalid redirect value`，`fetch` 返回拒绝的 Promise。 |
+
+如果只接受 2xx，显式指定 `manual` 并检查 `ok`。下面的 `SERVICE` 是已配置的[服务绑定](/docs/guides/component-workers.html)，不需要公网出站权限。
+
+```js
+export default {
+  async fetch(request, env) {
+    const response = await env.SERVICE.fetch("https://example.invalid/data", {
+      redirect: "manual",
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return new Response("Upstream request failed", { status: 502 });
+    }
+    return response;
+  },
+};
+```
+
+[Cloudflare 的重定向说明](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling)适用于已实现该功能的版本。krun 当前的兼容日期上限是 `2026-09-28`，锁定的 workerd 不识别 `fetch_redirect_error`。启用 `nodejs_compat` 也不会改变这个限制。
+
+### 在本地检查请求参数
+
+准备 Node.js 24 和 npm，在空目录执行以下命令。安装依赖后，测试只构造请求，不访问示例域名。将 `redirect` 改成 `"error"` 可复现异常，进程应以非零状态退出。
+
+```sh
+npm install --no-save workerd@1.20261116.1
+cat > redirect.capnp <<'CAPNP'
+using W = import "/workerd/workerd.capnp";
+const config :W.Config = (
+  services = [(name = "probe", worker = (
+    compatibilityDate = "2026-09-28",
+    compatibilityFlags = ["nodejs_compat"],
+    modules = [(name = "probe.js", esModule = embed "probe.js")]
+  ))]
+);
+CAPNP
+cat > probe.js <<'JS'
+export default {
+  async test() {
+    const redirect = "manual";
+    const request = new Request("https://example.invalid/", { redirect });
+    if (request.redirect !== redirect) throw new Error("Unexpected redirect mode");
+  },
+};
+JS
+./node_modules/.bin/workerd test redirect.capnp
+```
+
+预期输出包含 `[ PASS ] probe`。在项目中使用时，将日期和开关与发布配置对齐，再在预览环境触发实际请求。验证上游返回 200 时能读取结果，返回 302 时不会访问跳转目标，示例会返回 502。
+
 ## 给编码 Agent 的列表
 
 将下面的代码块复制给 Agent，或使用页面顶部的「复制 Markdown」发送整页内容。
@@ -95,6 +154,7 @@ if (!response.ok) {
 
 - 以 krun 组件文档明确列出的 binding、方法和参数范围为准；官方文档用于查询写法，不代表 krun 支持其中全部能力。
 - 先检查项目实际配置的 binding 名称、compatibility date 和 flags；不要自行升级兼容日期或添加未经验证的 flags。
+- 当前 Request 和 fetch 支持 redirect 为 follow 或 manual。禁止跟随跳转时使用 `redirect: "manual"` 并检查 `response.ok`。使用 `redirect: "error"` 会在发出请求前失败。
 - 业务 Worker 没有默认的公网出站权限，不要依赖全局 fetch(url) 访问外部服务；它与接收请求的 fetch handler 不同。
 - 服务绑定使用 `env.SERVICE.fetch(request)`，调用同一组织内目标 Worker 的默认 HTTP 入口。只使用项目已配置的绑定。
 - 不要假设支持 GeoIP/ASN 等完整 request.cf 字段、KV、D1、Durable Objects、Queues 或定时触发器。
