@@ -20,10 +20,11 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanWorkerBuild(row rowScanner) (domain.WorkerBuild, error) {
+func scanWorkerBuild(row rowScanner, extra ...any) (domain.WorkerBuild, error) {
 	var build domain.WorkerBuild
 	var repository, assets, flags []byte
-	if err := row.Scan(&build.ID, &build.Organization, &build.Worker, &build.Environment, &build.State, &build.Entrypoint, &build.SourceDigest, &build.Profile, &build.CompatibilityDate, &flags, &build.Job, &build.Artifact, &build.Error, &repository, &assets, &build.Created, &build.Finished, &build.ClaimedBy, &build.ClaimedAt); err != nil {
+	fields := []any{&build.ID, &build.Organization, &build.Worker, &build.Environment, &build.State, &build.Entrypoint, &build.SourceDigest, &build.Profile, &build.CompatibilityDate, &flags, &build.Job, &build.Artifact, &build.Error, &repository, &assets, &build.Created, &build.Finished, &build.ClaimedBy, &build.ClaimedAt}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return domain.WorkerBuild{}, err
 	}
 	if err := json.Unmarshal(flags, &build.CompatibilityFlags); err != nil {

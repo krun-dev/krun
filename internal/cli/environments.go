@@ -260,6 +260,7 @@ func (c *Client) configurations(ctx context.Context, args []string) error {
 		f.StringVar(&version, "code-version", "", "Version ID to take code from")
 		deployRevision = revisionFlag(f, "Expected deployment revision")
 	case "list":
+		f.StringVar(&page.selected, "selected", "", "Locate the page containing this configuration ID")
 		page.register(f)
 	default:
 		return fmt.Errorf("unknown configurations command %q", action)

@@ -12,9 +12,10 @@ import (
 // VersionPageOptions applies after environment filtering and authorization.
 // Callers using another protocol can omit it to retain that protocol's list shape.
 type VersionPageOptions struct {
-	Limit  int
-	After  string
-	Search string
+	IncludeSources bool
+	Limit          int
+	After          string
+	Search         string
 }
 
 type versionPageCursor struct {

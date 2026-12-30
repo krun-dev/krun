@@ -7,6 +7,14 @@ import (
 )
 
 func (s *Server) workerConfigurationList(st *State, p Principal, r *http.Request) (any, int, error) {
+	if numberedHistoryRequest(r) {
+		options, err := numberedHistoryOptions(r)
+		if err != nil {
+			return nil, 0, err
+		}
+		out, err := s.workerApplication(r).ConfigurationPage(r.Context(), st, p, workerRef(r), options)
+		return out, http.StatusOK, err
+	}
 	options, err := workerHistoryOptions(r)
 	if err != nil {
 		return nil, 0, err

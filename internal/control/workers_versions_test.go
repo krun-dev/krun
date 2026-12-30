@@ -410,13 +410,39 @@ func TestVersionAndDeploymentPagination(t *testing.T) {
 func TestWorkerHistoryPagination(t *testing.T) {
 	server, store, base := workerTestServer(t)
 	active := seedPublishedWorker(t, store)
+	var first string
+	for i := range 5 {
+		payload := fmt.Sprintf(`{"name":"sample-%d","expected_configuration_revision":1,"idempotency_key":"save-%d"}`, i, i)
+		var cfg struct {
+			ID string `json:"id"`
+		}
+		configurationRequest(t, server, "POST", base+"/environments/production/configurations", payload, 201, &cfg)
+		if i == 0 {
+			first = cfg.ID
+		}
+	}
+
+	active.ID = "rel-configured"
+	active.Tag = "first-release"
+	active.Configuration = first
+	active.Created = now()
 	created := now()
 	if err := store.Update(t.Context(), PartitionWorkers, func(st *State) error {
+		st.Workers.Versions[active.ID] = active
+		worker := st.Workers.Workers[active.Worker]
+		env := worker.Environments[active.Environment]
+		env.Version, env.Confirmed = active.ID, active.ID
+		worker.Environments[active.Environment] = env
+		st.Workers.Workers[active.Worker] = worker
 		for i := range 5 {
 			id := fmt.Sprintf("sample-%d", i)
+			artifact := active.Artifact
+			if i == 1 {
+				artifact = ""
+			}
 			st.Workers.Builds[id] = WorkerBuild{
 				ID: id, Organization: active.Organization, Worker: active.Worker,
-				Environment: active.Environment, Created: created, State: "succeeded",
+				Environment: active.Environment, Created: created, State: "succeeded", Artifact: artifact,
 			}
 			key := active.Worker + "/" + active.Environment
 			st.Workers.Histories[key] = append(st.Workers.Histories[key], WorkerHistory{
@@ -428,15 +454,31 @@ func TestWorkerHistoryPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for i := range 5 {
-		payload := fmt.Sprintf(`{"name":"sample-%d","expected_configuration_revision":1,"idempotency_key":"save-%d"}`, i, i)
-		configurationRequest(t, server, "POST", base+"/environments/production/configurations", payload, 201, nil)
+	enriched := request(server, "GET", base+"/versions?environment=production&include_sources=true&limit=1", "krun_cli_admin", "")
+	if enriched.Code != 200 || !strings.Contains(enriched.Body.String(), `"source_build_count":4`) || !strings.Contains(enriched.Body.String(), `"previously_deployed":true`) {
+		t.Fatal(enriched.Body)
 	}
-
+	for _, watch := range []string{"", "sample-2"} {
+		var summary struct {
+			Builds       []WorkerBuild
+			Versions     map[string]WorkerVersion
+			Environments []struct{ History []WorkerHistory }
+		}
+		configurationRequest(t, server, "GET", base+"/overview?view=summary&watch_build="+watch, "", 200, &summary)
+		if len(summary.Versions) != 1 || len(summary.Environments) == 0 || len(summary.Environments[0].History) != 1 || (watch == "" && len(summary.Builds) != 0) || (watch != "" && (len(summary.Builds) != 1 || summary.Builds[0].ID != watch)) {
+			t.Fatalf("unexpected summary %+v", summary)
+		}
+	}
 	type historyPage struct {
-		Items []struct {
+		Current  string              `json:"current_name"`
+		Total    int                 `json:"total_count"`
+		Counts   map[string]int      `json:"artifact_counts"`
+		Versions map[string][]string `json:"version_ids"`
+		Page     int
+		Items    []struct {
 			ID        string `json:"id"`
 			Operation string `json:"operation_id"`
+			Tag       string `json:"tag"`
 		} `json:"items"`
 		Next string `json:"next_after"`
 	}
@@ -450,6 +492,30 @@ func TestWorkerHistoryPagination(t *testing.T) {
 				t.Fatalf("%s%s: %d %s", endpoint, query, response.Code, response.Body)
 			}
 			return page
+		}
+		if got := read("?page=2&per_page=2", 2); got.Total != 5 {
+			t.Fatalf("page: %+v", got)
+		}
+		read("?page=4&per_page=2", 0)
+		switch endpoint {
+		case "/builds":
+			got := read("?page=2&per_page=2&environment=production", 2)
+			if got.Items[0].ID != "sample-3" || got.Items[1].ID != "sample-4" || got.Counts[active.Artifact] != 4 || len(got.Versions[active.Artifact]) != 1 {
+				t.Fatalf("group: %+v", got)
+			}
+			read("?per_page=10&state=succeeded&artifact_id="+active.Artifact, 4)
+		case "/environments/production/history":
+			if got := read("?page=2&per_page=2", 2); got.Items[0].Operation != "sample-2" || got.Items[0].Tag != "first-release" {
+				t.Fatalf("release: %+v", got)
+			}
+		case "/environments/production/configurations":
+			if got := read("?page=1&per_page=2", 2); got.Current != "sample-0" {
+				t.Fatalf("current config: %+v", got)
+			}
+			got := read("?page=1&per_page=2&selected="+first, 1)
+			if got.Page != 3 || got.Items[0].ID != first {
+				t.Fatalf("selection: %+v", got)
+			}
 		}
 		if read("", 5).Next != "" || read("?q=SAMPLE-2", 1).Next != "" {
 			t.Fatal("unexpected cursor")
@@ -473,7 +539,7 @@ func TestWorkerHistoryPagination(t *testing.T) {
 		if after != "" {
 			t.Fatalf("%s: cursor after final item", endpoint)
 		}
-		for _, query := range []string{"?limit=201", "?after=invalid"} {
+		for _, query := range []string{"?limit=201", "?after=invalid", "?page=0", "?page=1&limit=2", "?per_page=201"} {
 			if res := request(server, "GET", base+endpoint+query, "krun_cli_admin", ""); res.Code != 422 {
 				t.Fatalf("%s%s: %d", endpoint, query, res.Code)
 			}

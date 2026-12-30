@@ -119,5 +119,22 @@ test("named configurations save independently, preserve frozen Secrets, and surv
   );
   expect(fits).toBe(true);
   await page.screenshot({ path: ".data/configuration-versions-mobile.png", fullPage: true });
+  for (let i = 0; i < 10; i++) {
+    await api(path, "POST", {
+      name: "后续配置 " + i,
+      expected_configuration_revision: 1,
+      idempotency_key: randomUUID(),
+    });
+  }
+  const link = new URL(page.url());
+  link.searchParams.set("environment", "production");
+  link.searchParams.set("configuration", saved.id);
+  await page.goto(link.href);
+  const pages = page.getByRole("navigation", { name: "配置历史分页" });
+  await expect(pages).toContainText("第 2 页，共 2 页");
+  await expect(detail).toContainText("https://test.example.com");
+  await pages.getByRole("button", { name: "上一页" }).click();
+  await expect(detail).toContainText("后续配置 9");
+  await expect(pages).toContainText("第 1 页，共 2 页");
   expect(errors).toEqual([]);
 });

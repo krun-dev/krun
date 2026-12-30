@@ -101,6 +101,9 @@ export type WorkerRouting = {
   network_profile: WorkerNetworkProfile;
 };
 export type Version = {
+  source_build?: Pick<Build, "id" | "repository_source">;
+  source_build_count?: number;
+  previously_deployed?: boolean;
   preview_hosts?: string[];
   secret_names?: string[];
   configuration_id?: string;
@@ -132,7 +135,8 @@ export type Operation = {
   created_at: string;
   steps: { name: string; state: string; detail?: string }[];
 };
-type History = {
+export type History = {
+  tag?: string;
   revision: number;
   version_id: string;
   operation_id: string;
@@ -140,6 +144,7 @@ type History = {
   time: string;
 };
 export type WorkerData = {
+  revision: number;
   builds: Build[];
   environments: Environment[];
   operations: Operation[];
@@ -164,7 +169,7 @@ export const pending = (state: string) =>
   ["queued", "fetching", "building", "validating", "committed"].includes(state);
 export const shortID = (id?: string) => (id ? id.slice(0, 16) : "—");
 
-export function useWorkerData(base: string, revision: number) {
+export function useWorkerData(base: string, revision: number, watchBuild: string) {
   const [data, setData] = useState<WorkerData | null>(null);
   const [error, setError] = useState("");
   const previousBase = useRef(base);
@@ -205,7 +210,15 @@ export function useWorkerData(base: string, revision: number) {
         const overview = await pollWorkerOverview(
           refreshOverview ? undefined : activity,
           () => api<WorkerActivity>(base + "/activity", "GET", undefined, signal),
-          () => api<WorkerOverview>(base + "/overview", "GET", undefined, signal),
+          () =>
+            api<WorkerOverview>(
+              base +
+                "/overview?view=summary" +
+                (watchBuild ? "&watch_build=" + encodeURIComponent(watchBuild) : ""),
+              "GET",
+              undefined,
+              signal,
+            ),
         );
         if (disposed || signal.aborted) return;
         setError("");
@@ -219,6 +232,7 @@ export function useWorkerData(base: string, revision: number) {
           (overview.builds.some((build) => pending(build.state)) ||
             overview.operations.some((operation) => pending(operation.state)));
         setData({
+          revision,
           builds: overview.builds,
           environments: overview.environments.map((entry) => entry.environment),
           operations: overview.operations,
@@ -266,6 +280,6 @@ export function useWorkerData(base: string, revision: number) {
       request?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [base, revision]);
+  }, [base, revision, watchBuild]);
   return { data, error };
 }

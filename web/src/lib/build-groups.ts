@@ -24,64 +24,44 @@ export function trafficPercentage(env: Environment, id: string, activating: bool
   return 0;
 }
 
-type BuildGroup = { builds: Build[]; deployments: DeploymentLabel[] };
+export type BuildMetadata = {
+  version_count: number;
+  artifact_counts?: Record<string, number>;
+  version_ids?: Record<string, string[]>;
+};
+type BuildGroup = { builds: Build[]; deployments: DeploymentLabel[]; count: number };
 
-// A version freezes both configuration and code. Several versions can point
-// to one artifact, and publishing an existing version may not select a build.
-export function groupBuilds(data: WorkerData, env: Environment) {
+// The API orders the rows and returns labels and counts for whole artifacts,
+// including artifacts spanning more than one page.
+export function groupBuilds(
+  page: BuildMetadata & { items: Build[] },
+  env: Environment,
+  activating: boolean,
+) {
   const groups: BuildGroup[] = [];
   const artifacts = new Map<string, BuildGroup>();
-  for (const build of data.builds) {
+  for (const build of page.items) {
     const artifact = build.state === "succeeded" ? build.artifact_id : undefined;
     const existing = artifact && artifacts.get(artifact);
     if (existing) {
       existing.builds.push(build);
       continue;
     }
-    const group: BuildGroup = { builds: [build], deployments: [] };
+    const group: BuildGroup = { builds: [build], deployments: [], count: 1 };
     groups.push(group);
-    if (artifact) artifacts.set(artifact, group);
-  }
-
-  const activating = isActivating(data, env);
-  const seen = new Set<string>();
-  function add(id: string | undefined, status: DeploymentLabel["status"]) {
-    if (!id || seen.has(id)) return;
-    const version = data.versions[id];
-    if (!version || version.environment !== env.name) return;
-    const group = artifacts.get(version.artifact_id);
-    if (!group) return;
-    seen.add(id);
-    group.deployments.push({ id, status, percentage: trafficPercentage(env, id, activating) });
-  }
-
-  if (env.enabled) {
+    if (!artifact) continue;
+    artifacts.set(artifact, group);
+    group.count = page.artifact_counts?.[artifact] ?? 1;
+    if (!env.enabled) continue;
+    const ids = new Set(page.version_ids?.[artifact]);
+    function add(id: string | undefined, status: DeploymentLabel["status"]) {
+      if (!id || !ids.delete(id)) return;
+      group.deployments.push({ id, status, percentage: trafficPercentage(env, id, activating) });
+    }
     add(env.version_id, activating ? "生效中" : "当前版本");
     add(env.candidate_version, "灰度版本");
     add(env.confirmed_version_id, "上次已确认");
-    for (const entry of data.histories[env.name] ?? []) {
-      add(entry.version_id, "历史版本");
-    }
+    for (const id of ids) add(id, "历史版本");
   }
-  return { groups, versionCount: seen.size };
-}
-
-// Paginate rows after grouping. An artifact can span pages, so repeat its
-// deployment labels on each page and keep the count for the entire group.
-export function buildGroupsOnPage(groups: BuildGroup[], start: number, end: number) {
-  const visible = [];
-  let offset = 0;
-  for (const group of groups) {
-    if (offset >= end) break;
-    const count = group.builds.length;
-    if (offset + count > start) {
-      visible.push({
-        deployments: group.deployments,
-        count,
-        builds: group.builds.slice(Math.max(0, start - offset), end - offset),
-      });
-    }
-    offset += count;
-  }
-  return visible;
+  return groups;
 }

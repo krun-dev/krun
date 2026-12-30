@@ -1,35 +1,96 @@
-import { useState } from "react";
-import { t } from "@/lib/i18n";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { errorMessage, t } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 
 const sizes = [10, 20, 50, 100];
 
-// Keep the selected snapshot visible when opening a configuration link or resizing.
-export function useHistoryPage(
-  total: number,
-  selection?: { index: number; select: (index: number) => void },
+type PageRequest = { page: number; size: number; selected?: string };
+type PageResult<T> = { items: T[]; total_count: number; page?: number };
+
+export function useHistoryPage<T, Metadata = unknown>(
+  endpoint: string,
+  revision: unknown,
+  selected?: string,
 ) {
-  const [size, setSize] = useState(sizes[0]);
-  const [offset, setOffset] = useState(0);
-  const pages = Math.max(1, Math.ceil(total / size));
-  const index = Math.max(0, selection?.index ?? offset);
-  const page = Math.min(pages, Math.floor(index / size) + 1);
-  const start = (page - 1) * size;
-  const move = selection?.select ?? setOffset;
+  const [request, setRequest] = useState<PageRequest>({ page: 1, size: sizes[0], selected });
+  const [response, setResponse] = useState<{
+    endpoint: string;
+    request: PageRequest;
+    result?: PageResult<T> & Metadata;
+    error?: string;
+  }>();
+  const { size } = request;
+  useEffect(() => {
+    if (!endpoint) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ page: String(request.page), per_page: String(size) });
+    if (request.selected) params.set("selected", request.selected);
+    const url = endpoint + (endpoint.includes("?") ? "&" : "?") + params;
+    void api<PageResult<T> & Metadata>(url, "GET", undefined, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        const last = Math.max(1, Math.ceil(result.total_count / size));
+        if (!result.items.length && request.page > last) {
+          setRequest({ page: last, size });
+          return;
+        }
+        setResponse({ endpoint, request, result });
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted)
+          setResponse({ endpoint, request, error: errorMessage(cause) });
+      });
+    return () => controller.abort();
+  }, [endpoint, revision, request, size]);
+  const current =
+    response?.endpoint === endpoint && response.request === request ? response : undefined;
+  const result = current?.result;
+  const total = result?.total_count ?? 0;
+  const page = result?.page ?? request.page;
   return {
+    result,
+    items: result?.items ?? [],
     total,
     size,
     page,
-    pages,
-    start,
-    end: Math.min(total, start + size),
-    previous: () => move(start - size),
-    next: () => move(start + size),
-    resize(value: number) {
-      setSize(value);
-      setOffset(0);
-    },
+    pages: Math.max(1, Math.ceil(total / size)),
+    loading: !!endpoint && !current,
+    error: current?.error,
+    retry: () => setRequest({ ...request }),
+    locate: (id: string) => setRequest({ size, page: 1, selected: id }),
+    previous: () => setRequest({ size, page: page - 1 }),
+    next: () => setRequest({ size, page: page + 1 }),
+    resize: (size: number) => setRequest({ size, page: 1, selected }),
   };
+}
+
+export function HistoryStatus({ page }: { page: ReturnType<typeof useHistoryPage> }) {
+  if (page.error)
+    return (
+      <div
+        role="alert"
+        className="text-sm text-destructive"
+      >
+        {page.error}
+        <Button
+          variant="ghost"
+          onClick={page.retry}
+        >
+          {t("重试")}
+        </Button>
+      </div>
+    );
+  if (page.loading)
+    return (
+      <p
+        role="status"
+        className="text-sm text-muted-foreground"
+      >
+        {t("加载中…")}
+      </p>
+    );
+  return null;
 }
 
 export function HistoryPagination({

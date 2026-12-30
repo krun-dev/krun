@@ -45,6 +45,9 @@ func (c *Client) build(ctx context.Context, args []string) error {
 		var page historyFlags
 		if action == "list" {
 			page.register(f)
+			f.StringVar(&page.groupEnv, "env", "", "Group shared builds by artifact and show deployment labels for this environment")
+			f.StringVar(&page.artifact, "artifact", "", "Filter numbered pages by artifact ID")
+			f.StringVar(&page.state, "state", "", "Filter numbered pages by build state")
 		} else {
 			f.StringVar(&id, "build", "", "Build ID")
 		}

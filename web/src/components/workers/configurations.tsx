@@ -1,9 +1,15 @@
-import { HistoryPagination, useHistoryPage } from "./history-pagination";
+import { HistoryPagination, HistoryStatus, useHistoryPage } from "./history-pagination";
 import { useEffect, useRef, useState } from "react";
 import { Copy, Plus, RefreshCw, Rocket } from "lucide-react";
-import { api, type List } from "@/lib/api";
+import { api } from "@/lib/api";
 import { t, errorMessage } from "@/lib/i18n";
-import { shortID, type Environment, type Operation, type WorkerData } from "@/lib/workers";
+import {
+  shortID,
+  type Build,
+  type Environment,
+  type Operation,
+  type WorkerData,
+} from "@/lib/workers";
 import {
   confirmedConfigurationVersion,
   type WorkerConfiguration,
@@ -58,27 +64,27 @@ export function ConfigurationsPanel({
   deployed: (operation: Operation) => void;
   selectOperation: (id: string) => void;
 }) {
-  const [configurations, setConfigurations] = useState<WorkerConfiguration[]>([]);
   const [selectedId, setSelectedId] = useState(
     () => new URLSearchParams(location.search).get("configuration") || "",
   );
-  const [refresh, setRefresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
   const [source, setSource] = useState<ConfigurationSource | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [deployError, setDeployError] = useState("");
   const submitting = useRef(false);
   const current = confirmedConfigurationVersion(env, data.versions);
-  const selectedIndex = configurations.findIndex((c) => c.id === selectedId);
-  const selected = configurations[Math.max(selectedIndex, 0)];
-  const page = useHistoryPage(configurations.length, {
-    index: selectedIndex,
-    select: (index) => select(configurations[index]),
-  });
-  const currentConfiguration = configurations.find((c) => c.id === current?.configuration_id);
-  const builds = data.builds.filter((build) => build.state === "succeeded");
+  const page = useHistoryPage<WorkerConfiguration, { current_name?: string; published?: string[] }>(
+    base + "/environments/" + encodeURIComponent(env.name) + "/configurations",
+    data,
+    selectedId,
+  );
+  const configurations = page.items;
+  const selected = configurations.find((c) => c.id === selectedId) ?? configurations[0];
+  const buildsPage = useHistoryPage<Build>(
+    !env.version_id ? base + "/builds?state=succeeded" : "",
+    data,
+  );
+  const builds = buildsPage.items;
   const stale =
     !!confirmation &&
     (confirmation.revision !== env.deployment_revision ||
@@ -86,33 +92,10 @@ export function ConfigurationsPanel({
       confirmation.code !== (env.version_id || ""));
   const ready =
     env.enabled && !active && (!env.version_id || env.version_id === env.confirmed_version_id);
-  const histories = new Set(
-    (data.histories[env.name] || []).map(
-      (history) => data.versions[history.version_id]?.configuration_id,
-    ),
-  );
-
+  const histories = new Set(page.result?.published);
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError("");
-    void api<List<WorkerConfiguration>>(
-      base + "/environments/" + env.name + "/configurations",
-      "GET",
-      undefined,
-      controller.signal,
-    )
-      .then((result) => {
-        if (!controller.signal.aborted) setConfigurations(result.items);
-      })
-      .catch((cause) => {
-        if (!controller.signal.aborted) setLoadError(errorMessage(cause));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [base, env.name, refresh]);
+    if (selected && selected.id !== selectedId) select(selected);
+  }, [selected, selectedId]);
 
   function select(configuration: WorkerConfiguration) {
     setSelectedId(configuration.id);
@@ -179,7 +162,7 @@ export function ConfigurationsPanel({
               <Badge variant="outline">{current ? t("当前生效") : t("尚未部署")}</Badge>
               <strong className="break-all text-sm font-medium">
                 {current
-                  ? currentConfiguration?.name || current.tag || shortID(current.id)
+                  ? page.result?.current_name || current.tag || shortID(current.id)
                   : t("配置保存后需发布才会运行。")}
               </strong>
             </div>
@@ -204,8 +187,8 @@ export function ConfigurationsPanel({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setRefresh((value) => value + 1)}
-            disabled={loading}
+            onClick={page.retry}
+            disabled={page.loading}
             aria-label={t("刷新配置历史")}
           >
             <RefreshCw size={14} />
@@ -229,26 +212,8 @@ export function ConfigurationsPanel({
           ) : null}
         </div>
       </div>
-      {loadError ? (
-        <div
-          role="alert"
-          className="text-sm text-destructive"
-        >
-          {loadError}
-          <Button
-            variant="ghost"
-            onClick={() => setRefresh((value) => value + 1)}
-          >
-            {t("重试")}
-          </Button>
-        </div>
-      ) : loading ? (
-        <p
-          role="status"
-          className="text-sm text-muted-foreground"
-        >
-          {t("加载中…")}
-        </p>
+      {!page.result ? (
+        <HistoryStatus page={page} />
       ) : configurations.length === 0 ? (
         <p className="rounded-md border p-5 text-sm text-muted-foreground">
           {t("尚无独立配置版本。可以从环境草稿或当前生效配置保存第一份。")}
@@ -263,7 +228,7 @@ export function ConfigurationsPanel({
               label={t("配置历史")}
               page={page}
             />
-            {configurations.slice(page.start, page.end).map((c) => (
+            {configurations.map((c) => (
               <button
                 key={c.id}
                 type="button"
@@ -329,7 +294,9 @@ export function ConfigurationsPanel({
                       : t("发布并生效")}
                 </Button>
               </div>
-              {!current && builds.length === 0 ? (
+              {!current && !buildsPage.result ? (
+                <HistoryStatus page={buildsPage} />
+              ) : !current && builds.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {t("请先完成一次代码构建，再将此配置用于首次部署。")}
                 </p>
@@ -354,14 +321,10 @@ export function ConfigurationsPanel({
           source={source}
           close={() => setSource(null)}
           saved={(configuration) => {
-            setConfigurations((previous) => [
-              configuration,
-              ...previous.filter((item) => item.id !== configuration.id),
-            ]);
             select(configuration);
             setSource(null);
             notify(t("配置版本已保存，当前运行未改变。"));
-            setRefresh((value) => value + 1);
+            page.locate(configuration.id);
           }}
         />
       ) : null}
@@ -395,23 +358,35 @@ export function ConfigurationsPanel({
                   {t("复用代码版本")} · <code>{shortID(confirmation.code)}</code>
                 </p>
               ) : (
-                <SelectField
-                  label={t("首次部署使用的构建")}
-                  value={confirmation.build}
-                  onChange={(build) =>
-                    setConfirmation({ ...confirmation, build, key: crypto.randomUUID() })
-                  }
-                  disabled={busy}
-                >
-                  {builds.map((build) => (
-                    <option
-                      key={build.id}
-                      value={build.id}
+                <>
+                  <HistoryPagination
+                    label={t("首次部署使用的构建")}
+                    page={buildsPage}
+                  />
+                  <HistoryStatus page={buildsPage} />
+                  {buildsPage.result && (
+                    <SelectField
+                      label={t("首次部署使用的构建")}
+                      value={confirmation.build}
+                      onChange={(build) =>
+                        setConfirmation({ ...confirmation, build, key: crypto.randomUUID() })
+                      }
+                      disabled={busy}
                     >
-                      {shortID(build.id)} · {build.entrypoint}
-                    </option>
-                  ))}
-                </SelectField>
+                      {builds.map((build) => (
+                        <option
+                          key={build.id}
+                          value={build.id}
+                        >
+                          {shortID(build.id)} · {build.entrypoint}
+                        </option>
+                      ))}
+                      {!builds.some((b) => b.id === confirmation.build) && (
+                        <option value={confirmation.build}>{shortID(confirmation.build)}</option>
+                      )}
+                    </SelectField>
+                  )}
+                </>
               )}
               <ConfigurationDiff
                 selected={confirmation.configuration}
@@ -444,7 +419,12 @@ export function ConfigurationsPanel({
               {t("取消")}
             </Button>
             <Button
-              disabled={busy || stale || active || (!confirmation?.code && !confirmation?.build)}
+              disabled={
+                busy ||
+                stale ||
+                active ||
+                (!confirmation?.code && (!confirmation?.build || !buildsPage.result))
+              }
               onClick={() => void publish()}
             >
               {busy ? t("发布中…") : t("确认发布")}

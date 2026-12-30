@@ -59,7 +59,7 @@ func TestHistoryPageFlags(t *testing.T) {
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != "GET" || r.URL.Path != "/api/v1/orgs/team/workers/site"+tc.path ||
-				r.URL.Query().Get("after") != "cursor" || r.URL.Query().Get("limit") != "10" || r.URL.Query().Get("q") != "a+b" {
+				(r.URL.RawQuery != "after=cursor&limit=10&q=a%2Bb" && r.URL.RawQuery != "page=3&per_page=20") {
 				t.Errorf("unexpected %s %s", r.Method, r.URL)
 			}
 			io.WriteString(w, `{"items":[],"next_after":"next"}`)
@@ -72,12 +72,19 @@ func TestHistoryPageFlags(t *testing.T) {
 			run = c.build
 		}
 		err := run(t.Context(), args)
-		server.Close()
+		defer server.Close()
 		var result struct {
 			Next string `json:"next_after"`
 		}
 		if err != nil || json.Unmarshal(out.Bytes(), &result) != nil || result.Next != "next" {
 			t.Fatalf("%s: %v %s", tc.path, err, out.String())
+		}
+		args = append(tc.args[1:], "--org", "team", "--worker", "site", "--page", "3", "--per-page", "20")
+		if err := run(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(t.Context(), append(args, "--limit", "10")); err == nil {
+			t.Fatal("mixed pagination accepted")
 		}
 	}
 }

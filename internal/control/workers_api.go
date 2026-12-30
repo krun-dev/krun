@@ -39,6 +39,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	workerActivity := m.scoped(scopeWorkerActivity)
 	workerSiteBar := m.scoped(scopeWorkerSiteBar)
 	worker := m.scoped(scopeWorker)
+	history := m.scoped(scopeWorkerHistory)
 
 	org.HandleFunc("GET /api/v1/orgs/{org}/buckets", protect(false, s.workerBucketList))
 	org.HandleFunc("GET /api/v1/orgs/{org}/buckets/{bucket}", protect(false, s.workerBucketGet))
@@ -94,23 +95,23 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerWorker(workerActivity, "GET", "/activity", protect(false, s.workerActivity))
 	registerWorker(workerSiteBar, "GET", "/site-bar", protect(false, s.workerSiteBar))
 	registerWorker(workerSiteBar, "PUT", "/site-bar", protect(false, s.workerSiteBar))
-	registerWorker(worker, "GET", "/domains", protect(false, s.workerRoutingDomains))
+	registerWorker(org, "GET", "/domains", protect(false, s.workerRoutingDomains))
 	registerWorker(worker, "GET", "/hostnames", hostnameEndpoint(s.workerManagedHostnames))
 	registerWorker(worker, "POST", "/hostnames", hostnameEndpoint(s.workerSaveCustomDomain))
 	registerWorker(worker, "DELETE", "/hostnames/{host}", hostnameEndpoint(s.workerSaveCustomDomain))
 	registerWorker(worker, "PUT", "/hostnames/{host}/routes", hostnameEndpoint(s.workerSaveApplicationRoutes))
 	registerWorker(worker, "PUT", "/domains", protect(false, s.workerRoutingDomainsUpdate))
 	registerWorker(worker, "PUT", "/network-profile", protect(false, s.workerNetworkProfileUpdate))
-	registerWorker(worker, "GET", "/repository", protect(false, s.workerRepositoryGet))
+	registerWorker(org, "GET", "/repository", protect(false, s.workerRepositoryGet))
 	registerWorker(worker, "PUT", "/repository", protect(false, s.workerRepositoryUpdate))
 	registerWorker(worker, "POST", "/builds", protectWithBodyLimit(false, workerapp.WorkerBuildRequestBodyMax, s.workerBuildCreate))
 	registerWorker(worker, "POST", "/source-uploads", protect(false, s.workerSourceUploadCreate))
 	registerWorker(worker, "POST", "/environments/{environment}/local-builds", localProjectUploadDeadline(protectWithBodyLimit(false, s.Config.Workers.EffectiveLimits().LocalUploadRequestMaxBytes(), s.workerLocalBuildCreate)))
-	registerWorker(worker, "GET", "/builds", protect(false, s.workerBuildList))
+	registerWorker(history, "GET", "/builds", protect(false, s.workerBuildList))
 	registerWorker(worker, "GET", "/builds/{build}", protect(false, s.workerBuildGet))
 	registerWorker(worker, "GET", "/builds/{build}/logs", protect(false, s.workerBuildLogs))
 	registerWorker(worker, "GET", "/builds/{build}/source", protect(false, s.workerBuildSource))
-	registerWorker(worker, "GET", "/overview", protect(false, s.workerOverview))
+	registerWorker(m.scoped(scopeWorkerOverview), "GET", "/overview", protect(false, s.workerOverview))
 	registerWorker(worker, "GET", "/metrics", protect(false, s.workerMetrics))
 	registerWorker(worker, "GET", "/logs", protect(false, s.workerLogs))
 	logEntries := protect(false, s.workerLogEntries)
@@ -140,7 +141,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerWorker(worker, "DELETE", "/environments/{environment}/secrets/{secret}", protect(false, s.workerSecretDelete))
 	registerWorker(worker, "POST", "/environments/{environment}/deployments", protect(false, s.workerPublish))
 	registerWorker(worker, "POST", "/environments/{environment}/rollbacks", protect(false, s.workerRollback))
-	registerWorker(worker, "GET", "/environments/{environment}/history", protect(false, s.workerVersionHistory))
+	registerWorker(history, "GET", "/environments/{environment}/history", protect(false, s.workerVersionHistory))
 	registerWorker(worker, "GET", "/environments/{environment}/propagation", protect(false, s.workerPropagation))
 	registerWorker(worker, "GET", "/operations", protect(false, s.workerOperationList))
 	registerWorker(worker, "GET", "/previews-base", protect(false, s.workerPreviewBase))
@@ -148,7 +149,7 @@ func (s *Server) workersRoutes(m *recordingMux) {
 	registerWorker(worker, "PATCH", "/previews-base/secrets", protect(false, s.workerSecretBatch))
 	registerWorker(worker, "PATCH", "/environments/{environment}/secrets", protect(false, s.workerSecretBatch))
 	registerWorker(worker, "POST", "/environments/{environment}/versions", protect(false, s.workerVersionUpload))
-	registerWorker(worker, "GET", "/environments/{environment}/configurations", protect(false, s.workerConfigurationList))
+	registerWorker(history, "GET", "/environments/{environment}/configurations", protect(false, s.workerConfigurationList))
 	registerWorker(worker, "POST", "/environments/{environment}/configurations", protect(false, s.workerConfigurationCreate))
 	registerWorker(worker, "POST", "/environments/{environment}/configurations/{configuration}/deployments", protect(false, s.workerConfigurationDeploy))
 	registerWorker(worker, "GET", "/versions", protect(false, s.workerVersionList))
@@ -181,6 +182,16 @@ func (s *Server) workerSourceUploadCreate(st *State, p Principal, r *http.Reques
 }
 
 func (s *Server) workerBuildList(st *State, p Principal, r *http.Request) (any, int, error) {
+	if numberedHistoryRequest(r) {
+		options, err := numberedHistoryOptions(r)
+		if err != nil {
+			return nil, 0, err
+		}
+		ref := workerRef(r)
+		ref.Environment = r.URL.Query().Get("environment")
+		out, err := s.workerApplication(r).BuildPage(r.Context(), st, p, ref, options)
+		return out, http.StatusOK, err
+	}
 	options, err := workerHistoryOptions(r)
 	if err != nil {
 		return nil, 0, err
@@ -337,6 +348,14 @@ func (s *Server) workerPropagation(st *State, p Principal, r *http.Request) (any
 }
 
 func (s *Server) workerVersionHistory(st *State, p Principal, r *http.Request) (any, int, error) {
+	if numberedHistoryRequest(r) {
+		options, err := numberedHistoryOptions(r)
+		if err != nil {
+			return nil, 0, err
+		}
+		out, err := s.workerApplication(r).ReleasePage(r.Context(), st, p, workerRef(r), options)
+		return out, http.StatusOK, err
+	}
 	options, err := workerHistoryOptions(r)
 	if err != nil {
 		return nil, 0, err

@@ -70,7 +70,7 @@ krun build groups --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env
 
 ### 分页查看构建、发布和配置
 
-在 **工作空间 → Workers → 目标 Worker** 选择环境。以下三个列表各自翻页，超过 10 条时显示图中橙框内的控件。默认每页 10 条，也可选 20、50 或 100 条。
+在 **工作空间 → Workers → 目标 Worker** 选择环境。三个列表各自向服务端请求当前页，超过 10 条时显示图中橙框内的控件。默认每页 10 条，也可选 20、50 或 100 条。
 
 1. 在 **构建 → 构建记录** 点击「下一页」。每次构建占一行。同一制品跨页时，每页都会显示关联的部署版本和流量，产物相同的次数按整组统计。
 
@@ -84,21 +84,25 @@ krun build groups --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env
 
    ![配置历史上方的分页控件和选中的配置详情](/docs/screenshots/worker-builds/configs.png)
 
-使用上文的 krun CLI 登录方式和 ID，凭证需要目标环境的 `worker.version.read` 权限。以下命令分别读取第一页。
+使用上文的 krun CLI 登录方式和 ID，凭证需要目标环境的 `worker.version.read` 权限。以下命令分别读取第 2 页，每页 10 条。
 
 ```sh
-krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --limit 10
-krun workers environments history --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --limit 10
-krun workers configurations list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --limit 10
+krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
+krun workers environments history --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
+krun workers configurations list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
 ```
 
-每条命令的 `items` 最多返回 10 条。若 `next_after` 非空，将下例中的 `CURSOR` 替换为该列表返回的值。继续翻页时保持相同的环境和搜索条件。
+原生 API 的页码参数为 `page`（从 1 开始）和 `per_page`（1–200）。响应的 `items` 是本页记录，`total_count` 是符合条件的可见记录总数。翻页期间如果新增了记录，页内位置可能变化。
+
+- 构建列表指定 `--env` 后按制品分组，显示该环境关联的版本。省略 `--env` 则按构建时间排序。用 `--artifact` 或 `--state succeeded` 可筛选制品或成功的构建。
+- 配置列表使用 `--selected CONFIGURATION_ID` 直接定位配置所在页，响应中的 `page` 为实际页码。
+- 如需按关键词搜索，改用游标分页。三条命令都支持 `--q`，可分别搜索构建 ID 或提交、发布版本 ID、配置名称。将上次响应的 `next_after` 作为下一次的 `--after`，保持环境和搜索条件一致。
 
 ```sh
 krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --limit 10 --after CURSOR
 ```
 
-三条命令都支持 `--q`，可分别搜索构建 ID 或提交、发布版本 ID、配置名称。CLI 按时间列出构建，按制品分组请用上文的 `krun build groups`。省略 `--limit`、`--after` 和 `--q` 时返回全部可见记录。原生 API 对应参数为 `limit`（1–200）、`after` 和 `q`。
+页码分页与游标分页参数不能混用。省略所有分页和筛选参数时保留原有的全量返回行为。游标分页的原生 API 对应参数为 `limit`（1–200）、`after` 和 `q`。
 
 ### 灰度发布
 

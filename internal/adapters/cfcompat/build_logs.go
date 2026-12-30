@@ -6,6 +6,7 @@ import (
 
 	"github.com/krun-dev/krun/internal/authorization"
 	"github.com/krun-dev/krun/internal/domain"
+	workerapp "github.com/krun-dev/krun/internal/workers"
 )
 
 type cfBuildLogResult struct {
@@ -35,12 +36,18 @@ func (s *Server) cfBuildLogs(st *domain.State, p authorization.Principal, r *htt
 }
 
 func (s *Server) cfBuildList(st *domain.State, p authorization.Principal, r *http.Request) (any, int, error) {
-	builds, err := s.Application(r).ReadableBuilds(st, p, workerRef(r))
+	page, size, err := pageNumbers(r.URL.Query(), pageOptions{defaultSize: 50, maxSize: 200})
 	if err != nil {
 		return nil, 0, err
 	}
-	return listPage(r.URL.Query(), len(builds), pageOptions{defaultSize: 50, maxSize: 200}, func(i int) any {
-		b := builds[i]
+	ref := workerRef(r)
+	ref.Environment = ""
+	builds, err := s.Application(r).BuildPage(r.Context(), st, p, ref, workerapp.HistoryPageOptions{Page: page, Size: size})
+	if err != nil {
+		return nil, 0, err
+	}
+	out := numberedPage{page: page, perPage: size, total: builds.Total, items: []any{}}
+	for _, b := range builds.Items {
 		item := map[string]any{"build_uuid": b.ID, "created_on": b.Created}
 		switch b.State {
 		case "queued":
@@ -57,6 +64,7 @@ func (s *Server) cfBuildList(st *domain.State, p authorization.Principal, r *htt
 		default:
 			item["status"] = "running"
 		}
-		return item
-	})
+		out.items = append(out.items, item)
+	}
+	return out, http.StatusOK, nil
 }

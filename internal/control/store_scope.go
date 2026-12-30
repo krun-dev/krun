@@ -69,6 +69,14 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 	case scopeOrganizationWide:
 		scope.OrganizationWide = true
 		scope.Summary = true
+	case scopeWorkerHistory:
+		scope.Summary = numberedHistoryRequest(r)
+	case scopeWorkerOverview:
+		if r.URL.Query().Get("view") == "summary" {
+			scope.Summary = true
+			scope.WorkerOverview = true
+			scope.WatchBuild = r.URL.Query().Get("watch_build")
+		}
 	case scopeWorkerActivity:
 		scope.WorkerActivityOnly = true
 	case scopeWorkerSiteBar:
@@ -79,7 +87,7 @@ func (s *Server) scopedRequest(r *http.Request, c authCredentials) (*http.Reques
 		// Script-scoped endpoints need the Worker's versions, builds and
 		// deployments; organization-level endpoints only need the catalog.
 		scope.Summary = scope.Worker == "" || strings.HasSuffix(r.URL.Path, "/workers")
-		if strings.Contains(r.Pattern, "/tails") {
+		if strings.Contains(r.Pattern, "/tails") || strings.HasSuffix(r.Pattern, "/builds/workers/{resource}/builds") {
 			scope.Summary = true
 		}
 		if strings.HasSuffix(r.URL.Path, "/routes") || strings.Contains(r.URL.Path, "/workers/domains") ||

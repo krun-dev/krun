@@ -406,7 +406,8 @@ function WorkerDetail({
     });
     return () => controller.abort();
   }, [base, revision]);
-  const { data, error } = useWorkerData(base, revision);
+  const [watchBuild, setWatchBuild] = useState("");
+  const { data, error } = useWorkerData(base, revision, watchBuild);
   const [environment, setEnvironment] = useState(
     new URLSearchParams(location.search).get("environment") || "production",
   );
@@ -522,7 +523,7 @@ function WorkerDetail({
       clearTimeout(timer);
     };
   }, [base, inspectedBuildID, pollSeconds]);
-  const [rollback, setRollback] = useState<string | null>(null);
+  const [rollback, setRollback] = useState<{ id: string; tag?: string } | null>(null);
   const [previewDialog, setPreviewDialog] = useState(false);
   const [previewName, setPreviewName] = useState("");
   const [previewDelete, setPreviewDelete] = useState<string | null>(null);
@@ -1003,7 +1004,7 @@ function WorkerDetail({
                     !deploymentPending(name) &&
                     data.environments.some((e) => e.name === name && e.enabled)
                   }
-                  onQueued={reload}
+                  onQueued={setWatchBuild}
                   onPublish={(build, name) => {
                     setEnvironment(name);
                     setPublish(build);
@@ -1014,6 +1015,7 @@ function WorkerDetail({
             {tab === "delivery" ? (
               <>
                 <BuildHistory
+                  base={base}
                   key={"builds-" + env.name}
                   data={data}
                   env={env}
@@ -1033,6 +1035,7 @@ function WorkerDetail({
                   />
                 ) : null}
                 <ReleaseHistory
+                  base={base}
                   key={"releases-" + env.name}
                   data={data}
                   env={env}
@@ -1345,9 +1348,9 @@ function WorkerDetail({
                 <dt>{t("目标版本")}</dt>
                 <dd
                   className="break-all"
-                  title={rollback}
+                  title={rollback.id}
                 >
-                  {data.versions[rollback]?.tag || rollback}
+                  {rollback.tag || rollback.id}
                 </dd>
               </div>
             )}
@@ -1362,7 +1365,7 @@ function WorkerDetail({
                   base + "/environments/" + env.name + "/rollbacks",
                   "POST",
                   {
-                    version_id: rollback,
+                    version_id: rollback.id,
                     expected_revision: env.deployment_revision,
                     idempotency_key: idempotency(),
                   },

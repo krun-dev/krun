@@ -49,7 +49,7 @@ func configurationEnvironment(c domain.WorkerConfiguration) domain.WorkerEnviron
 	}
 }
 
-func (s *Service) configurationTarget(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (authorization.Target, error) {
+func (s *Service) existingEnvironmentTarget(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (authorization.Target, error) {
 	if !appconfig.WorkerEnvValid(ref.Environment) {
 		return authorization.Target{}, domain.NotFound()
 	}
@@ -64,7 +64,7 @@ func (s *Service) configurationTarget(st *domain.State, p authorization.Principa
 }
 
 func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, options ...VersionPageOptions) (any, Outcome, error) {
-	if _, err := s.configurationTarget(st, p, ref, "worker.version.read"); err != nil {
+	if _, err := s.existingEnvironmentTarget(st, p, ref, "worker.version.read"); err != nil {
 		return nil, Read, err
 	}
 	items := []domain.WorkerConfiguration{}
@@ -85,7 +85,7 @@ func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State,
 }
 
 func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, in WorkerConfigurationCreateInput) (any, Outcome, error) {
-	target, err := s.configurationTarget(st, p, ref, "worker.update")
+	target, err := s.existingEnvironmentTarget(st, p, ref, "worker.update")
 	if err != nil {
 		return nil, Read, err
 	}
@@ -198,7 +198,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 }
 
 func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, in WorkerConfigurationDeployInput) (any, Outcome, error) {
-	target, err := s.configurationTarget(st, p, ref, "worker.publish")
+	target, err := s.existingEnvironmentTarget(st, p, ref, "worker.publish")
 	if err != nil {
 		return nil, Read, err
 	}

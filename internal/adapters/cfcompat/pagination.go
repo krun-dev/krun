@@ -31,21 +31,10 @@ func listPage(query url.Values, total int, options pageOptions, render func(int)
 		return map[string]any{options.key: items}, http.StatusOK, nil
 	}
 
-	page, perPage := 1, options.defaultSize
-	var err error
-	if query.Has("page") {
-		page, err = strconv.Atoi(query.Get("page"))
-		if err != nil || page < 1 {
-			return nil, 0, domain.Invalid("INVALID_PAGE", "page must be a positive integer")
-		}
+	page, perPage, err := pageNumbers(query, options)
+	if err != nil {
+		return nil, 0, err
 	}
-	if query.Has("per_page") {
-		perPage, err = strconv.Atoi(query.Get("per_page"))
-		if err != nil || perPage < 1 || perPage > options.maxSize {
-			return nil, 0, domain.Invalid("INVALID_PAGE_SIZE", "per_page must be between 1 and "+strconv.Itoa(options.maxSize))
-		}
-	}
-
 	out := numberedPage{items: []any{}, key: options.key, page: page, perPage: perPage, total: total}
 	// Bound the page before computing the offset to avoid integer overflow.
 	if page-1 <= total/perPage {
@@ -55,4 +44,23 @@ func listPage(query url.Values, total int, options pageOptions, render func(int)
 		}
 	}
 	return out, http.StatusOK, nil
+}
+
+func pageNumbers(query url.Values, options pageOptions) (int, int, error) {
+	page, perPage := 1, options.defaultSize
+	var err error
+	if query.Has("page") {
+		page, err = strconv.Atoi(query.Get("page"))
+		if err != nil || page < 1 {
+			return 0, 0, domain.Invalid("INVALID_PAGE", "page must be a positive integer")
+		}
+	}
+	if query.Has("per_page") {
+		perPage, err = strconv.Atoi(query.Get("per_page"))
+		if err != nil || perPage < 1 || perPage > options.maxSize {
+			return 0, 0, domain.Invalid("INVALID_PAGE_SIZE", "per_page must be between 1 and "+strconv.Itoa(options.maxSize))
+		}
+	}
+
+	return page, perPage, nil
 }

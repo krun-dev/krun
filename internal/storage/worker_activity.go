@@ -72,3 +72,26 @@ func (s *Store) loadWorkerSiteBar(ctx context.Context, st *domain.State, org, wo
 	}
 	return nil
 }
+
+// The console polls this projection. The unqualified overview remains the
+// complete snapshot used by CLI build groups and other snapshot consumers.
+func queueWorkerOverview(batch *pgx.Batch, readers *[]batchReader, scope ReadScope) {
+	account := domain.WorkerNamespace(scope.Organization, scope.Workspace)
+	batch.Queue(`SELECT `+workerBuildColumns+` FROM krun_worker_builds
+        WHERE org_id=$1 AND worker_id=$2 AND (state NOT IN ('succeeded','failed') OR build_id=$3)`, account, scope.Worker, scope.WatchBuild)
+	batch.Queue(`SELECT `+workerVersionColumns+` FROM krun_worker_versions v
+        WHERE v.org_id=$1 AND v.worker_id=$2 AND EXISTS (
+          SELECT 1 FROM krun_worker_environments e WHERE e.worker_id=v.worker_id AND e.env_name=v.env_name
+            AND v.version_id IN (e.version_id, e.confirmed_version_id, e.candidate_version_id))`, account, scope.Worker)
+	batch.Queue(`SELECT DISTINCT ON (h.env_name) h.worker_id,h.env_name,h.revision,h.version_id,h.operation_id,h.kind,h.created_at
+        FROM krun_worker_history h JOIN krun_worker_environments e USING(worker_id,env_name)
+        WHERE h.worker_id=$1 AND h.revision>e.min_history_revision
+        ORDER BY h.env_name,h.created_at DESC,h.revision DESC`, scope.Worker)
+	// Keep unfinished operations even when another environment is very busy.
+	batch.Queue(`SELECT `+workerOperationColumns+` FROM krun_worker_operations
+        WHERE org_id=$1 AND worker_id=$2 AND kind<>$3 AND
+            (state NOT IN ('succeeded','failed','available','superseded') OR operation_id IN (
+                SELECT operation_id FROM krun_worker_operations WHERE org_id=$1 AND worker_id=$2 AND kind<>$3
+                ORDER BY created_at DESC,operation_id LIMIT 100))`, account, scope.Worker, domain.WorkerVersionURLOperation)
+	*readers = append(*readers, readWorkerBuilds, readWorkerVersions, readWorkerHistory, readWorkerOperations)
+}

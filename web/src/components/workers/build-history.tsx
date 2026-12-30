@@ -1,8 +1,13 @@
-import { HistoryPagination, useHistoryPage } from "./history-pagination";
+import { HistoryPagination, HistoryStatus, useHistoryPage } from "./history-pagination";
 import { Check, Clock, FileText, History, LoaderCircle, Rocket, Split } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { shortID, type Build, type WorkerData, type Environment } from "@/lib/workers";
-import { buildGroupsOnPage, groupBuilds, type DeploymentLabel } from "@/lib/build-groups";
+import {
+  isActivating,
+  groupBuilds,
+  type BuildMetadata,
+  type DeploymentLabel,
+} from "@/lib/build-groups";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -114,6 +119,7 @@ function GroupVersions({
 }
 
 export function BuildHistory({
+  base,
   data,
   env,
   inspectingBuild,
@@ -123,6 +129,7 @@ export function BuildHistory({
   onPublish,
   onCreate,
 }: {
+  base: string;
   data: WorkerData;
   env: Environment;
   inspectingBuild: string | null;
@@ -132,8 +139,12 @@ export function BuildHistory({
   onPublish: (build: Build) => void;
   onCreate: (build: Build) => void;
 }) {
-  const page = useHistoryPage(data.builds.length);
-  const { groups, versionCount } = groupBuilds(data, env);
+  const page = useHistoryPage<Build, BuildMetadata>(
+    base + "/builds?environment=" + encodeURIComponent(env.name),
+    data,
+  );
+  if (!page.result) return <HistoryStatus page={page} />;
+  const groups = groupBuilds(page.result, env, isActivating(data, env));
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -143,8 +154,8 @@ export function BuildHistory({
           </h3>
           <span className="text-xs text-muted-foreground">
             {t("{{builds}} 次构建，{{versions}} 个部署版本", {
-              builds: data.builds.length,
-              versions: versionCount,
+              builds: page.total,
+              versions: page.result.version_count,
             })}
           </span>
         </div>
@@ -166,7 +177,7 @@ export function BuildHistory({
               <TableHead>{t("操作")}</TableHead>
             </TableRow>
           </TableHeader>
-          {buildGroupsOnPage(groups, page.start, page.end).map(({ builds, deployments, count }) => (
+          {groups.map(({ builds, deployments, count }) => (
             <TableBody
               key={builds[0].id}
               className="border-b last:border-0 max-md:block"

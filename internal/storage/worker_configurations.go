@@ -91,26 +91,37 @@ func readWorkerConfigurations(results pgx.BatchResults, st *domain.State) error 
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var c domain.WorkerConfiguration
-		var variables, secretBindings, r2Bindings []byte
-		if err := rows.Scan(&c.ID, &c.Organization, &c.Worker, &c.Environment, &c.Name, &c.Message, &variables, &c.VersionMetadata, &c.AssetsBinding, &c.Created, &c.HyperdriveBindings, &secretBindings, &r2Bindings); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(variables, &c.Variables); err != nil {
-			return err
-		}
-		c.SecretVersions, err = unmarshalSecretBindings(secretBindings)
-		if err != nil {
-			return err
-		}
-		c.SecretNames = domain.WorkerSecretNames(c.SecretVersions)
-		c.R2Bindings, err = unmarshalR2Bindings(r2Bindings, st.Workers.Buckets)
+		c, err := scanWorkerConfiguration(rows, st.Workers.Buckets)
 		if err != nil {
 			return err
 		}
 		st.Workers.Configurations[c.ID] = c
 	}
 	return rows.Err()
+}
+
+const workerConfigurationColumns = "configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings,secret_bindings,r2_bindings"
+
+func scanWorkerConfiguration(row rowScanner, buckets map[string]domain.WorkerBucket) (domain.WorkerConfiguration, error) {
+	var c domain.WorkerConfiguration
+	var err error
+	var variables, secretBindings, r2Bindings []byte
+	if err := row.Scan(&c.ID, &c.Organization, &c.Worker, &c.Environment, &c.Name, &c.Message, &variables, &c.VersionMetadata, &c.AssetsBinding, &c.Created, &c.HyperdriveBindings, &secretBindings, &r2Bindings); err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(variables, &c.Variables); err != nil {
+		return c, err
+	}
+	c.SecretVersions, err = unmarshalSecretBindings(secretBindings)
+	if err != nil {
+		return c, err
+	}
+	c.SecretNames = domain.WorkerSecretNames(c.SecretVersions)
+	c.R2Bindings, err = unmarshalR2Bindings(r2Bindings, buckets)
+	if err != nil {
+		return c, err
+	}
+	return c, nil
 }
 
 // Configuration history is retained for 30 days. Current/confirmed and pending
