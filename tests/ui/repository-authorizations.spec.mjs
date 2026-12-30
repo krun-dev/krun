@@ -89,6 +89,8 @@ async function fixture(page, initialStatus, provider = "gitlab", systemAdmin = f
       json = { organization_id: "org-repos", actions: { "organization.read": true, "worker.list": true, "workspace.create": Boolean(options.canCreate) }, revision: 1 };
     } else if (path === resourceBase + "/workers") {
       json = { items: [{ id: "worker-repos", name: "edge-api", environments: [environment] }] };
+    } else if (path === worker + "/builds" || path === worker + "/environments/production/history") {
+      json = { items: [], total_count: 0, version_count: 0 };
     } else if (path === worker + "/overview") {
       json = { builds: [], versions: {}, environments: [{ environment, history: [] }], operations: [] };
     } else if (path === worker + "/repository") {

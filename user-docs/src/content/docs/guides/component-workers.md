@@ -68,6 +68,42 @@ krun build groups --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env
 
 在 `items` 里查找包含目标构建 ID 的 `build_ids`，再将同组的 `version_ids` 与 `confirmed_version_id` 和 `traffic` 对照。结果只包含当前可见的构建和可关联的部署版本。发布已提交但还未确认时，控制台显示“生效中”，CLI 的 `activating` 为 `true`，暂不返回 `traffic`。灰度时按各版本的 `percentage` 核对流量分配，0% 的灰度版本仍可用于定向验证。
 
+### 分页查看构建、发布和配置
+
+在 **工作空间 → Workers → 目标 Worker** 选择环境。三个列表各自向服务端请求当前页，超过 10 条时显示图中橙框内的控件。默认每页 10 条，也可选 20、50 或 100 条。
+
+1. 在 **构建 → 构建记录** 点击「下一页」。每次构建占一行。同一制品跨页时，每页都会显示关联的部署版本和流量，产物相同的次数按整组统计。
+
+   ![构建记录右上角的每页条数和翻页按钮](/docs/screenshots/worker-builds/builds.png)
+
+2. 在同一页下方的 **发布历史** 独立翻页，按生效时间查找要回滚的版本。切换环境会重置两个列表，构建记录仍由各环境共用。
+
+   ![发布历史右上角的独立分页控件和行末的回滚按钮](/docs/screenshots/worker-builds/releases.png)
+
+3. 在 **配置版本** 翻页会选中新一页的第一份配置。点击某份配置可查看与当前版本的差异。复制地址栏链接再次打开时，会直接显示所选配置所在页。
+
+   ![配置历史上方的分页控件和选中的配置详情](/docs/screenshots/worker-builds/configs.png)
+
+使用上文的 krun CLI 登录方式和 ID，凭证需要目标环境的 `worker.version.read` 权限。以下命令分别读取第 2 页，每页 10 条。
+
+```sh
+krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
+krun workers environments history --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
+krun workers configurations list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --env production --page 2 --per-page 10
+```
+
+原生 API 的页码参数为 `page`（从 1 开始）和 `per_page`（1–200）。响应的 `items` 是本页记录，`total_count` 是符合条件的可见记录总数。翻页期间如果新增了记录，页内位置可能变化。
+
+- 构建列表指定 `--env` 后按制品分组，显示该环境关联的版本。省略 `--env` 则按构建时间排序。用 `--artifact` 或 `--state succeeded` 可筛选制品或成功的构建。
+- 配置列表使用 `--selected CONFIGURATION_ID` 直接定位配置所在页，响应中的 `page` 为实际页码。
+- 如需按关键词搜索，改用游标分页。三条命令都支持 `--q`，可分别搜索构建 ID 或提交、发布版本 ID、配置名称。将上次响应的 `next_after` 作为下一次的 `--after`，保持环境和搜索条件一致。
+
+```sh
+krun build list --org ORG_ID --workspace WORKSPACE_ID --worker WORKER_ID --limit 10 --after CURSOR
+```
+
+页码分页与游标分页参数不能混用。省略所有分页和筛选参数时保留原有的全量返回行为。游标分页的原生 API 对应参数为 `limit`（1–200）、`after` 和 `q`。
+
 ### 灰度发布
 
 同一个 Worker 环境可以让两个版本按百分比分担同一域名的流量。先保存候选版本，再从 0% 定向验证开始，确认后逐步加量。控制台、krun CLI 和 Wrangler 共用发布记录。[灰度发布操作指南](/docs/guides/workers-gradual-deployments.html)

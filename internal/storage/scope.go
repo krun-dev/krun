@@ -17,6 +17,8 @@ type ReadScope struct {
 	WorkspaceDiscovery                                           bool
 	WorkspaceDirectory, WorkspacePolicies                        bool
 	Limit                                                        int
+	WorkerOverview                                               bool
+	WatchBuild                                                   string
 	Summary                                                      bool
 	ActorOnly, AllOrganizations                                  bool
 	OrganizationWide                                             bool

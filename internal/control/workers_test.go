@@ -397,6 +397,24 @@ func TestWorkerEnvironmentScopedKeyCanReadCollections(t *testing.T) {
 	if builds.Code != 200 || !strings.Contains(builds.Body.String(), `"environment":"fix-demo"`) || strings.Contains(builds.Body.String(), `"environment":"production"`) {
 		t.Fatal(builds.Code, builds.Body.String())
 	}
+	var visible WorkerBuild
+	if err := json.Unmarshal(preview.Body.Bytes(), &visible); err != nil {
+		t.Fatal(err)
+	}
+	paged := request(s, "GET", base+"/builds?environment=fix-demo&per_page=1", issued.Key, "")
+	if paged.Code != 200 || !strings.Contains(paged.Body.String(), visible.ID) || !strings.Contains(paged.Body.String(), `"total_count":1`) {
+		t.Fatalf("unexpected scoped page %d %s", paged.Code, paged.Body)
+	}
+	for _, path := range []string{"/builds?environment=production&page=1", "/environments/production/history?page=1", "/environments/production/configurations?page=1"} {
+		if denied := request(s, "GET", base+path, issued.Key, ""); denied.Code != 403 {
+			t.Errorf("production %s: %d", path, denied.Code)
+		}
+	}
+	cfPath := cfPrefix + "/accounts/" + workerTestWS + "/builds/workers/svc-a/builds?per_page=1"
+	cf := request(s, "GET", cfPath, issued.Key, "")
+	if cf.Code != 200 || !strings.Contains(cf.Body.String(), visible.ID) || !strings.Contains(cf.Body.String(), `"total_count":1`) {
+		t.Fatalf("expected just the authorized preview build: %d %s", cf.Code, cf.Body)
+	}
 	if r := request(s, "GET", base+"/artifacts/a", issued.Key, ""); r.Code != 404 {
 		t.Fatal(r.Code, r.Body.String())
 	}

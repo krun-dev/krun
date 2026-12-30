@@ -18,6 +18,10 @@ func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchRea
 	add("krun_workers", `SELECT worker_id, org_id, network_profile, repository, domains, repository_revision, domains_revision, site_bar_revision, preview_revision, workers_dev_disabled, site_bar_disabled, preview_urls_disabled, script_settings, COALESCE((SELECT r.locator FROM krun_resources r WHERE r.resource_id=krun_workers.worker_id AND r.kind='worker'), '') FROM krun_workers`, readWorkers)
 	add("krun_worker_placements", `SELECT worker_id, pool_id, org_id, network_profile, role, state, revision, created_at, updated_at FROM krun_worker_placements`, readWorkerPlacements)
 	add("krun_worker_environments", `SELECT worker_id, env_name, instance_id, enabled, config_revision, variables, deployment_revision, min_history_revision, version_id, confirmed_version_id, version_metadata, assets_binding, hyperdrive_bindings, secret_bindings, r2_bindings, candidate_version_id, candidate_weight, service_bindings, gradual_asset_retention_seconds FROM krun_worker_environments`, readWorkerEnvironments)
+	if scope, ok := ctx.Value(ReadScopeKey{}).(ReadScope); ok && scope.WorkerOverview {
+		queueWorkerOverview(batch, readers, scope)
+		return
+	}
 	add("krun_worker_secret_versions", `SELECT secret_version_id, org_id, worker_id, env_name, name, value_digest, key_version, created_by, created_at FROM krun_worker_secret_versions`, readWorkerSecretVersions)
 	add("krun_worker_builds", `SELECT `+workerBuildColumns+` FROM krun_worker_builds`, readWorkerBuilds)
 	add("krun_worker_artifacts", `SELECT `+workerArtifactColumns+` FROM krun_worker_artifacts`, readWorkerArtifacts)
@@ -26,7 +30,7 @@ func queueWorkerReads(ctx context.Context, batch *pgx.Batch, readers *[]batchRea
 	add("krun_worker_operations", `SELECT `+workerOperationColumns+` FROM krun_worker_operations`, readWorkerOperations)
 	add("krun_worker_history", `SELECT worker_id, env_name, revision, version_id, operation_id, kind, created_at FROM krun_worker_history ORDER BY created_at DESC`, readWorkerHistory)
 	add("krun_worker_idempotency", `SELECT idem_key, digest, target_id FROM krun_worker_idempotency`, readWorkerIdempotency)
-	add("krun_worker_configurations", `SELECT configuration_id,org_id,worker_id,env_name,name,message,variables,version_metadata,assets_binding,created_at,hyperdrive_bindings,secret_bindings,r2_bindings FROM krun_worker_configurations`, readWorkerConfigurations)
+	add("krun_worker_configurations", `SELECT `+workerConfigurationColumns+` FROM krun_worker_configurations`, readWorkerConfigurations)
 }
 
 func readWorkers(results pgx.BatchResults, st *domain.State) error {

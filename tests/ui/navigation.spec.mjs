@@ -935,6 +935,10 @@ test("platform detail opens Worker and Bucket controls for the owning organizati
         case workerBase + "/repository":
           json = { source: null, revision: 1 };
           break;
+        case workerBase + "/builds":
+        case workerBase + "/environments/production/history":
+          json = { items: [], total_count: 0, version_count: 0 };
+          break;
         case workerBase + "/overview":
           json = {
             builds: [],
@@ -1144,6 +1148,8 @@ for (const mode of ["light", "dark", "mobile"]) {
         };
       if (path === base + "/domains") json = { catalog: [], network_profile: {} };
       if (path === base + "/repository") json = { source: null, revision: 1 };
+      if (path === base + "/builds" || path === base + "/environments/production/history")
+        json = { items: [], total_count: 0, version_count: 0 };
       if (path === base + "/overview")
         json = {
           builds: [],

@@ -212,7 +212,7 @@ func (s *Service) WorkerOperationGet(ctx context.Context, st *domain.State, p au
 
 }
 
-func (s *Service) WorkerVersionHistory(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
+func (s *Service) WorkerVersionHistory(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, options ...VersionPageOptions) (any, Outcome, error) {
 	env := ref.Environment
 	if !appconfig.WorkerEnvValid(env) {
 		return nil, Read, domain.NotFound()
@@ -225,7 +225,18 @@ func (s *Service) WorkerVersionHistory(ctx context.Context, st *domain.State, p 
 	if !ok {
 		return nil, Read, domain.NotFound()
 	}
-	return collection(environmentHistory(st.Workers.Histories[t.ID+"/"+env], current.MinHistoryRevision))
+	items := environmentHistory(st.Workers.Histories[t.ID+"/"+env], current.MinHistoryRevision)
+	if len(options) > 0 {
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Time.Equal(items[j].Time) {
+				return items[i].Operation < items[j].Operation
+			}
+			return items[i].Time.After(items[j].Time)
+		})
+	}
+	return versionPage(items, options, func(h domain.WorkerHistory) (time.Time, string, string) {
+		return h.Time, h.Operation, h.Version + " " + h.Operation + " " + h.Kind
+	})
 
 }
 

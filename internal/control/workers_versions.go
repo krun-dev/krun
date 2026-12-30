@@ -21,7 +21,7 @@ func (s *Server) workerVersionList(st *State, p Principal, r *http.Request) (any
 	}
 	ref := workerRef(r)
 	ref.Environment = r.URL.Query().Get("environment")
-	out, result, err := s.workerApplication(r).WorkerVersionList(r.Context(), st, p, ref, workerapp.VersionPageOptions{Limit: query.limit, After: query.after, Search: query.search})
+	out, result, err := s.workerApplication(r).WorkerVersionList(r.Context(), st, p, ref, workerapp.VersionPageOptions{Limit: query.limit, After: query.after, Search: query.search, IncludeSources: r.URL.Query().Get("include_sources") == "true"})
 	return out, workerHTTPStatus(result), err
 }
 func (s *Server) workerDeploymentList(st *State, p Principal, r *http.Request) (any, int, error) {

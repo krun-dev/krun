@@ -44,12 +44,7 @@ type Deployment = {
 
 type SubTab = "versions" | "deployments";
 
-function versionState(
-  version: Version,
-  env: Environment,
-  data: WorkerData,
-  operations: Operation[],
-) {
+function versionState(version: Version, env: Environment, operations: Operation[]) {
   if (version.id === env.candidate_version) {
     return t("灰度版本");
   }
@@ -65,7 +60,7 @@ function versionState(
   if (operation && pending(operation.state)) {
     return t("部署中");
   }
-  if ((data.histories[env.name] || []).some((entry) => entry.version_id === version.id)) {
+  if (version.previously_deployed) {
     return t("历史部署");
   }
   if (operation?.state === "failed") {
@@ -120,6 +115,7 @@ export function VersionsPanel({
   const createdRow = useRef<HTMLTableRowElement>(null);
   const active = operations.some((item) => item.environment === env.name && pending(item.state));
   const refreshKey = JSON.stringify([
+    data.revision,
     Object.keys(data.versions).sort(),
     createdVersion?.id,
     env.deployment_revision,
@@ -127,7 +123,7 @@ export function VersionsPanel({
     operations.map((item) => [item.id, item.state]),
   ]);
   const versionPage = useCollectionPage<Version>(
-    base + "/versions?environment=" + encodeURIComponent(env.name),
+    base + "/versions?include_sources=true&environment=" + encodeURIComponent(env.name),
     subTab === "versions",
     refreshKey,
   );
@@ -428,11 +424,9 @@ export function VersionsPanel({
                         justCreated &&
                         version.id !== env.version_id &&
                         !operations.some((item) => item.version_id === version.id);
-                      const sourceBuilds = data.builds.filter(
-                        (build) => build.artifact_id === version.artifact_id,
-                      );
-                      const primaryBuild = sourceBuilds[0];
-                      const state = versionState(version, env, data, operations);
+                      const primaryBuild = version.source_build;
+                      const sourceCount = version.source_build_count ?? 0;
+                      const state = versionState(version, env, operations);
                       const isCurrent =
                         version.id === env.version_id && version.id === env.confirmed_version_id;
                       return (
@@ -500,9 +494,7 @@ export function VersionsPanel({
                                         : ""}
                                     </span>
                                   ) : null}
-                                  {sourceBuilds.length > 1 ? (
-                                    <span>+{sourceBuilds.length - 1}</span>
-                                  ) : null}
+                                  {sourceCount > 1 ? <span>+{sourceCount - 1}</span> : null}
                                 </>
                               ) : (
                                 <span>{t("无关联构建记录")}</span>
@@ -780,6 +772,7 @@ export function VersionsPanel({
       </div>
 
       <VersionDetails
+        key={selectedVersion}
         base={base}
         id={selectedVersion}
         data={data}

@@ -112,7 +112,7 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 			_, err := fmt.Fprintln(c.Out, "Usage: krun workers previews-base get|update [options]")
 			return err
 		}
-		_, err := fmt.Fprintln(c.Out, "Usage: krun workers environments list|get|create|update|delete [options]")
+		_, err := fmt.Fprintln(c.Out, "Usage: krun workers environments list|get|history|create|update|delete [options]")
 		return err
 	}
 	action, args := args[0], args[1:]
@@ -125,6 +125,7 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 	if !preview && action != "list" {
 		f.StringVar(&env, "env", "", "Environment name (required)")
 	}
+	var page historyFlags
 	var ignoreBase, enabled bool
 	var revision *int
 	var bindings bindingsFlags
@@ -138,6 +139,8 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 			bindings.services = f.String("service-bindings-file", "", "Replace all service bindings, including optional named HTTP entrypoints (JSON or YAML)")
 			f.BoolVar(&enabled, "enabled", true, "Enable or disable the environment")
 		}
+	case "history":
+		page.register(f)
 	case "list", "get", "delete":
 	default:
 		return fmt.Errorf("unknown environments command %q", action)
@@ -157,6 +160,8 @@ func (c *Client) environments(ctx context.Context, group string, args []string) 
 		}
 	}
 	switch action {
+	case "history":
+		return c.listHistory(ctx, path+"/history", f, page)
 	case "get":
 		if preview {
 			return c.call(ctx, "GET", path, nil)
@@ -256,6 +261,7 @@ func (c *Client) configurations(ctx context.Context, args []string) error {
 	var configuration, build, version string
 	var configRevision, deployRevision *int
 	var key *string
+	var page historyFlags
 	var bindings bindingsFlags
 	switch action {
 	case "create":
@@ -271,6 +277,8 @@ func (c *Client) configurations(ctx context.Context, args []string) error {
 		f.StringVar(&version, "code-version", "", "Version ID to take code from")
 		deployRevision = revisionFlag(f, "Expected deployment revision")
 	case "list":
+		f.StringVar(&page.selected, "selected", "", "Locate the page containing this configuration ID")
+		page.register(f)
 	default:
 		return fmt.Errorf("unknown configurations command %q", action)
 	}
@@ -288,7 +296,7 @@ func (c *Client) configurations(ctx context.Context, args []string) error {
 	}
 	path := scope + "/configurations"
 	if action == "list" {
-		return c.call(ctx, "GET", path, nil)
+		return c.listHistory(ctx, path, f, page)
 	}
 	var input map[string]any
 	if action == "create" {

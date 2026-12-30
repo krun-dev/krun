@@ -213,7 +213,7 @@ func (s *Service) WorkerOverview(ctx context.Context, st *domain.State, p author
 			builds = append(builds, build)
 		}
 	}
-	sort.Slice(builds, func(i, j int) bool { return builds[i].Created.After(builds[j].Created) })
+	sortBuilds(builds)
 
 	operations := []domain.WorkerOperation{}
 	for _, operation := range st.Workers.Operations {

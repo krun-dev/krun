@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { errorMessage, t } from "@/lib/i18n";
-import type { Environment, Operation, Version, WorkerData } from "@/lib/workers";
+import { HistoryPagination, HistoryStatus, useHistoryPage } from "./history-pagination";
+import type { Build, Environment, Operation, Version, WorkerData } from "@/lib/workers";
 import {
   Dialog,
   DialogContent,
@@ -48,6 +49,12 @@ export function VersionDetails({
       });
     return () => controller.abort();
   }, [base, id]);
+  const builds = useHistoryPage<Build>(
+    version?.id === id && version.artifact_id
+      ? base + "/builds?artifact_id=" + encodeURIComponent(version.artifact_id)
+      : "",
+    data,
+  );
   return (
     <Dialog
       open={!!id}
@@ -143,23 +150,26 @@ export function VersionDetails({
             ) : null}
             <div className="grid gap-2 border-t pt-3">
               <h4 className="font-medium">{t("关联构建")}</h4>
-              {data.builds
-                .filter((build) => build.artifact_id === version.artifact_id)
-                .map((build) => (
-                  <div
-                    key={build.id}
-                    className="break-all"
-                  >
-                    <code>{build.id}</code>
-                    {build.repository_source ? (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {build.repository_source.repository} · {build.repository_source.ref} ·{" "}
-                        {build.repository_source.commit}
-                      </p>
-                    ) : null}
-                  </div>
-                ))}
-              {!data.builds.some((build) => build.artifact_id === version.artifact_id) ? (
+              <HistoryPagination
+                label={t("关联构建")}
+                page={builds}
+              />
+              <HistoryStatus page={builds} />
+              {builds.items.map((build) => (
+                <div
+                  key={build.id}
+                  className="break-all"
+                >
+                  <code>{build.id}</code>
+                  {build.repository_source ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {build.repository_source.repository} · {build.repository_source.ref} ·{" "}
+                      {build.repository_source.commit}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+              {builds.result && !builds.items.length ? (
                 <p className="text-muted-foreground">{t("无关联构建记录")}</p>
               ) : null}
             </div>

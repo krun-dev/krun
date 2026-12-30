@@ -106,12 +106,12 @@ async function fixture(page) {
     operations: [],
     deployments: [],
     listRequests: [],
+    historyRequests: [],
     waitForDeploy: null,
     creates: [],
     deploys: [],
     failCreate: false,
     failDeploy: false,
-    omitCreatedFromOverview: false,
     waitForCreate: null,
     repository: null,
     logHistory: false,
@@ -183,15 +183,59 @@ async function fixture(page) {
       data = { success: true, result: state.settings ?? {tags:["team:orders"],observability:{enabled:true,head_sampling_rate:1}} };
     } else if (path === workerBase + "/overview") {
       state.overviewReads = (state.overviewReads ?? 0) + 1;
+      const query = new URL(request.url()).searchParams;
+      expect(query.get("view")).toBe("summary");
+      const active = state.environments.flatMap((e) => [e.version_id, e.confirmed_version_id, e.candidate_version]);
       data = {
-        builds: state.builds,
-        versions: state.omitCreatedFromOverview
-          ? { "version-current": state.versions["version-current"] }
-          : state.versions,
-        environments: state.environments.map((environment) => ({ environment, history: state.histories?.[environment.name] || [] })),
+        builds: state.builds.filter((b) => b.id === query.get("watch_build")),
+        versions: Object.fromEntries(Object.entries(state.versions).filter(([id]) => active.includes(id))),
+        environments: state.environments.map((environment) => ({ environment, history: (state.histories?.[environment.name] || []).slice(0, 1) })),
         operations: state.operations,
         domains_revision: 1,
       };
+    } else if (request.method() === "GET" && (path === workerBase + "/builds" || path.endsWith("/history") || path.endsWith("/configurations"))) {
+      const query = new URL(request.url()).searchParams;
+      state.historyRequests.push({ path, query: Object.fromEntries(query) });
+      const size = Number(query.get("per_page"));
+      let number = Number(query.get("page"));
+      expect(size).toBeGreaterThan(0);
+      expect(number).toBeGreaterThan(0);
+      const name = query.get("environment") || path.split("/").at(-2);
+      const env = state.environments.find((e) => e.name === name);
+      const history = state.histories?.[name] || [];
+      let rows;
+      data = {};
+      if (path.endsWith("/builds")) {
+        rows = state.builds.filter((b) => (!query.has("state") || b.state === query.get("state")) &&
+          (!query.has("artifact_id") || b.artifact_id === query.get("artifact_id")));
+        const artifacts = new Map();
+        for (const b of rows) {
+          const key = b.state === "succeeded" && b.artifact_id || b.id;
+          if (!artifacts.has(key)) artifacts.set(key, []);
+          artifacts.get(key).push(b);
+        }
+        if (env) rows = [...artifacts.values()].flat();
+        data.artifact_counts = Object.fromEntries([...artifacts].map(([id, builds]) => [id, builds.length]));
+        data.version_ids = {};
+        const ids = new Set([env?.version_id, env?.confirmed_version_id, env?.candidate_version, ...history.map((h) => h.version_id)]);
+        for (const id of ids) {
+          const version = state.versions[id];
+          if (version && artifacts.has(version.artifact_id)) (data.version_ids[version.artifact_id] ??= []).push(id);
+        }
+        data.version_count = Object.values(data.version_ids).flat().length;
+      } else if (path.endsWith("/history")) {
+        rows = history.map((h) => ({ ...h, tag: state.versions[h.version_id]?.tag }));
+      } else {
+        rows = state.configurations;
+        const current = state.versions[env?.confirmed_version_id]?.configuration_id;
+        data.current_name = rows.find((c) => c.id === current)?.name;
+        data.published = history.map((h) => state.versions[h.version_id]?.configuration_id);
+        const selected = rows.findIndex((c) => c.id === query.get("selected"));
+        if (selected >= 0) number = 1 + Math.floor(selected / size);
+        data.page = number;
+      }
+      data.total_count = rows.length;
+      data.items = rows.slice((number - 1) * size, number * size);
     } else if (path === workerBase + "/metrics" || path === workerBase + "/logs") {
       const dashboard = path.endsWith("/metrics") ? "metrics" : "logs";
       data = {
@@ -244,7 +288,12 @@ async function fixture(page) {
       const offset = after ? items.findIndex((item) => item.id === after) + 1 : 0;
       const limit = Number(query.get("limit") || 100);
       data = {
-        items: items.slice(offset, offset + limit),
+        items: items.slice(offset, offset + limit).map((item) => {
+          if (!query.has("include_sources")) return item;
+          const builds = state.builds.filter((build) => build.artifact_id === item.artifact_id);
+          return { ...item, source_build: builds[0], source_build_count: builds.length,
+            previously_deployed: state.histories?.[item.environment]?.some((h) => h.version_id === item.id) };
+        }),
         next_after: items.length > offset + limit ? items[offset + limit - 1].id : "",
       };
     } else if (path.startsWith(workerBase + "/versions/") && request.method() === "GET") {
@@ -253,8 +302,6 @@ async function fixture(page) {
         status = 404;
         data = { error: { code: "RESOURCE_NOT_FOUND", message: "Version not found" } };
       }
-    } else if (path.endsWith("/configurations") && request.method() === "GET") {
-      data = { items: state.configurations };
     } else if (
       path.includes("/configurations/") &&
       path.endsWith("/deployments") &&
@@ -374,7 +421,6 @@ async function openCreate(page) {
 
 test("create, find after refresh, inspect and deploy a frozen version", async ({ page }) => {
   const { state, errors } = await fixture(page);
-  state.omitCreatedFromOverview = true;
   await page.goto(origin + location);
   await expect(page.getByRole("button", { name: "保存版本", exact: true })).toHaveCount(0);
   await expect(
@@ -423,7 +469,6 @@ test("create, find after refresh, inspect and deploy a frozen version", async ({
     message: "Prepare now, deploy later",
   });
 
-  state.omitCreatedFromOverview = false;
   state.environments[0].variables.MODE = "changed-after-creation";
   state.environments[0].configuration_revision = 5;
   await page.reload();
@@ -485,7 +530,7 @@ test("configuration changes block creation until reviewed again in the same envi
   await expect(dialog.getByRole("button", { name: "创建待部署版本", exact: true })).toBeDisabled();
   expect(state.versions["version-candidate"]).toBeUndefined();
   await Promise.all([
-    page.waitForResponse((response) => response.url().endsWith("/overview")),
+    page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/overview")),
     dialog.getByRole("button", { name: "取消", exact: true }).click(),
   ]);
   const refreshed = await openCreate(page);
@@ -1109,3 +1154,110 @@ for (const mode of ["light", "dark", "mobile"]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
+
+test("Worker histories page independently, including repeated builds and linked configurations", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  const live = state.builds[1];
+  state.builds = Array.from({ length: 23 }, (_, i) => ({
+    ...live,
+    id: "build-" + (123 - i),
+    artifact_id: i < 12 ? live.artifact_id : "artifact-" + i,
+    created_at: new Date(Date.UTC(2026, 10, 23 - i, 8)).toISOString(),
+  }));
+  state.histories = { production: state.builds.map((build, i) => ({
+    version_id: i === 0 ? "version-current" : "release-" + (123 - i),
+    kind: "publish",
+    operation_id: "op-" + i,
+    time: build.created_at,
+  })) };
+  state.configurations = state.builds.map((build, i) => ({
+    id: "config-" + i,
+    name: "生产配置 " + (123 - i),
+    environment: "production",
+    variables: { MODE: "production" },
+    secret_names: [],
+    created_at: build.created_at,
+  }));
+  state.versions["release-112"] = { ...state.versions["version-current"], id: "release-112", tag: "old-tag", artifact_id: "old" };
+  await page.goto(origin + location + "&worker_tab=delivery");
+  const table = page.getByRole("table", { name: "构建记录" });
+  const builds = page.getByRole("navigation", { name: "构建记录分页" });
+  const releases = page.getByRole("navigation", { name: "发布历史分页" });
+  const next = (nav) => nav.getByRole("button", { name: "下一页" });
+  const previous = (nav) => nav.getByRole("button", { name: "上一页" });
+  await expect(table.locator("tbody tr")).toHaveCount(10);
+  await expect(previous(builds)).toBeDisabled();
+  await next(builds).click();
+  await expect(table.locator("td[rowspan='2']")).toContainText("100% 流量");
+  await expect(table).toContainText("这 12 次构建的产物相同");
+  await expect(previous(releases)).toBeDisabled();
+  await next(releases).click();
+  await expect(page.getByText("release-113", { exact: true })).toBeVisible();
+  await page.locator("div.border-t").filter({ has: page.getByText("old-tag", { exact: true }) }).getByRole("button", { name: "回滚到此版本" }).click();
+  await expect(page.getByRole("dialog")).toContainText("old-tag");
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("release-122", { exact: true })).toHaveCount(0);
+  await next(builds).click();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(next(builds)).toBeDisabled();
+  await table.getByRole("row").filter({ hasText: "build-101" }).getByRole("button", { name: "发布", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("build-101");
+  await page.keyboard.press("Escape");
+  await builds.getByRole("combobox").selectOption("20");
+  await expect(table.locator("tbody tr")).toHaveCount(20);
+  await expect(previous(builds)).toBeDisabled();
+  await expect(previous(releases)).toBeEnabled();
+  await page.getByRole("button", { name: /preview/ }).first().click();
+  await expect(releases).toHaveCount(0);
+  await expect(table.locator("tbody tr")).toHaveCount(10);
+  await expect(table).not.toContainText("version-current");
+
+  await page.goto(origin + location + "&worker_tab=configurations&configuration=config-21");
+  const configs = page.getByRole("navigation", { name: "配置历史分页" });
+  const detail = page.getByRole("region", { name: "配置版本详情" });
+  await expect(next(configs)).toBeDisabled();
+  await expect(detail).toContainText("生产配置 102");
+  await expect(page.getByRole("button", { name: /生产配置 102/, pressed: true })).toBeVisible();
+  await previous(configs).click();
+  await expect(detail).toContainText("生产配置 113");
+  await expect(page).toHaveURL(/configuration=config-10/);
+  await page.setViewportSize({ width: 375, height: 550 });
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await next(configs).click();
+  await expect(detail).toContainText("生产配置 103");
+  await configs.getByRole("combobox").selectOption("20");
+  await expect(detail).toContainText("生产配置 103");
+  await expect(configs).toContainText("第 2 页，共 2 页");
+  const queries = (suffix) => state.historyRequests.filter(({ path }) => path.endsWith(suffix)).map(({ query }) => query);
+  expect(queries("/builds")).toContainEqual({ environment: "production", page: "3", per_page: "10" });
+  expect(queries("/builds")).toContainEqual({ environment: "production", page: "1", per_page: "20" });
+  expect(queries("/history")).toContainEqual({ page: "2", per_page: "10" });
+  expect(queries("/configurations")[0]).toEqual({ page: "1", per_page: "10", selected: "config-21" });
+  expect(await configs.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a failed build page retries the same page without resetting release history", async ({ page }) => {
+  const { state, errors } = await fixture(page);
+  const build = state.builds[1];
+  state.builds = Array.from({ length: 11 }, (_, i) => ({ ...build, id: "retry-" + i }));
+  state.histories = { production: state.builds.map((item) => ({
+    operation_id: item.id, version_id: item.id, kind: "publish", time: item.created_at,
+  })) };
+  await page.goto(origin + location + "&worker_tab=delivery");
+  const builds = page.getByRole("navigation", { name: "构建记录分页" });
+  const releases = page.getByRole("navigation", { name: "发布历史分页" });
+  await releases.getByRole("button", { name: "下一页" }).click();
+  await expect(releases).toContainText("第 2 页");
+  await page.route((url) => url.pathname.endsWith("/builds") && url.searchParams.get("page") === "2",
+    (route) => route.fulfill({ status: 503, json: { error: { message: "retry page" } } }), { times: 1 });
+  await builds.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("alert").getByRole("button", { name: "重试" }).click();
+  await expect(builds).toContainText("第 2 页");
+  await expect(releases).toContainText("第 2 页");
+  await expect(page.getByRole("table", { name: "构建记录" })).toContainText("retry-10");
+  await page.setViewportSize({ width: 1000, height: 470 });
+  await page.evaluate(() => document.documentElement.style.zoom = "125%");
+  expect(await builds.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(errors).toEqual([]);
+});

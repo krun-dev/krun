@@ -1,7 +1,13 @@
+import { HistoryPagination, HistoryStatus, useHistoryPage } from "./history-pagination";
 import { Check, Clock, FileText, History, LoaderCircle, Rocket, Split } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { shortID, type Build, type WorkerData, type Environment } from "@/lib/workers";
-import { groupBuilds, type DeploymentLabel } from "@/lib/build-groups";
+import {
+  isActivating,
+  groupBuilds,
+  type BuildMetadata,
+  type DeploymentLabel,
+} from "@/lib/build-groups";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -51,10 +57,12 @@ function Deployment({ deployment }: { deployment: DeploymentLabel }) {
 function GroupVersions({
   deployments,
   builds,
+  count,
   enabled,
 }: {
   deployments: DeploymentLabel[];
   builds: Build[];
+  count: number;
   enabled: boolean;
 }) {
   const first = builds[0];
@@ -85,9 +93,9 @@ function GroupVersions({
             deployment={d}
           />
         ))}
-        {builds.length > 1 && (
+        {count > 1 && (
           <span className="text-xs text-muted-foreground">
-            {t("这 {{count}} 次构建的产物相同", { count: builds.length })}
+            {t("这 {{count}} 次构建的产物相同", { count })}
           </span>
         )}
         {history.length > 0 && (
@@ -111,6 +119,7 @@ function GroupVersions({
 }
 
 export function BuildHistory({
+  base,
   data,
   env,
   inspectingBuild,
@@ -120,6 +129,7 @@ export function BuildHistory({
   onPublish,
   onCreate,
 }: {
+  base: string;
   data: WorkerData;
   env: Environment;
   inspectingBuild: string | null;
@@ -129,19 +139,30 @@ export function BuildHistory({
   onPublish: (build: Build) => void;
   onCreate: (build: Build) => void;
 }) {
-  const { groups, versionCount } = groupBuilds(data, env);
+  const page = useHistoryPage<Build, BuildMetadata>(
+    base + "/builds?environment=" + encodeURIComponent(env.name),
+    data,
+  );
+  if (!page.result) return <HistoryStatus page={page} />;
+  const groups = groupBuilds(page.result, env, isActivating(data, env));
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="break-all font-medium">
-          {t("构建记录")} · {env.name}
-        </h3>
-        <span className="text-xs text-muted-foreground">
-          {t("{{builds}} 次构建，{{versions}} 个部署版本", {
-            builds: data.builds.length,
-            versions: versionCount,
-          })}
-        </span>
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="break-all font-medium">
+            {t("构建记录")} · {env.name}
+          </h3>
+          <span className="text-xs text-muted-foreground">
+            {t("{{builds}} 次构建，{{versions}} 个部署版本", {
+              builds: page.total,
+              versions: page.result.version_count,
+            })}
+          </span>
+        </div>
+        <HistoryPagination
+          label={t("构建记录")}
+          page={page}
+        />
       </div>
       <Card className="min-w-0 py-0 shadow-none">
         <Table
@@ -156,7 +177,7 @@ export function BuildHistory({
               <TableHead>{t("操作")}</TableHead>
             </TableRow>
           </TableHeader>
-          {groups.map(({ builds, deployments }) => (
+          {groups.map(({ builds, deployments, count }) => (
             <TableBody
               key={builds[0].id}
               className="border-b last:border-0 max-md:block"
@@ -169,6 +190,7 @@ export function BuildHistory({
                   {index === 0 && (
                     <GroupVersions
                       builds={builds}
+                      count={count}
                       deployments={deployments}
                       enabled={env.enabled}
                     />

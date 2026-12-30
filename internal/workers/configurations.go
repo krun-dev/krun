@@ -50,7 +50,7 @@ func configurationEnvironment(c domain.WorkerConfiguration) domain.WorkerEnviron
 	return env
 }
 
-func (s *Service) configurationTarget(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (authorization.Target, error) {
+func (s *Service) existingEnvironmentTarget(st *domain.State, p authorization.Principal, ref WorkerRef, action string) (authorization.Target, error) {
 	if !appconfig.WorkerEnvValid(ref.Environment) {
 		return authorization.Target{}, domain.NotFound()
 	}
@@ -58,20 +58,15 @@ func (s *Service) configurationTarget(st *domain.State, p authorization.Principa
 	if err != nil {
 		return target, err
 	}
-	if _, exists := s.WorkerView(st, target).Environments[ref.Environment]; !exists {
+	if current, exists := s.WorkerView(st, target).Environments[ref.Environment]; !exists || !ref.MatchesEnvironment(current) {
 		return target, domain.NotFound()
 	}
 	return target, nil
 }
 
-func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef) (any, Outcome, error) {
-	target, err := s.configurationTarget(st, p, ref, "worker.version.read")
-	if err != nil {
+func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, options ...VersionPageOptions) (any, Outcome, error) {
+	if _, err := s.existingEnvironmentTarget(st, p, ref, "worker.version.read"); err != nil {
 		return nil, Read, err
-	}
-	current, ok := s.WorkerView(st, target).Environments[ref.Environment]
-	if !ok || !ref.MatchesEnvironment(current) {
-		return nil, Read, domain.NotFound()
 	}
 	items := []domain.WorkerConfiguration{}
 	for _, c := range st.Workers.Configurations {
@@ -81,15 +76,17 @@ func (s *Service) WorkerConfigurationList(ctx context.Context, st *domain.State,
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Created.Equal(items[j].Created) {
-			return items[i].ID > items[j].ID
+			return items[i].ID < items[j].ID
 		}
 		return items[i].Created.After(items[j].Created)
 	})
-	return collection(items)
+	return versionPage(items, options, func(c domain.WorkerConfiguration) (time.Time, string, string) {
+		return c.Created, c.ID, c.ID + " " + c.Name + " " + c.Message
+	})
 }
 
 func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, in WorkerConfigurationCreateInput) (any, Outcome, error) {
-	target, err := s.configurationTarget(st, p, ref, "worker.update")
+	target, err := s.existingEnvironmentTarget(st, p, ref, "worker.update")
 	if err != nil {
 		return nil, Read, err
 	}
@@ -201,7 +198,7 @@ func (s *Service) WorkerConfigurationCreate(ctx context.Context, st *domain.Stat
 }
 
 func (s *Service) WorkerConfigurationDeploy(ctx context.Context, st *domain.State, p authorization.Principal, ref WorkerRef, in WorkerConfigurationDeployInput) (any, Outcome, error) {
-	target, err := s.configurationTarget(st, p, ref, "worker.publish")
+	target, err := s.existingEnvironmentTarget(st, p, ref, "worker.publish")
 	if err != nil {
 		return nil, Read, err
 	}

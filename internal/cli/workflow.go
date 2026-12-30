@@ -64,6 +64,54 @@ func (c *Client) workerFlags(f *pflag.FlagSet) workerScope {
 	}
 }
 
+type historyFlags struct {
+	number, size                        int
+	groupEnv, selected, artifact, state string
+	limit                               int
+	after, search                       string
+}
+
+func (page *historyFlags) register(f *pflag.FlagSet) {
+	f.IntVar(&page.number, "page", 1, "Page number (1-based)")
+	f.IntVar(&page.size, "per-page", 10, "Numbered page size (1–200)")
+	f.IntVar(&page.limit, "limit", 100, "Page size (1–200)")
+	f.StringVar(&page.after, "after", "", "Pagination token from next_after")
+	f.StringVar(&page.search, "q", "", "Search history")
+}
+
+func (c *Client) listHistory(ctx context.Context, path string, f *pflag.FlagSet, page historyFlags) error {
+	cursor := f.Changed("limit") || f.Changed("after") || f.Changed("q")
+	if f.Changed("page") || f.Changed("per-page") || page.groupEnv != "" || page.selected != "" || page.artifact != "" || page.state != "" {
+		if cursor {
+			return errors.New("numbered pagination cannot be combined with --limit, --after or --q")
+		}
+		if page.number < 1 || page.number > 2147483647 || page.size < 1 || page.size > 200 {
+			return errors.New("--page must be between 1 and 2147483647 and --per-page between 1 and 200")
+		}
+		values := url.Values{"page": {fmt.Sprint(page.number)}, "per_page": {fmt.Sprint(page.size)}}
+		for key, value := range map[string]string{"environment": page.groupEnv, "selected": page.selected, "artifact_id": page.artifact, "state": page.state} {
+			if value != "" {
+				values.Set(key, value)
+			}
+		}
+		return c.call(ctx, "GET", path+"?"+values.Encode(), nil)
+	}
+	if !cursor {
+		return c.call(ctx, "GET", path, nil)
+	}
+	if page.limit < 1 || page.limit > 200 {
+		return errors.New("--limit must be between 1 and 200")
+	}
+	query := url.Values{"limit": {fmt.Sprint(page.limit)}}
+	if page.after != "" {
+		query.Set("after", page.after)
+	}
+	if page.search != "" {
+		query.Set("q", page.search)
+	}
+	return c.call(ctx, "GET", path+"?"+query.Encode(), nil)
+}
+
 func parseFlags(f *pflag.FlagSet, args []string) error {
 	if err := f.Parse(args); err != nil {
 		return err

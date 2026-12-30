@@ -30,6 +30,10 @@ const (
 	scopeOrganizationWide
 	// scopeWorker bounds workers and subordinate rows to one Worker.
 	scopeWorker
+	// Numbered history lists fetch their page after authorization. The compact
+	// overview only needs the live targets and the latest release per environment.
+	scopeWorkerHistory
+	scopeWorkerOverview
 	// scopeWorkerActivity reads only the environments and unfinished work used by polling.
 	scopeWorkerActivity
 	// scopeWorkerSiteBar reads only the Worker row needed by site-bar settings.

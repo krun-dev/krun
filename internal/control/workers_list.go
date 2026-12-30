@@ -31,6 +31,19 @@ func workerListOptions(r *http.Request) (workerListQuery, error) {
 	return query, nil
 }
 
+// Older clients consume the full list. Opt in to cursor pagination explicitly.
+func workerHistoryOptions(r *http.Request) ([]workerapp.VersionPageOptions, error) {
+	values := r.URL.Query()
+	if !values.Has("limit") && !values.Has("after") && !values.Has("q") {
+		return nil, nil
+	}
+	query, err := workerListOptions(r)
+	if err != nil {
+		return nil, err
+	}
+	return []workerapp.VersionPageOptions{{Limit: query.limit, After: query.after, Search: query.search}}, nil
+}
+
 func (query workerListQuery) matches(id string, names ...string) bool {
 	search := strings.ToLower(query.search)
 	if strings.Contains(strings.ToLower(id), search) {
@@ -91,4 +104,31 @@ func workerPage(st *State, r *http.Request, summaries []workerapp.WorkerSummary)
 		out["next_after"] = next
 	}
 	return out, http.StatusOK, nil
+}
+
+func numberedHistoryRequest(r *http.Request) bool {
+	query := r.URL.Query()
+	return query.Has("page") || query.Has("per_page")
+}
+
+func numberedHistoryOptions(r *http.Request) (workerapp.HistoryPageOptions, error) {
+	query := r.URL.Query()
+	options := workerapp.HistoryPageOptions{Page: 1, Size: 10, Selected: query.Get("selected"), Artifact: query.Get("artifact_id"), State: query.Get("state")}
+	if query.Has("limit") || query.Has("after") || query.Has("q") {
+		return options, problem(422, "PAGE_INVALID", "Use either page and per_page or cursor pagination")
+	}
+	var err error
+	if query.Has("page") {
+		options.Page, err = strconv.Atoi(query.Get("page"))
+		if err != nil || options.Page < 1 || options.Page > 2147483647 {
+			return options, problem(422, "PAGE_INVALID", "Invalid page number")
+		}
+	}
+	if query.Has("per_page") {
+		options.Size, err = strconv.Atoi(query.Get("per_page"))
+		if err != nil || options.Size < 1 || options.Size > 200 {
+			return options, problem(422, "PAGE_INVALID", "per_page must be between 1 and 200")
+		}
+	}
+	return options, nil
 }

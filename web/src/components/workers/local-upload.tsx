@@ -39,7 +39,7 @@ export function LocalUpload({
   env: Environment;
   builds: Build[];
   canPublish: (environment: string) => boolean;
-  onQueued: () => void;
+  onQueued: (id: string) => void;
   onPublish: (build: Build, environment: string) => void;
 }) {
   const titleID = useId();
@@ -82,7 +82,7 @@ export function LocalUpload({
       if (controller.signal.aborted) return;
       setAttempt(null);
       setResult({ ...accepted, name: next.project.name, environment: next.environment });
-      onQueued();
+      onQueued(accepted.build.id);
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError({

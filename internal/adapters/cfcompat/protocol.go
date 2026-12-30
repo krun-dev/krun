@@ -44,8 +44,11 @@ func (b *cfBuffer) Write(p []byte) (int, error) {
 }
 
 func Result(value any) map[string]any {
-	if page, ok := value.(versionPage); ok {
+	if page, ok := value.(numberedPage); ok {
 		envelope := Result(page.items)
+		if page.key != "" {
+			envelope["result"] = map[string]any{page.key: page.items}
+		}
 		envelope["result_info"] = map[string]int{
 			"page":        page.page,
 			"per_page":    page.perPage,
@@ -388,6 +391,7 @@ func (s *Server) Routes(objects Endpoint) []Route {
 	}
 	add("GET "+Prefix+"/user/tokens/verify", s.cfIAM(false, s.cfVerifyToken), true)
 	add("GET "+base+"/workers/subdomain", s.cfProtected(s.cfAccountSubdomain), false)
+	add("GET "+base+"/builds/workers/{resource}/builds", s.cfProtected(s.cfBuildList), false)
 	add("GET "+base+"/builds/builds/{build}/logs", s.cfProtected(s.cfBuildLogs), false)
 	scripts := base + "/workers/scripts"
 	tails := scripts + "/{script}/tails"

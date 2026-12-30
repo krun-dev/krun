@@ -159,7 +159,48 @@ func (s *Service) WorkerVersionList(ctx context.Context, st *domain.State, p aut
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Created.After(out[j].Created) || out[i].Created.Equal(out[j].Created) && out[i].ID < out[j].ID
 	})
-	return versionPage(out, options, func(v domain.WorkerVersion) (time.Time, string, string) {
+	describe := func(v domain.WorkerVersion) (time.Time, string, string) {
 		return v.Created, v.ID, v.ID + " " + v.Tag + " " + v.Message + " " + v.CreatedBy + " " + v.CreatedByName
-	})
+	}
+	if len(options) == 0 || !options[0].IncludeSources {
+		return versionPage(out, options, describe)
+	}
+	builds, err := s.ReadableBuilds(st, p, ref)
+	if err != nil {
+		return nil, Read, err
+	}
+	type source struct {
+		ID         string                        `json:"id"`
+		Repository *domain.WorkerBuildRepository `json:"repository_source,omitempty"`
+	}
+	first := map[string]*source{}
+	counts := map[string]int{}
+	for _, b := range builds {
+		if b.Artifact == "" {
+			continue
+		}
+		if counts[b.Artifact] == 0 {
+			first[b.Artifact] = &source{ID: b.ID, Repository: b.Repository}
+		}
+		counts[b.Artifact]++
+	}
+	published := map[string]bool{}
+	for name, env := range worker.Environments {
+		for _, h := range st.Workers.Histories[ref.Worker+"/"+name] {
+			if h.Revision > env.MinHistoryRevision {
+				published[h.Version] = true
+			}
+		}
+	}
+	type entry struct {
+		domain.WorkerVersion
+		SourceBuild        *source `json:"source_build,omitempty"`
+		SourceBuildCount   int     `json:"source_build_count"`
+		PreviouslyDeployed bool    `json:"previously_deployed"`
+	}
+	entries := make([]entry, 0, len(out))
+	for _, v := range out {
+		entries = append(entries, entry{v, first[v.Artifact], counts[v.Artifact], published[v.ID]})
+	}
+	return versionPage(entries, options, func(item entry) (time.Time, string, string) { return describe(item.WorkerVersion) })
 }
